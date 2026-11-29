@@ -439,15 +439,36 @@ class MountDock(QtWidgets.QDockWidget):
         self.on_center()
 
     # ---- motion ----
+    def note_goto(self, t):
+        """A goto to t (J2000): the night's target folders follow it (a new one 2 deg or more away,
+        named after the target if it is one, not RA Dec) and the session log notes it."""
+        text = self.target_edit.text().strip()
+        try:
+            mt.parse_radec(text)
+            name = ""                                   # typed coordinates: no name
+        except ValueError:
+            name = text
+        layout = self.main.data_layout() if hasattr(self.main, "data_layout") else None
+        if layout is not None:
+            layout.note_goto(t[0], t[1], name)
+            layout.log(f"goto {mt.hms(t[0])} {mt.dms(t[1])}{' ' + name if name else ''}")
+
+    def note_sync(self, ra, dec, why):
+        layout = self.main.data_layout() if hasattr(self.main, "data_layout") else None
+        if layout is not None:
+            layout.log(f"sync {mt.hms(ra)} {mt.dms(dec)} ({why})")
+
     def on_goto(self, track=True):
         t = self.target()
         if self.mount is not None and t:
+            self.note_goto(t)
             self.mount.goto(*t, track=track)
             self.error = ""
 
     def on_sync(self):
         t = self.target()
         if self.mount is not None and t:
+            self.note_sync(*t, "target")
             threading.Thread(target=self.mount.sync, args=t, daemon=True).start()
 
     def on_abort(self):
@@ -542,13 +563,14 @@ class MountDock(QtWidgets.QDockWidget):
     def on_solve_sync(self):
         if self.mount is not None:
             self.job = {"kind": "sync", "phase": "stack", "count": self.main.solve_count}
-            self.main.on_stack_button()
+            self.main.on_stack_button("solve")
 
     def on_center(self):
         t = self.target()
         if self.mount is None or not t:
             return
         self.job = {"kind": "center", "phase": "slew", "target": t, "round": 1}
+        self.note_goto(t)
         self.mount.goto(*t, track=True)
 
     def step_job(self):
@@ -570,7 +592,7 @@ class MountDock(QtWidgets.QDockWidget):
                 job["until"] = time.monotonic() + SETTLE_S
             elif time.monotonic() > job["until"]:
                 job.update(phase="stack", count=main.solve_count, started=time.monotonic())
-                main.on_stack_button()
+                main.on_stack_button("solve")
         elif job["phase"] == "stack":
             if st.state == "done" and st.path:
                 if main.solve_thread is not None or main.solved_path == st.path:
@@ -586,6 +608,7 @@ class MountDock(QtWidgets.QDockWidget):
                     self.error, self.job = main.solve_log or "plate solve failed", None
                     return
                 c = main.solution["center"]
+                self.note_sync(c["ra"], c["dec"], "plate solve")
                 threading.Thread(target=m.sync, args=(c["ra"], c["dec"]), daemon=True).start()
                 if job["kind"] == "sync":
                     self.job = None

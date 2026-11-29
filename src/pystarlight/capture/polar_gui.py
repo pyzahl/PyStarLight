@@ -312,7 +312,7 @@ class PolarWindow(QtWidgets.QWidget):
             self.job["count"] = self.main.solve_count
             if self.main.c.stacker.state == "stacking":   # a stack of the field before: anew
                 self.main.c.stacker.cancel()
-            self.main.on_stack_button()
+            self.main.on_stack_button("solve")
 
     def fail(self, why):
         self.error, self.job = why, None

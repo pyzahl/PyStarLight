@@ -9,8 +9,10 @@ the layout documented in PySyzygos' starcat.py (no PySyzygos import):
     core.npy       CORE rows sorted by cell, then G; position inside the cell in steps of SCALE
     xref.npy       XREF rows in the same order (0 = none); xref.json from the same build
 
-Folder: [catalog] gaia_dir, else $PYSYZYGOS_CATALOG, else a format-2 catalogue next to the
-PySyzygos sites.py named by pysyzygos_sites (one with the xref part first).
+Folder: [catalog] gaia_dir (absolute, or relative to the config file's folder), else
+$PYSYZYGOS_CATALOG, else a format-2 catalogue next to the PySyzygos sites.py named by
+pysyzygos_sites, else a gaia* catalogue in ../PySyzygos (or ../PyOccult) next to the PyStarLight
+checkout. With several: the one with the xref part first, then the deepest (gmax).
 """
 
 from __future__ import annotations
@@ -116,13 +118,14 @@ def explain_missing(cfg: Optional[dict] = None) -> str:
     if os.environ.get('PYSYZYGOS_CATALOG'):
         return "$PYSYZYGOS_CATALOG -> " + (catalog_problem(os.environ['PYSYZYGOS_CATALOG']) or "?")
     sites = cfg.get('pysyzygos_sites') or cfg.get('pyoccult_sites')
-    if not sites:
-        return "no [catalog] gaia_dir, no $PYSYZYGOS_CATALOG and no pysyzygos_sites in the config" + where
-    home = Path(resolve_path(cfg, sites)).parent
-    subs = sorted(str(d) for d in home.iterdir() if d.is_dir()) if home.is_dir() else []
-    why = [catalog_problem(d) for d in subs if 'gaia' in os.path.basename(d).lower()]
-    return (f"no format-2 catalogue folder next to pysyzygos_sites ({home})" + where +
-            (": " + "; ".join(w for w in why if w) if why else ""))
+    homes = ([Path(resolve_path(cfg, sites)).parent] if sites else []) + default_dirs()
+    why = []
+    for home in homes:
+        subs = sorted(str(d) for d in home.iterdir() if d.is_dir()) if home.is_dir() else []
+        why += [catalog_problem(d) for d in subs if 'gaia' in os.path.basename(d).lower()]
+    return ("no [catalog] gaia_dir and no $PYSYZYGOS_CATALOG" + where + "; no format-2 gaia* "
+            "catalogue in " + ", ".join(str(h) for h in homes) +
+            (": " + "; ".join(w for w in why if w) if any(why) else ""))
 
 
 def is_catalog(d) -> bool:
@@ -144,8 +147,30 @@ def has_xref(d) -> bool:
             and os.path.isfile(os.path.join(d, 'xref.npy')))
 
 
+# PySyzygos checked out next to PyStarLight (its former name too): searched last for gaia* folders
+SIBLINGS = ('PySyzygos', 'pysyzygos', 'PyOccult')
+
+
+def default_dirs() -> list[Path]:
+    """The folders next to the PyStarLight project (or the current folder) that may hold PySyzygos;
+    none for a clean run (PYSTARLIGHT_CONFIG=none, as the tests: nothing from outside)."""
+    from ..config import project_root
+    if os.environ.get('PYSTARLIGHT_CONFIG') == 'none':
+        return []
+    root = project_root() or Path.cwd()
+    return [root.parent / n for n in SIBLINGS]
+
+
+def _best(folders) -> Optional[str]:
+    """Of candidate folders, the catalogues: with the xref part first, then the deepest (gmax)."""
+    found = [str(d) for d in folders if d.is_dir() and is_catalog(str(d))]
+    found.sort(key=lambda d: (not has_xref(d), -float(_manifest(d).get('gmax', 0))))
+    return found[0] if found else None
+
+
 def find_catalog(cfg: Optional[dict] = None) -> Optional[str]:
-    """The catalogue folder to use, or None (see the module doc)."""
+    """The catalogue folder to use, or None (see the module doc): [catalog] gaia_dir, else
+    $PYSYZYGOS_CATALOG, else one next to pysyzygos_sites, else a gaia* folder in ../PySyzygos."""
     from ..config import load, resolve_path
     cfg = cfg if cfg is not None else load()
     explicit = (cfg.get('catalog') or {}).get('gaia_dir') or os.environ.get('PYSYZYGOS_CATALOG')
@@ -153,12 +178,17 @@ def find_catalog(cfg: Optional[dict] = None) -> Optional[str]:
         d = str(resolve_path(cfg, explicit))
         return d if is_catalog(d) else None
     sites = cfg.get('pysyzygos_sites') or cfg.get('pyoccult_sites')
-    if not sites:
-        return None
-    home = Path(resolve_path(cfg, sites)).parent
-    found = [str(d) for d in sorted(home.iterdir()) if d.is_dir() and is_catalog(d)] if home.is_dir() else []
-    found.sort(key=lambda d: (not has_xref(d), -float(_manifest(d).get('gmax', 0))))
-    return found[0] if found else None
+    if sites:
+        home = Path(resolve_path(cfg, sites)).parent
+        found = _best(sorted(home.iterdir())) if home.is_dir() else None
+        if found:
+            return found
+    for home in default_dirs():
+        if home.is_dir():
+            found = _best(sorted(d for d in home.iterdir() if d.name.lower().startswith('gaia')))
+            if found:
+                return found
+    return None
 
 
 @functools.lru_cache(maxsize=2)

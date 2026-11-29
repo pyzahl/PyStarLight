@@ -328,12 +328,20 @@ class DslrWindow(QtWidgets.QWidget):
         return (name or "target", *(radec or (None, None)))
 
     def out_dir(self):
+        """[dslr] out_dir, else the camera window's current target folder (capture/datadirs.py)."""
         d = self.cfg.get("out_dir") or ""
+        if not d and hasattr(self.main, "data_layout"):
+            self.main.note_target_name()
+            return self.main.data_layout().target_dir()
         if not d:
-            edit = getattr(self.main, "dir_edit", None)
-            d = edit.text().strip() if edit is not None else ""
-            d = d or getattr(getattr(self.main, "args", None), "record_dir", "") or "."
+            d = getattr(getattr(self.main, "args", None), "record_dir", "") or "."
         return os.path.expanduser(d)
+
+    def log_dir(self):
+        """Where a photo program's log goes: the night's folder (else beside the photos)."""
+        if not self.cfg.get("out_dir") and hasattr(self.main, "data_layout"):
+            return self.main.data_layout().session_dir()
+        return self.out_dir()
 
     def file_name(self):
         """<DSLR model>_<asteroid>_<star>: as the video camera's recordings (spaces as '_', the

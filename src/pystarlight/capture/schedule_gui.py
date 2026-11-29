@@ -763,7 +763,8 @@ class ProgramPanel(QtWidgets.QWidget):
         def make(dslr):                       # in the DSLR thread
             notes = [dslr.single_drive()] + ([dslr.manual_focus()] if mf else [])
             cam = sc_camera(dslr, out_dir, name, header)
-            runner = sc.Runner(prog, cam, clock, log_dir=out_dir, name=name)
+            runner = sc.Runner(prog, cam, clock, log_dir=getattr(self.win, "log_dir", self.win.out_dir)(),
+                               name=name)
             runner.notes = [n for n in notes if n] + cam.notes
             self.runner = runner
             return runner

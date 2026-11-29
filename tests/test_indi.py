@@ -171,7 +171,10 @@ def test_mount_dock_goto_sync_center(monkeypatch, tmp_path):
     main.solve_thread = main.solved_path = None
     main.solve_log = ""
 
-    def on_stack_button():
+    purposes = []                                # what the dock asked stacks for (tmp/ folder)
+
+    def on_stack_button(purpose=None):
+        purposes.append(purpose)
         main.c.stacker.state, main.c.stacker.path = "done", f"stack{main.solve_count}.fits"
 
     def start_solve(path):
@@ -240,8 +243,8 @@ def test_mount_dock_goto_sync_center(monkeypatch, tmp_path):
         assert run_until(lambda: abs(dock.mount.position()[0] - 310.5) < 0.01)
         auto = main.on_stack_button                   # the camera's automatic solve gets there first:
 
-        def stack_and_auto_solve():
-            auto()
+        def stack_and_auto_solve(purpose=None):
+            auto(purpose)
             start_solve(main.c.stacker.path)
         main.on_stack_button = stack_and_auto_solve
         solves.append((310.45, 45.35))
@@ -252,6 +255,7 @@ def test_mount_dock_goto_sync_center(monkeypatch, tmp_path):
         dock.on_center()
         assert run_until(lambda: dock.job is None, 120), dock.error
         assert "centred" in dock.error and "2 round" in dock.error
+        assert purposes and all(p == "solve" for p in purposes)   # plate-solve stacks: tmp/
     finally:
         dock.shutdown()
         main.close()

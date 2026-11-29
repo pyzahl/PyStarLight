@@ -834,6 +834,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def make_record_box(self):
         box, g = grid_box("Recording")
         self.dir_edit = QtWidgets.QLineEdit(self.args.record_dir)
+        self.dir_edit.setToolTip("base folder of the data: each night gets <UTC date of sunset>/, "
+                                 "each target <night>/<target>/, plate-solve stacks <night>/tmp/ "
+                                 "(default [paths] data_root, ~/PyStarLightData)")
         browse = QtWidgets.QToolButton(text="…")
         browse.clicked.connect(self.browse_dir)
         # station and equipment: [observer] of the private config, edited in a dialog
@@ -848,7 +851,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.asteroid_edit.setToolTip("goes into the file name (before the star) and the "
                                       "header's OBJNAME")
         self.asteroid_edit.editingFinished.connect(
-            lambda: self.settings.setValue("asteroid", self.asteroid_edit.text().strip()))
+            lambda: (self.settings.setValue("asteroid", self.asteroid_edit.text().strip()),
+                     self.note_target_name()))
         self.fav_button = QtWidgets.QPushButton("Favorites")
         self.fav_button.setToolTip("events of the next 12 h from the PySyzygos server "
                                    "([pysyzygos_server] in the config, or --pysyzygos URL): "
@@ -1107,7 +1111,9 @@ class MainWindow(QtWidgets.QMainWindow):
             print("Record: waiting for a GPS fix before arming")
             self.on_status_timer()
             return
-        rec.out_dir = os.path.expanduser(self.dir_edit.text().strip() or self.args.record_dir)
+        self.note_target_name()
+        rec.out_dir = self.data_layout().target_dir()
+        self.data_layout().log(f"recording ({self.file_tag() or 'no target name'}) in {rec.out_dir}")
         asteroid = self.asteroid_edit.text().strip()
         # observer / telescope come from the config ([observer], station_header); the command line overrides
         self.update_body(force=True)
@@ -1711,7 +1717,8 @@ class MainWindow(QtWidgets.QMainWindow):
             cards = photo.header(info, exp_ns, exposure_s, wcs, stars, target, CAMERA_VERSION)
             if n > 1:
                 cards.insert(4, ("NCOMBINE", int(n), "frames summed"))
-            path = photo.save(c.stacker.out_dir, c.stacker.name, img, cards, exp_ns)
+            self.note_target_name()
+            path = photo.save(self.data_layout().target_dir(), c.stacker.name, img, cards, exp_ns)
             self.photo_msg = (f"photo saved: {os.path.basename(path)}"
                               + (" (with WCS)" if wcs else " (no plate solution: no WCS)"))
             print(self.photo_msg)
@@ -1728,12 +1735,18 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.scale_label.setText("pixel size unknown" if not c.pixel_um else "")
 
-    def on_stack_button(self):
+    def on_stack_button(self, purpose=None):
+        """A live stack; purpose 'solve' (Mount panel, polar alignment): only for a plate solve, so
+        into the night's tmp/ folder; else (the button, key s) the target's folder."""
         st = self.c.stacker
         if st.state == "stacking":
             st.cancel()
             return
-        st.out_dir = os.path.expanduser(self.dir_edit.text().strip() or self.args.record_dir)
+        if purpose == "solve":
+            st.out_dir = self.data_layout().tmp_dir()
+        else:
+            self.note_target_name()
+            st.out_dir = self.data_layout().target_dir()
         self.solution = None
         self.view.circles = []
         st.begin(self.stack_frames.value(), self.stack_align.isChecked())
@@ -1800,6 +1813,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solve_started = time.monotonic()
         self.solve_thread = threading.Thread(target=work, daemon=True)
         self.solve_thread.start()
+
+    def data_layout(self):
+        """The night's folders (capture/datadirs.py), rooted at the Folder field."""
+        if self.c.layout is None:
+            from . import datadirs
+            self.c.layout = datadirs.DataLayout(site=self.site_now)
+        self.c.layout.root = os.path.expanduser(self.dir_edit.text().strip() or self.args.record_dir)
+        return self.c.layout
+
+    def note_target_name(self):
+        """The Recording panel's names (asteroid, star) as the target folder, as typed (not the
+        catalogue name the star look-up finds later: that would give the star a second folder)."""
+        tag = "_".join(t for t in (self.asteroid_edit.text().strip(), self.target_edit.text().strip()) if t)
+        if tag:
+            self.data_layout().set_name(tag)
 
     def file_tag(self):
         """The middle of the file names: <camera>_<asteroid>_<star>_<UTC>Z (recordings, and the
@@ -1950,6 +1978,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # ---- markers: target and brightest stars with catalogue names ----
     def on_target(self):
         self.settings.setValue("target", self.target_edit.text().strip())
+        self.note_target_name()
         if not self.update_body(force=True):
             self.update_star_name()
         self.settings.setValue("verify", self.verify_edit.text().strip())

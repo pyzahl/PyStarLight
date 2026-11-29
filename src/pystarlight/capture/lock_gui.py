@@ -6,7 +6,7 @@ on, it chooses the stars on the next frame (never the target: its marker, from t
 plate solve, if shown); no lock star found, or the camera region changed: it unticks itself.
 Guide the mount: calibrates first (pulses north and west, ~20 s), then corrects; only while the
 lock is certain, never during a slew or a Center / Solve & sync job. One CSV row per window goes
-next to the recordings (<name>_<UTC>Z_lock.csv), from the moment the stars are locked.
+in the night's folder (<name>_<UTC>Z_lock.csv), from the moment the stars are locked.
 The plot: target / lock stars (or the lock stars' transparency without a target) per frame,
 divided by its median, grey points and a 1 s running median; a quick look, not the analysis.
 """
@@ -226,8 +226,8 @@ class LockDock(QtWidgets.QDockWidget):
         st = self.main.c.stacker
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         try:
-            os.makedirs(st.out_dir, exist_ok=True)
-            self.csv_path = os.path.join(st.out_dir, f"{st.name}_{stamp}Z_lock.csv")
+            out = self.main.data_layout().session_dir()            # the night's logs
+            self.csv_path = os.path.join(out, f"{st.name}_{stamp}Z_lock.csv")
             f = open(self.csv_path, "w")
             f.write("# PyStarLight star lock: one row per window; error = field shift from the lock (px); "
                     "pulses in ms (+ north / west, - south / east)\n"

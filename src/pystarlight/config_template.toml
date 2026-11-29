@@ -80,6 +80,12 @@ center_hint = true         # send the recording's own RA/Dec (ADV metadata) as t
 public = false             # let astrometry.net show the image publicly
 
 [paths]
+# The camera's data (capture/datadirs.py): <data_root>/<session>/, the session being a night (UTC
+# date of its sunset) or, by day, that day (its own date). Inside: the session's logs (session.log,
+# lock / photo-program CSVs), tmp/ (stacks made only for plate solves) and one folder per target
+# (recordings, live stacks, photos): a new one for a newly typed target name, or a goto 2 deg or
+# more away. The camera window's Folder field / --record-dir override it.
+data_root = "~/PyStarLightData"
 # Where recordings live; the viewer starts here.
 data_dir = ""
 
@@ -209,7 +215,9 @@ star_names = true          # star names (catalogue identification) on the image;
 
 [catalog]
 # Star names offline: PySyzygos' local Gaia DR3 catalogue (format 2; with its xref part the
-# Tycho-2 / UCAC4 names). Empty: $PYSYZYGOS_CATALOG, else found next to pysyzygos_sites.
+# Tycho-2 / UCAC4 names). The folder holding catalog.json + core.npy (absolute, or relative to
+# this config file's folder). Empty: $PYSYZYGOS_CATALOG, else found next to pysyzygos_sites,
+# else a gaia* catalogue in ../PySyzygos (or ../PyOccult) next to the PyStarLight checkout.
 # SIMBAD (online) is asked only for stars the local catalogue does not have.
 gaia_dir = ""
 

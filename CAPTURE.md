@@ -666,6 +666,37 @@ Synthetic tests (Gaia DR3 G < 15 near Deneb, the owner's plate scales, 2026-10-2
 
 So give the focal length (scale hint): 5-20x faster.
 
+## Data folders
+
+Everything the camera writes goes under one base folder, `[paths] data_root` (default
+`~/PyStarLightData`; `--record-dir` or the Recording panel's **Folder** field override it), sorted by
+night and target (`capture/datadirs.py`):
+
+```
+~/PyStarLightData/
+  2026-11-28/                  the night: UTC date of its sunset at the site (GPS fix, else [observer])
+    session.log                the night's notes: target folders, gotos, syncs, recordings
+    regions.json               the night's target folders and where they are (kept across restarts)
+    *_lock.csv  *_photolog.csv the night's other logs (star lock, photo programs)
+    tmp/                       stacks made only for a plate solve: Solve & sync, Center, polar alignment
+    709_Fringilla_TYC_1799-1441-1/   one folder per target: recordings, live stacks (button / s),
+    M42/                             photos, DSLR photos
+    RA1642+3630/
+```
+
+- **The night:** while it is dark, the UTC date of the sunset that began it (a night across UTC
+  midnight stays one folder). **By day** the day's own date (UTC date of its local noon = the local
+  calendar date), so Sun / daytime observing is filed under that day, also where the sunset falls
+  after 00 UTC (US summer evenings, the US west coast). Polar day / night or no site: the UTC date.
+- **A new target folder** starts when a new target name is typed in the Recording panel (asteroid,
+  star, as typed), or when a goto from the Mount panel (Goto, Goto still, Center) lands **2° or more**
+  from the current folder's position: named after the goto's target (M42, Polaris), else its
+  position (`RA1642+3630`). Jogs, Click & center and re-centering stay in the folder; a goto back
+  within 2° of an earlier folder of the night uses that one again; the same name elsewhere gets
+  `-2`. Before any name or goto: `untitled/`. Folders are made with their first file.
+- `[dslr] out_dir`, if set, still puts the DSLR's photos (and its program logs) there.
+- Older data (e.g. `~/data`) stays where it is; the player opens it as before.
+
 ## Recording formats
 
 **RAVF** (default, `--record-format ravf`) is the Raw Astro Video Format that ASTRID writes, read

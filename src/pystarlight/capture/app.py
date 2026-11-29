@@ -25,7 +25,7 @@ import os
 import signal
 import socket
 
-from . import gps_ublox, localconfig, ravf_writer, slipguard, station_header, sysclock
+from . import datadirs, gps_ublox, localconfig, ravf_writer, slipguard, station_header, sysclock
 from .acquisition import Controller, Grabber
 from .cameras import CameraSession, find_cameras, open_camera, pixel_um, select_camera
 from .decode import format_bits
@@ -129,8 +129,9 @@ parser.add_argument("--y-trigger", type=int, default=None, metavar="ROW",
 parser.add_argument("--roi", default=None,
                     help="sensor region x,y,w,h (default: full sensor); smaller = faster "
                          "(and needed for GPS rates above ~10 fps on a full IMX178)")
-parser.add_argument("--record-dir", default=os.path.expanduser("~/data"),
-                    help="where recordings go (default ~/data)")
+parser.add_argument("--record-dir", default=None,
+                    help="base folder of the data: <night>/<target>/ inside it (default: [paths] "
+                         "data_root of the config, ~/PyStarLightData; capture/datadirs.py)")
 parser.add_argument("--record-format", choices=RECORD_FORMATS, default="ravf",
                     help="ravf (default; as ASTRID writes, survives a crash) or ser")
 parser.add_argument("--record-start", default=None,
@@ -176,6 +177,9 @@ def gps_frame_info(gps):
 
 def main(argv=None):
     args = parser.parse_args(argv)
+    # the data's base folder: --record-dir, else [paths] data_root, else ~/PyStarLightData
+    args.record_dir = os.path.expanduser(args.record_dir or (localconfig.section("paths") or {}).get(
+        "data_root") or datadirs.DEFAULT_ROOT)
     if args.repair:
         repair_main(args.repair)
         return
@@ -213,6 +217,15 @@ def main(argv=None):
             except Exception as e:
                 print(f"No GPS ({e})")
         s.gps = gps
+
+        def layout_site():
+            """(lat, lon) for the night's sunset: the GPS fix, else [observer]."""
+            meta = station_header.site_meta(gps, localconfig.section("observer"))
+            if meta.get("latitude") is None or meta.get("longitude") is None:
+                return None
+            return meta["latitude"], meta["longitude"]
+        # <root>/<night>/<target>/ (capture/datadirs.py); the window's Folder field changes the root
+        s.layout = datadirs.DataLayout(args.record_dir, site=layout_site)
         # the Pi clock from GPS UTC (no NTP in the field); [camera] set_system_clock
         cam_cfg = localconfig.section("camera")
         s.sysclock = sysclock.SystemClock(float(cam_cfg.get("system_clock_tolerance_ms", 20.0)),

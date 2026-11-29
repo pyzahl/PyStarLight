@@ -221,6 +221,7 @@ class CameraSession:
         self.controller = self.grabber = self.recorder = self.stacker = None
         self.locker = self.focus = self.polar = None
         self.gps = self.compass = None
+        self.layout = None               # datadirs.DataLayout: the night's folders (app sets it)
         self.sysclock = None             # sysclock.SystemClock (Pi clock from GPS UTC)
         self.pixel_um = (getattr(camera, "pixel_um", None)  # um, for the plate-scale hint
                          or pixel_um(camera.get_model_name()))
