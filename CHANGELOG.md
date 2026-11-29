@@ -12,6 +12,16 @@ uses [Semantic Versioning](https://semver.org/).
   administrator rights); Start menu item *Install ASTAP (plate solver)* (`setup.ps1 -Astap`); the
   closing message says whether offline solving is ready (`-NoAstap` for tests, used by the release
   workflow).
+- **Event depth, DNR and the PySyzygos prediction** (`prediction.py`): every D / R of the step fit
+  now shows its change in % and mag, the new level's magnitude and the DNR (drop noise ratio, as
+  PyOTE: the change over the bright level's per-frame scatter) in `-summary-mag`, the status line
+  and the `-diffraction` table (which also gets the prediction lines); each
+  event gets its depth (drop %, delta mag, baseline and bottom magnitude, lower limits when the star
+  is gone; only rows whose whole exposure lies in a level) in `event.json`. The viewer looks up the
+  recording's PySyzygos favorite (same asteroid, else star, near the recording time; from
+  `[pysyzygos_server] url`, else PySyzygos' local `favorites/favorites.csv`) and compares: mid time
+  O-C, duration, mag drop, combined magnitude (box in `-summary-mag`, `event.json` "prediction";
+  config `[prediction]`).
 
 ## [1.1.0] - 2026-11-27
 

@@ -282,6 +282,66 @@ def to_mag(flux, m0: float = 0.0):
         return np.where(f > 0, m0 - 2.5 * np.log10(f), np.nan)
 
 
+def clean_level(fit: StepFit, j: int) -> Level:
+    """Level j from its rows whose whole exposure lies inside it: a row a step falls in is part of
+    both levels and would lift a short bottom (the fit's own levels keep those rows). The fit's
+    level when fewer than 3 such rows."""
+    lv = fit.levels[j]
+    edges = [fit.t[0] - fit.dt, *[tr.time for tr in fit.transitions], fit.t[-1] + fit.dt]
+    inner = fit.y[(fit.t - fit.dt / 2 >= edges[j]) & (fit.t + fit.dt / 2 <= edges[j + 1])]
+    if inner.size < 3:
+        return lv
+    scatter = MAD * float(np.median(np.abs(inner - np.median(inner))))
+    return Level(lv.start, lv.stop, float(inner.mean()), scatter / math.sqrt(inner.size), scatter)
+
+
+def change_mag(fit: StepFit, i: int, m0: float = 0.0) -> tuple[float, float, float, float, bool]:
+    """Transition i (levels by clean_level): (mag before, mag after, delta mag after - before, flux
+    change as a fraction of the brighter level, limit). A level within 3 sigma of zero flux counts
+    at its 3 sigma limit; limit: then |delta| and the fraction are lower bounds."""
+    a, b = clean_level(fit, i), clean_level(fit, i + 1)
+    fa, fb = (3 * lv.error if lv.limit else lv.value for lv in (a, b))
+    top = max(fa, fb)
+    frac = abs(fa - fb) / top if top > 0 else float('nan')
+    ma, mb = a.mag(m0)[0], b.mag(m0)[0]
+    return ma, mb, mb - ma, frac, a.limit or b.limit
+
+
+def dnr(fit: StepFit, i: int) -> float:
+    """Drop noise ratio of transition i (as PyOTE's DNR): the flux change between the two levels
+    (clean_level) over the per-frame scatter of the brighter one."""
+    a, b = clean_level(fit, i), clean_level(fit, i + 1)
+    bright = a if a.value >= b.value else b
+    return abs(a.value - b.value) / bright.scatter if bright.scatter > 0 else float('nan')
+
+
+def depth(fit: StepFit, d: int, r: int, m0: float = 0.0) -> dict:
+    """Depth of the event from transition d (D) to r (R) (levels by clean_level): the baseline is
+    the frame-weighted mean of the levels before D and after R, the bottom the faintest level
+    between them. Flux drop as a fraction of the baseline, delta mag bottom - baseline and both on
+    m0 - 2.5 log10(flux); a bottom within 3 sigma of zero flux gives lower bounds (limit: drop >=
+    drop_fraction, delta >= delta_mag, bottom fainter than bottom_mag). dnr: (baseline - bottom)
+    over the baseline's per-frame scatter (PyOTE's DNR)."""
+    before, after = clean_level(fit, d), clean_level(fit, r + 1)
+    n = before.n + after.n
+    base = (before.value * before.n + after.value * after.n) / n
+    base_err = math.hypot(before.error * before.n, after.error * after.n) / n
+    base_scatter = (before.scatter * before.n + after.scatter * after.n) / n
+    bottom = min((clean_level(fit, j) for j in range(d + 1, r + 1)), key=lambda lv: lv.value)
+    limit = bottom.limit
+    flux = 3 * bottom.error if limit else bottom.value
+    drop = 1 - flux / base if base > 0 else float('nan')
+    m_base, m_bottom = float(to_mag(base, m0)), float(to_mag(flux, m0))
+    k = 2.5 / math.log(10)
+    err = (float('nan') if limit or not base > 0
+           else k * math.hypot(base_err / base, bottom.error / bottom.value))
+    return {'baseline_flux': base, 'bottom_flux': bottom.value, 'drop_fraction': drop,
+            'delta_mag': m_bottom - m_base, 'delta_mag_error': err, 'baseline_mag': m_base,
+            'baseline_mag_error': k * base_err / base if base > 0 else float('nan'),
+            'bottom_mag': m_bottom, 'limit': limit,
+            'dnr': (base - bottom.value) / base_scatter if base_scatter > 0 else float('nan')}
+
+
 def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') -> dict:
     """The step fit as plain data (JSON): levels with flux and magnitude on m0 - 2.5 log10(flux)
     (band, e.g. 'G'), transitions with UTC (fit times are seconds since midnight of `date`,
@@ -314,13 +374,15 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
             'fainter_than_mag_3sigma': num(m, 3) if lv.limit else None})
     transitions = []
     for i, tr in enumerate(fit.transitions):
-        a, b = fit.levels[i].mag(m0)[0], fit.levels[i + 1].mag(m0)[0]
+        a, b, dm, frac, limit = change_mag(fit, i, m0)
         transitions.append({
             'kind': tr.kind, 'utc': utc(tr.time), 'seconds_of_day': num(tr.time, 4),
             'sigma_s': num(tr.sigma, 4), 'sigma_mc_s': num(tr.sigma_mc, 4),
             'chi2_plus_1_interval_s': [num(tr.lo - tr.time, 4), num(tr.hi - tr.time, 4)],
             'first_row_after': tr.index, 'flux_before': num(tr.before), 'flux_after': num(tr.after),
-            'change_fraction': num(tr.drop, 4), 'delta_mag': num(b - a, 4),
+            'change_fraction': num(frac, 4), 'delta_mag': num(dm, 4), 'delta_mag_is_limit': limit,
+            'dnr': num(dnr(fit, i), 1),
+            'mag_before': num(a, 4), 'mag_after': num(b, 4),
             'significance_sigma': num(tr.significance, 1)})
     pairs, open_d = [], []
     for k, tr in enumerate(fit.transitions):
@@ -329,9 +391,17 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
         elif open_d:
             d = open_d.pop()
             dd, rr = fit.transitions[d], tr
+            dp = depth(fit, d, k, m0)
             pairs.append({'D': d, 'R': k, 'D_utc': utc(dd.time), 'R_utc': utc(rr.time),
+                          'mid_utc': utc((dd.time + rr.time) / 2),
                           'duration_s': num(rr.time - dd.time, 4),
-                          'duration_sigma_s': num(math.hypot(dd.sigma, rr.sigma), 4)})
+                          'duration_sigma_s': num(math.hypot(dd.sigma, rr.sigma), 4),
+                          'drop_fraction': num(dp['drop_fraction'], 4), 'delta_mag': num(dp['delta_mag'], 3),
+                          'delta_mag_error': num(dp['delta_mag_error'], 3),
+                          'baseline_mag': num(dp['baseline_mag'], 3),
+                          'baseline_mag_error': num(dp['baseline_mag_error'], 3),
+                          'bottom_mag': num(dp['bottom_mag'], 3), 'depth_is_limit': dp['limit'],
+                          'dnr': num(dp['dnr'], 1)})
     return {'band': band, 'm0': num(m0, 4), 'frame_interval_s': num(fit.dt, 6),
             'noise_flux': num(fit.noise), 'rows_fitted': int(fit.t.size),
             'searched_start_utc': utc(edges[0]), 'searched_end_utc': utc(edges[-1]),

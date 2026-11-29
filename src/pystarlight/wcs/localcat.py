@@ -86,6 +86,45 @@ def _manifest(d) -> dict:
         return json.load(f)
 
 
+def catalog_problem(d) -> Optional[str]:
+    """Why folder d is not a usable catalogue (None: it is one), for error messages."""
+    if not os.path.isdir(d):
+        return f"{d}: no such folder"
+    if not os.path.isfile(os.path.join(d, 'catalog.json')):
+        return f"{d}: no catalog.json (point gaia_dir at the catalogue folder itself, e.g. .../gaia_dr3_g16)"
+    try:
+        fmt = _manifest(d).get('format')
+    except (OSError, ValueError) as e:
+        return f"{d}/catalog.json unreadable ({e})"
+    if fmt != 2:
+        return f"{d}: catalogue format {fmt}, format 2 needed (rebuild it with a current PySyzygos)"
+    if not os.path.isfile(os.path.join(d, 'core.npy')):
+        return f"{d}: no core.npy"
+    return None
+
+
+def explain_missing(cfg: Optional[dict] = None) -> str:
+    """Where the catalogue was looked for and why nothing was found (find_catalog returned None)."""
+    from ..config import load, resolve_path
+    cfg = cfg if cfg is not None else load()
+    where = f" (config {cfg.get('_path') or 'template only'})"
+    explicit = (cfg.get('catalog') or {}).get('gaia_dir')
+    if explicit:
+        return f"[catalog] gaia_dir = {explicit!r} -> " + (
+            catalog_problem(str(resolve_path(cfg, explicit))) or "?") + where + \
+            "; relative paths count from the config file's folder"
+    if os.environ.get('PYSYZYGOS_CATALOG'):
+        return "$PYSYZYGOS_CATALOG -> " + (catalog_problem(os.environ['PYSYZYGOS_CATALOG']) or "?")
+    sites = cfg.get('pysyzygos_sites') or cfg.get('pyoccult_sites')
+    if not sites:
+        return "no [catalog] gaia_dir, no $PYSYZYGOS_CATALOG and no pysyzygos_sites in the config" + where
+    home = Path(resolve_path(cfg, sites)).parent
+    subs = sorted(str(d) for d in home.iterdir() if d.is_dir()) if home.is_dir() else []
+    why = [catalog_problem(d) for d in subs if 'gaia' in os.path.basename(d).lower()]
+    return (f"no format-2 catalogue folder next to pysyzygos_sites ({home})" + where +
+            (": " + "; ".join(w for w in why if w) if why else ""))
+
+
 def is_catalog(d) -> bool:
     try:
         return _manifest(d).get('format') == 2 and os.path.isfile(os.path.join(d, 'core.npy'))

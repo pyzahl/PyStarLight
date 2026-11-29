@@ -126,8 +126,7 @@ class Sky:
         from ..wcs import localcat
         self.cat = localcat.local_catalog()
         if self.cat is None:
-            raise RuntimeError("simulated camera: no local Gaia catalogue (PySyzygos' format-2 "
-                               "catalogue; config [catalog] gaia_dir or pysyzygos_sites)")
+            raise RuntimeError("simulated camera: no local Gaia catalogue: " + localcat.explain_missing())
         self.mag_limit, self.radius = float(mag_limit), float(radius_deg)
         self.centre = None
         self.ra = self.dec = self.g = np.zeros(0)

@@ -165,6 +165,15 @@ photometry = "auto"        # "auto": both measured, kept is the one whose refere
 optimal_radius_fwhm = 3.0  # optimal: weights out to this many FWHM
 seeing_frames = 5          # optimal: running median of the reference stars' FWHM over these frames
 
+[prediction]
+# After the result plot: the PySyzygos prediction of the recording (prediction.py), its favorite of
+# the same asteroid (else star) near the recording time, from [pysyzygos_server] url when set,
+# else PySyzygos' favorites/favorites.csv on this computer (found through its observation GUI's
+# connection file or pysyzygos_sites). Shown in -summary-mag (time O-C, duration, mag drop,
+# combined magnitude) and written as event.json "prediction".
+enabled = true
+favorites_csv = ""         # its favorites.csv elsewhere ("" = found as above)
+
 [diffraction]
 # Diffraction-aware event fit (diffraction.py) after the step fit: Fresnel diffraction at the shadow
 # edges, finite limb-darkened star, double star, camera band, exposure. Shows the differences to the
@@ -203,6 +212,24 @@ star_names = true          # star names (catalogue identification) on the image;
 # Tycho-2 / UCAC4 names). Empty: $PYSYZYGOS_CATALOG, else found next to pysyzygos_sites.
 # SIMBAD (online) is asked only for stars the local catalogue does not have.
 gaia_dir = ""
+
+[sim_camera]
+# Simulated camera for testing the Mount panel's plate-solve loop indoors (camera --camera sim:mount
+# or a start field sim:Vega / sim:M13 / sim:M57 / sim:Albireo / sim:Pleiades / sim:Polaris): Gaia
+# stars from the local catalogue where the mount reports it points plus a pointing error, which a
+# sync removes (the sky stays, the coordinates jump). sim:mount starts with the error below.
+sensor = [1456, 1088]      # px (IMX296)
+pixel_um = 3.45
+focal_mm = 0.0             # 0: [observer] focal_length_mm (as the stack's plate-scale hint)
+error_ra_arcmin = 30.0     # pointing error of sim:mount (on the sky): what a sync has to find
+error_dec_arcmin = -20.0
+rotation_deg = 0.0         # field rotation (north up, east left at 0)
+mag_limit = 14.0           # faintest Gaia G rendered
+fwhm_px = 2.5
+zero_point = 19.0          # G of a star giving 1 ADU/s (12 bit, gain 0 dB)
+sky_adu_s = 150.0
+read_noise_adu = 3.0
+max_fps = 10.0
 
 [camera]
 # The camera's Favorites button: the recording window around the predicted event time.

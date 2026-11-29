@@ -333,6 +333,8 @@ class Viewer:
         self.step_fit = None          # steps.StepFit of the target in the last result plot
         self._diffraction = None      # (step fit, DiffractionFit, compare rows, geometry) when enabled
         self._diffraction_fig = None  # step fit vs diffraction fit figure
+        self._prediction = None       # the PySyzygos favorite of this recording (prediction.lookup)
+        self._prediction_state = ''   # '' not asked yet, 'pending', 'done'
         self._event_args = None       # write_event's arguments of the last result (re-written later)
         self._result = None
         self._error = None
@@ -2443,23 +2445,10 @@ class Viewer:
         mags, label, steps = self._magnitude_curves(lc, target, refs, window, checks)
         self.step_fit = steps[0]
         pc = self.cfg['plot']
-        for attr, suffix, kw in (('_summary_fig', '-summary', {}),
-                                 ('_summary_mag_fig', '-summary-mag',
-                                  {'mags': mags, 'mag_label': label, 'steps': steps})):
-            fig = getattr(self, attr)
-            reuse = fig is not None and plt.fignum_exists(fig.number)
-            with plot.style(**{'savefig.dpi': pc['dpi']}):
-                fig = plot.summary(lc, self.image, self.apertures, target, refs, window=window,
-                                   bin_size=pc['bin_size'], title=self._result_title(target), colors=colors,
-                                   fig=fig if reuse else None, **kw)
-                plot.save(fig, str(self.path.with_name(self.path.stem + suffix)), pc['formats'])
-            if reuse:
-                fig.canvas.draw_idle()
-            else:
-                with warnings.catch_warnings():    # non-GUI backends (tests) cannot show
-                    warnings.simplefilter('ignore')
-                    fig.show()
-            setattr(self, attr, fig)
+        self._summary_args = (lc, target, refs, window, colors)
+        self._draw_summary('_summary_fig', '-summary', {})
+        self._mag_summary_kw = {'mags': mags, 'mag_label': label, 'steps': steps}
+        self._draw_summary('_summary_mag_fig', '-summary-mag', self._mag_summary_kw)
         fig = self._hist_fig
         reuse = fig is not None and plt.fignum_exists(fig.number)
         with plot.style(**{'savefig.dpi': pc['dpi']}):
@@ -2477,7 +2466,94 @@ class Viewer:
         self._diffraction = None
         self._event_args = (lc, target, refs, checks, steps)
         self.write_event(lc, target, refs, checks, steps)
+        self.start_prediction()
         self.start_diffraction()
+
+    def _draw_summary(self, attr, suffix, kw):
+        """One summary figure of the last result (plot.summary), drawn again in its window if that is
+        still open, saved as <movie><suffix>; the magnitude one with the step fit and the prediction."""
+        lc, target, refs, window, colors = self._summary_args
+        pc = self.cfg['plot']
+        if 'steps' in kw:
+            kw = {**kw, 'band': self._mag_band, 'prediction': self.prediction_lines()}
+        fig = getattr(self, attr)
+        reuse = fig is not None and plt.fignum_exists(fig.number)
+        with plot.style(**{'savefig.dpi': pc['dpi']}):
+            fig = plot.summary(lc, self.image, self.apertures, target, refs, window=window,
+                               bin_size=pc['bin_size'], title=self._result_title(target), colors=colors,
+                               fig=fig if reuse else None, **kw)
+            plot.save(fig, str(self.path.with_name(self.path.stem + suffix)), pc['formats'])
+        if reuse:
+            fig.canvas.draw_idle()
+        else:
+            with warnings.catch_warnings():    # non-GUI backends (tests) cannot show
+                warnings.simplefilter('ignore')
+                fig.show()
+        setattr(self, attr, fig)
+
+    def start_prediction(self):
+        """The PySyzygos prediction of this recording (prediction.lookup: its server, else its local
+        favorites.csv), once per movie in the background; then the magnitude summary again (with the
+        prediction box), event.json "prediction" and a status line with observed - predicted."""
+        if self._prediction_state or not (self.cfg.get('prediction') or {}).get('enabled', True):
+            return
+        from datetime import timedelta
+
+        from .movie import object_name
+        lc, target = self._event_args[0], self._event_args[1]
+        date = next((d for d in lc.date if d), '')
+        if not date:
+            return
+        from . import prediction as pr
+        t = plot.seconds(lc)
+        day = pr.parse_utc(date + 'T00:00:00')
+        if day is None:
+            return
+        first = day + timedelta(seconds=float(np.nanmin(t)))
+        last = day + timedelta(seconds=float(np.nanmax(t)))
+        meta = getattr(lc, 'metadata', {}) or {}
+        name, _, asteroid = self.recorded_target()
+        asteroid = asteroid or object_name(meta, self.path)
+        fs = self.ap_stars.get(target)
+        stars = [name, *((fs.name, *fs.ids.values()) if fs is not None else ()),
+                 (self.marker or {}).get('name', '')]
+        cfg = self.cfg
+        self._prediction_state = 'pending'
+
+        def done(res, err):
+            self._prediction_state = 'done'
+            if err is not None:
+                self.say_job(f'PySyzygos prediction: {err}')
+                return
+            self._prediction = res
+            if res is None:
+                print(f'{self.path.name}: no PySyzygos prediction for {asteroid or "this recording"}')
+                return
+            if self._event_args:
+                self._draw_summary('_summary_mag_fig', '-summary-mag', self._mag_summary_kw)
+                if self._diffraction and self._diffraction[0] is self._event_args[4][0]:
+                    self._draw_diffraction()
+                self.write_event(*self._event_args)
+            msg = '; '.join(self.prediction_lines() or [])
+            print(msg)
+            self.say_job(msg)
+        self._background('prediction', lambda: pr.lookup(cfg, asteroid, stars, first, last), done)
+
+    def prediction_report(self) -> Optional[dict]:
+        """prediction.compare of the last result's step fit with the PySyzygos prediction (None: none)."""
+        if not self._prediction or not self._event_args:
+            return None
+        from . import prediction as pr
+        from . import steps as st
+        lc, *_, (fit, m0) = self._event_args
+        date = next((d for d in lc.date if d), '')
+        return pr.compare(self._prediction, st.event_report(fit, date, m0, self._mag_band))
+
+    def prediction_lines(self) -> Optional[list[str]]:
+        """Two lines (prediction.describe): the prediction, the observation with O-C; None without one."""
+        from . import prediction as pr
+        cmp = self.prediction_report()
+        return pr.describe(cmp) if cmp else None
 
     def start_diffraction(self):
         """[diffraction] enabled: the diffraction-aware fit (diffraction.from_steps) of the step fit's
@@ -2559,25 +2635,32 @@ class Viewer:
                              f"{geo['shadow_speed_km_s']:.1f} km/s); 'diffr: on' fits anyway")
                 return
             self._diffraction = (fit, dfit, rows, geo)
-            fig = self._diffraction_fig
-            reuse = fig is not None and plt.fignum_exists(fig.number)
-            pc = self.cfg['plot']
-            target = self._event_args[1] if self._event_args else ''
-            with plot.style(**{'savefig.dpi': pc['dpi']}):
-                title = self._result_title(target) + ': step fit vs diffraction fit'
-                fig = plot.diffraction_compare(lc, fit, dfit, rows, title=title, fig=fig if reuse else None)
-                plot.save(fig, str(self.path.with_name(self.path.stem + '-diffraction')), pc['formats'])
-            if reuse:
-                fig.canvas.draw_idle()
-            else:
-                with warnings.catch_warnings():
-                    warnings.simplefilter('ignore')
-                    fig.show()
-            self._diffraction_fig = fig
+            self._draw_diffraction()
             if self._event_args:
                 self.write_event(*self._event_args)
             self.say_job(self.diffraction_summary())
         self._background('diffraction', work, done)
+
+    def _draw_diffraction(self):
+        """The <movie>-diffraction figure of the last diffraction fit (plot.diffraction_compare, with
+        the step fit's levels, DNR and the prediction), drawn again in its window if still open."""
+        fit, dfit, rows, _ = self._diffraction
+        lc, target, *_, (_, m0) = self._event_args
+        fig = self._diffraction_fig
+        reuse = fig is not None and plt.fignum_exists(fig.number)
+        pc = self.cfg['plot']
+        with plot.style(**{'savefig.dpi': pc['dpi']}):
+            title = self._result_title(target) + ': step fit vs diffraction fit'
+            fig = plot.diffraction_compare(lc, fit, dfit, rows, title=title, fig=fig if reuse else None,
+                                           m0=m0, band=self._mag_band, prediction=self.prediction_lines())
+            plot.save(fig, str(self.path.with_name(self.path.stem + '-diffraction')), pc['formats'])
+        if reuse:
+            fig.canvas.draw_idle()
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                fig.show()
+        self._diffraction_fig = fig
 
     def diffraction_summary(self) -> str:
         """'diffraction fit: D +12.3 ms, R -8.1 ms vs the step fit (...)' of the last result."""
@@ -2677,6 +2760,7 @@ class Viewer:
                            **({'choice': self._lc.photometry} if getattr(self._lc, 'photometry', None)
                               else {})},
             'step_fit': report,
+            **({'prediction': self.prediction_report()} if self._prediction else {}),
             **({'diffraction_fit': self._diffraction_report(date)}
                if self._diffraction and self._diffraction[0] is fit else {}),
             'notes': ['times are mid-exposure: the time stamps as recorded, shifted by '
@@ -2768,7 +2852,9 @@ class Viewer:
             return ''
         if not fit.transitions:
             return 'step fit: no event'
-        return 'step fit: ' + fit.describe(fmt=lambda s: plot.hms(s) + ' UTC')
+        m0 = self._event_args[4][1] if self._event_args and self._event_args[4][0] is fit else 0.0
+        return 'step fit: ' + '; '.join(plot._event_text(fit, i, m0, self._mag_band)
+                                        for i in range(len(fit.transitions)))
 
     def _target_and_refs(self):
         norm = {n for n, r in self.roles.items() if r['normalize']}

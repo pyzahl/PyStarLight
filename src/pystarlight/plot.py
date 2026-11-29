@@ -203,11 +203,13 @@ def hms(s: float) -> str:
     return f'{int(hh):02d}:{int(mm):02d}:{ss:06.3f}'
 
 
-def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k'):
+def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', prediction=None):
     """A steps.StepFit (fitted in flux on seconds(lc)) over a magnitude curve: the levels as
     m0 - 2.5 log10(flux) with their 1 sigma band; a level within 3 sigma of zero flux as the
     3 sigma limit (dotted, 'fainter than'); each transition with its 1 sigma time bar. Boxes at
-    the bottom: left the levels' magnitudes +- error of the mean, right the UTC times."""
+    the bottom: left the levels' magnitudes +- error of the mean, right the UTC times with the
+    change in % and mag and the new level's magnitude (band: 'G', 'V'; '' = relative to the
+    references). prediction: lines (prediction.describe) in a box at the top."""
     from .steps import to_mag
     t0 = np.nanmin(seconds(lc))
     lev = fit.levels
@@ -240,9 +242,15 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k'):
                 transform=ax.transAxes, ha='left', va='bottom', fontsize=7, zorder=6,
                 bbox=dict(boxstyle='square,pad=0.3', fc='white', ec='0.6'))
     if fit.transitions:
-        ax.text(0.99, 0.03, '\n'.join(_event_text(tr) for tr in fit.transitions), transform=ax.transAxes,
-                ha='right', va='bottom', fontsize=7, zorder=6,
+        ax.text(0.99, 0.03, '\n'.join(_event_text(fit, i, m0, band) for i in range(len(fit.transitions))),
+                transform=ax.transAxes, ha='right', va='bottom', fontsize=7, zorder=6,
                 bbox=dict(boxstyle='square,pad=0.3', fc='white', ec='0.6'))
+    if prediction:                      # room above the brightest points for the box
+        lo, hi = ax.get_ylim()          # hi is the top, inverted or not
+        ax.set_ylim(lo, hi + 0.3 * (hi - lo))
+        ax.text(0.99, 0.97, '\n'.join(prediction), transform=ax.transAxes, ha='right', va='top',
+                fontsize=7, zorder=6, color='#7a1fa2',
+                bbox=dict(boxstyle='square,pad=0.3', fc='white', ec='#7a1fa2', alpha=0.9))
     return ax
 
 
@@ -252,9 +260,30 @@ def _level_text(lv, m0, a, b) -> str:
     return f'{span}: fainter than {m:.2f}' if lv.limit else f'{span}: {m:.3f} \u00b1 {err:.3f}'
 
 
-def _event_text(tr) -> str:
-    return (f'{tr.kind} {hms(tr.time)} UTC \u00b1 {tr.sigma:.3f} s '
-            f'({100 * tr.drop:.0f} %, {tr.significance:.0f} sigma)')
+def _event_text(fit, i, m0: float = 0.0, band: str = '') -> str:
+    """'D 04:24:13.012 UTC ± 0.011 s, drop 98 % = 4.21 mag to G 15.53, DNR 25.3' ('rise' for R); a
+    level at zero flux as its 3 sigma limit ('drop ≥98 % = ≥4.21 mag to G >15.53')."""
+    tr = fit.transitions[i]
+    drop, dm, level = _change_cells(fit, i, m0, band)
+    return (f"{tr.kind} {hms(tr.time)} UTC \u00b1 {tr.sigma:.3f} s, {'drop' if tr.kind == 'D' else 'rise'} "
+            f'{drop} = {dm} mag to {level}, DNR {_dnr(fit, i)}')
+
+
+def _change_cells(fit, i, m0: float = 0.0, band: str = '') -> tuple[str, str, str]:
+    """('98 %', '4.21', 'G 15.53') of transition i ('≥98 %', '≥4.21', 'G >15.53' at a limit; the
+    level relative to the references 'rel. +3.21' without a band)."""
+    from .steps import change_mag, clean_level
+    _, after, dm, frac, limit = change_mag(fit, i, m0)
+    ge = '\u2265' if limit else ''
+    gone = '>' if clean_level(fit, i + 1).limit else ''
+    level = f'{band} {gone}{after:.2f}' if band else f'rel. {gone}{after:+.2f}'
+    return f'{ge}{100 * frac:.0f} %', f'{ge}{abs(dm):.2f}', level
+
+
+def _dnr(fit, i) -> str:
+    from .steps import dnr
+    v = dnr(fit, i)
+    return f'{v:.1f}' if np.isfinite(v) else '?'
 
 
 def stepzoom(ax, lc, fit, k: int, color: str = 'k', data_color: str = TARGET_COLOR, frames: int = 8):
@@ -284,15 +313,17 @@ def stepzoom(ax, lc, fit, k: int, color: str = 'k', data_color: str = TARGET_COL
 DIFFRACTION_COLOR = '#1f77b4'
 
 
-def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, frames: int = 8):
+def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, frames: int = 8,
+                        m0: float = 0.0, band: str = '', prediction=None):
     """Step fit vs diffraction fit (diffraction.compare rows): the event with both models, a close
     up of each D / R (rows, the sharp step, the diffraction model, both times with 1 sigma), and a
-    table of the times, their differences and the model's settings."""
+    table of the times, their differences, the step fit's change in % and mag, the new level's
+    magnitude (m0, band as stepmodel) and DNR, the model's settings and the prediction's lines."""
     import matplotlib.pyplot as plt
     t0 = np.nanmin(seconds(lc))
     n = max(len(rows), 1)
     if fig is None:
-        fig = plt.figure(figsize=(max(8.0, 2.6 * n), 8.2))
+        fig = plt.figure(figsize=(max(9.5, 2.6 * n), 8.2 + (0.4 if prediction else 0)))
     else:
         fig.clf()
     gs = fig.add_gridspec(3, n, height_ratios=[1.0, 1.15, 0.75], hspace=0.55, wspace=0.3)
@@ -341,13 +372,17 @@ def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, fram
     ax.axis('off')
     pm = '± s'
     head = (f"{'':4s}{'step fit (UTC)':>16s}{pm:>7s}{'diffraction fit (UTC)':>23s}{pm:>7s}"
-            f"{'(fit':>7s}{'MC)':>7s}{'diff ms':>9s}")
+            f"{'(fit':>7s}{'MC)':>7s}{'diff ms':>9s}{'change':>9s}{'mag':>7s}{'level':>12s}{'DNR':>7s}")
     lines = [head]
+    times = [tr.time for tr in stepfit.transitions]
     for r in rows:
         mc = r.get('diffraction_sigma_mc', float('nan'))
+        i = int(np.argmin(np.abs(np.asarray(times) - r['step']))) if times else None
+        drop, dm, level = _change_cells(stepfit, i, m0, band) if i is not None else ('', '', '')
         lines.append(f"{r['kind']:4s}{hms(r['step']):>16s}{r['step_sigma']:7.3f}{hms(r['diffraction']):>23s}"
                      f"{r['diffraction_sigma']:7.3f}{r.get('diffraction_sigma_fit', float('nan')):7.3f}"
-                     f"{mc:7.3f}{1000 * r['difference']:+9.1f}")
+                     f"{mc:7.3f}{1000 * r['difference']:+9.1f}{drop:>9s}{dm:>7s}{level:>12s}"
+                     f"{_dnr(stepfit, i) if i is not None else '':>7s}")
     s = dfit.settings
     fz = s.get('fresnel_scale_km', float('nan'))
     nb = s.get('band_points', 1)
@@ -375,6 +410,7 @@ def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, fram
     else:
         c = comps[0]
         extra.append(f"chord: D-R {c['duration_s']:.3f} s = {c['chord_km']:.1f} km")
+    extra += [''] + list(prediction) if prediction else []
     ax.text(0.0, 1.0, '\n'.join(lines + [''] + extra), family='monospace', fontsize=7.5, va='top',
             transform=ax.transAxes)
     return fig
@@ -494,14 +530,15 @@ def _invert(ax):
 def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
             references: Sequence[str] = (), window: int = 101, bin_size: int = 1,
             title: Optional[str] = None, figsize=(7.0, 6.5), colors: Optional[dict] = None, fig=None,
-            mags: Optional[dict] = None, mag_label: str = 'Magnitude in mag', steps=None):
+            mags: Optional[dict] = None, mag_label: str = 'Magnitude in mag', steps=None,
+            band: str = '', prediction=None):
     """Three panels: field with apertures, normalised target light curve, tracking drift.
     The target is red; colors: {reference name: colour}, the others from OTHER_COLORS.
     fig: draw into this figure again (cleared) instead of a new one (the viewer's live update).
     mags ({name: magnitudes}, normalize.magnitudes): the same layout in magnitudes, signals and
     the target's curve as magnitudes (y axis `mag_label`, fainter down).
     steps: (steps.StepFit of the target's flux, m0) drawn over the target's magnitude curve
-    (stepmodel), with a row of close-ups of its transitions (stepzoom)."""
+    (stepmodel, with band and prediction), with a row of close-ups of its transitions (stepzoom)."""
     events = steps[0].transitions[:6] if steps is not None and mags is not None else []
     if fig is None:
         size = (figsize[0], figsize[1] + 1.6) if events else figsize
@@ -529,7 +566,7 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
     if mags is not None:
         magcurve(ax_lc, lc, mags[target], target, bin_size=bin_size, color=TARGET_COLOR, ylabel=mag_label)
         if steps is not None and steps[0].levels:
-            stepmodel(ax_lc, lc, *steps)
+            stepmodel(ax_lc, lc, *steps, band=band, prediction=prediction)
     else:
         lightcurve(ax_lc, lc, target, references, window=window, bin_size=bin_size, color=TARGET_COLOR)
     _legend(ax_lc)

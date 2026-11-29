@@ -20,6 +20,10 @@ coverage.xml
 htmlcov/
 
 # Editors
+# emacs backups / autosaves (pystarlight.toml~ holds the private config)
+*~
+\#*\#
+.#*
 .vscode/
 .idea/
 
