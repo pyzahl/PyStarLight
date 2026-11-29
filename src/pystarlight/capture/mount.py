@@ -16,6 +16,12 @@ from datetime import datetime, timezone
 
 from .indi import TELESCOPE
 
+# called with (ra, dec) J2000 deg just before a sync is sent (capture/sim_cam: the simulated sky
+# keeps its place while the mount's coordinates jump, as on a real mount)
+SYNC_HOOKS = []
+
+ALIGNMENT = "Alignment"     # LX200 drivers: Polar / AltAz / Land (Land = tracking off on the GM K150)
+
 J2000_JD = 2451545.0
 
 
@@ -146,7 +152,17 @@ class Mount:
         return self.client.state(self.device, name) == "Busy"
 
     def tracking(self):
-        return bool((self.client.switch(self.device, "TELESCOPE_TRACK_STATE") or {}).get("TRACK_ON"))
+        """True / False, or None when the driver can neither report nor switch tracking.
+        Without TELESCOPE_TRACK_STATE (indi_lx200generic) an LX200 "Alignment" switch stands in:
+        Land = not tracking, Polar / AltAz = tracking (the GM K150 maps :AL# / :AP# to RA tracking
+        off / on; the driver reads it from <ACK> on connect, a change on the hand box is not seen)."""
+        sw = self.client.switch(self.device, "TELESCOPE_TRACK_STATE")
+        if sw is not None:
+            return bool(sw.get("TRACK_ON"))
+        al = self.client.switch(self.device, ALIGNMENT)
+        if al is not None and "Land" in al:
+            return not al.get("Land")
+        return None
 
     def parked(self):
         return bool((self.client.switch(self.device, "TELESCOPE_PARK") or {}).get("PARK"))
@@ -190,6 +206,8 @@ class Mount:
 
     def sync(self, ra_deg, dec_deg):
         """Tell the mount it points at this J2000 position (from a plate solve)."""
+        for hook in SYNC_HOOKS:
+            hook(ra_deg, dec_deg)
         self.client.set_switch(self.device, "ON_COORD_SET", {"SYNC": True})
         self._send_coords(ra_deg, dec_deg)
         self.client.wait(lambda: not self.slewing(), 5.0)
@@ -254,6 +272,8 @@ class Mount:
         if self.client.get(self.device, "TELESCOPE_TRACK_STATE") is not None:
             self.client.set_switch(self.device, "TELESCOPE_TRACK_STATE",
                                    {"TRACK_ON": True} if on else {"TRACK_OFF": True})
+        elif "Land" in (self.client.switch(self.device, ALIGNMENT) or {}):
+            self.client.set_switch(self.device, ALIGNMENT, {"Polar": True} if on else {"Land": True})
 
     def abort(self):
         self.client.set_switch(self.device, "TELESCOPE_ABORT_MOTION", {"ABORT": True})
@@ -339,6 +359,22 @@ def altaz(ra_deg, dec_deg, lat, lon, when=None):
     az = math.atan2(-math.sin(h) * math.cos(d),
                     math.cos(phi) * math.sin(d) - math.sin(phi) * math.cos(d) * math.cos(h))
     return math.degrees(alt), math.degrees(az) % 360.0
+
+
+def position_angle(ra1, dec1, ra2, dec2):
+    """Position angle (degrees, north through east) of the second position seen from the first."""
+    a1, d1, a2, d2 = (math.radians(v) for v in (ra1, dec1, ra2, dec2))
+    y = math.sin(a2 - a1) * math.cos(d2)
+    x = math.cos(d1) * math.sin(d2) - math.sin(d1) * math.cos(d2) * math.cos(a2 - a1)
+    return math.degrees(math.atan2(y, x)) % 360.0
+
+
+def offset_by(ra, dec, pa_deg, sep_deg):
+    """The position sep_deg away from (ra, dec) towards position angle pa_deg (north through east)."""
+    a, d, p, s = (math.radians(v) for v in (ra, dec, pa_deg, sep_deg))
+    d2 = math.asin(max(-1.0, min(1.0, math.sin(d) * math.cos(s) + math.cos(d) * math.sin(s) * math.cos(p))))
+    a2 = a + math.atan2(math.sin(p) * math.sin(s) * math.cos(d), math.cos(s) - math.sin(d) * math.sin(d2))
+    return math.degrees(a2) % 360.0, math.degrees(d2)
 
 
 def separation(ra1, dec1, ra2, dec2):

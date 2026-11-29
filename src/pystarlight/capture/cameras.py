@@ -8,9 +8,11 @@ Backends:
     cameras, UVC webcams. No trigger; frames stamped by the driver and the Pi clock.
   - asi_cam.Camera: ZWO ASI cameras through ZWO's libASICamera2 (when installed). Free run;
     frames stamped with the Pi clock on arrival.
+  - sim_cam.Camera: simulated star fields from the local Gaia catalogue (sim:mount follows the
+    Mount panel's mount, sim:<field> fixed); only opened by name, never the default camera.
 
 All offer the subset of Aravis.Camera that the capture app uses, plus:
-  kind               "aravis" / "veye" / "v4l2" / "asi"
+  kind               "aravis" / "veye" / "v4l2" / "asi" / "sim"
   can_trigger        False: no trigger input (v4l2, asi); missing: True
   success            buffer status of a complete frame
   create_stream(n)   a stream with n buffers queued
@@ -24,7 +26,7 @@ settings; the app attaches its threads and the GPS to it, and the GUI works from
 import sys
 import threading
 
-from . import asi_cam, v4l2_cam, veye_mvcam
+from . import asi_cam, sim_cam, v4l2_cam, veye_mvcam
 from .decode import FORMATS_BY_BITS, Decoder
 from .timing import IMX178, exposure_start, sensor_timing, trigger_delay_ns
 
@@ -104,13 +106,17 @@ def find_cameras():
             version = lib.ASIGetSDKVersion().decode(errors="replace").replace(", ", ".")
             print(f"ZWO ASI: SDK {version} loaded, no camera connected (lsusb lists ZWO as "
                   "03c3:...; else cable / port / power; once plugged in, ZWO's udev rule)")
+    cams += sim_cam.find_cameras()          # last; opened only by name (select_camera)
     return cams
 
 
 def select_camera(cams, key=None):
-    """The camera whose id, vendor, model or serial contains `key` (None: the first)."""
+    """The camera whose id, vendor, model or serial contains `key` (None: the first real one;
+    a simulated camera only by name, e.g. --camera sim:mount)."""
+    if not key:
+        cams = [c for c in cams if c.get("backend") != "sim"]
     if not cams:
-        raise SystemExit("No camera found.")
+        raise SystemExit("No camera found (a simulated one: --camera sim:mount, sim:M13, ...).")
     if not key:
         if len(cams) > 1:
             print("Several cameras found; opening the first. Use --camera to choose.")
@@ -134,6 +140,8 @@ def open_camera(info):
         return v4l2_cam.Camera(info)
     if backend == "asi":
         return asi_cam.Camera(info)
+    if backend == "sim":
+        return sim_cam.Camera(info)
     return AravisCamera(info)
 
 

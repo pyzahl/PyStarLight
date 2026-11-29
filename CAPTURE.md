@@ -921,10 +921,34 @@ and the program runs `indiserver` with them.
   Release stops it, also when the mouse slides off the button; a lost release is caught by the
   next status poll (twice a second); Abort and Disconnect stop it too.
 - **Solve & sync:** a new stack (as `s`), plate-solved, and the mount synced to its centre.
+- **Click & center:** then click a star (or any point) on the image: its offset from the image
+  centre, through the last plate solution (scale, orientation), applied to where the mount points
+  now, becomes the target, and **Center** brings it to the middle. Needs a solve of this field
+  first (e.g. Solve & sync); a field moved since then still works.
   **Center:** goto the target, solve & sync, and goto again until within 1′ (at most 4 rounds).
 - Positions are J2000 throughout; the mount gets the current epoch (`EQUATORIAL_EOD_COORD`, IAU
   1976 precession, within 0.1″ of astropy; nutation / aberration, under 1′, go with the sync).
   A driver with `EQUATORIAL_COORD` gets J2000 as it is.
+
+**Testing without sky: the simulated camera** (`capture/sim_cam.py`). Start the camera with
+`--camera sim:mount` or a named start field (`sim:Vega`, `sim:Albireo`, `sim:M13`, `sim:M57`,
+`sim:Pleiades`, `sim:Polaris`); it is never opened without being named. It renders Gaia DR3 stars
+from the local catalogue (to G 14, noise, sky) with the optics of `[sim_camera]` (default: IMX296
+pixels, the station's focal length), so stacks and plate solves work as with the real camera.
+Every one **follows the mount**: it shows where the Mount panel's mount reports it points plus a
+pointing error. `sim:<name>` shows that object and **stays there until the first sync**, whatever
+the mount reports (before it the coordinates mean nothing, and they jump when the app sets the
+time and site); `sim:mount` follows from the start with the error of `error_ra_arcmin` /
+`error_dec_arcmin` (default +30′ / −20′). A sync moves
+the mount's coordinates, not the sky (as on a real mount, via `mount.SYNC_HOOKS`): after
+**Solve & sync** the error is zero, and jogs, **Goto** and **Center** move the field as on the sky;
+tracking off makes it drift. Pick a start field that is up (the mount's hour-angle limits apply
+to the synced position: Vega in a November evening is past the K150's west limit). The image
+follows the reported position, so this tests the commands, the sky model and the loop, not the
+mechanics (backlash, slip). Recordings and stacks from it say SIMULATED in their comment.
+Tested 2026-11-28: frames of M13 and of the Vega field plus the error solved locally to within
+0.4″ of the rendered centre; on INDI's telescope simulator a sync at the Pleiades and a goto
+elsewhere put the field on the goto target.
 
 The INDI client (`capture/indi.py`) and the mount (`capture/mount.py`) use only the standard
 library (the Pi's system Python).

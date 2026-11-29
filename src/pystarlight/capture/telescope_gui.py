@@ -13,7 +13,7 @@ connects too.
 import threading
 import time
 
-from . import bodies, indi, localconfig, starnames, station_header
+from . import bodies, indi, localconfig, sim_cam, starnames, station_header
 from . import focuser as fc
 from . import mount as mt
 from .qt import QtCore, QtWidgets
@@ -21,6 +21,10 @@ from .qt import QtCore, QtWidgets
 CENTER_TOLERANCE_DEG = 1 / 60
 CENTER_ROUNDS = 4
 JOB_STEP_TIMEOUT_S = 600        # a stack or plate solve that takes longer: the job gives up
+# after a goto, before the stack: the mount at rest and its reported position caught up (INDI
+# polls the LX200 about once a second; a stack started early is centred short of the target,
+# the sync then puts the mount's coordinates off by that much and the next goto overshoots)
+SETTLE_S = 3.0
 NO_DRIVER = "(none)"
 JOG_BUTTON_PX = 36
 
@@ -51,7 +55,7 @@ def narrow(combo, chars=10):
 
 def motion(st):
     return ("slewing" if st["slewing"] else "parked" if st["parked"] else
-            "tracking" if st["tracking"] else "not tracking")
+            "tracking" if st["tracking"] else "tracking not reported" if st["tracking"] is None else "not tracking")
 
 
 class MountDock(QtWidgets.QDockWidget):
@@ -105,8 +109,14 @@ class MountDock(QtWidgets.QDockWidget):
         self.from_solve = QtWidgets.QPushButton("From solve")
         self.from_solve.setToolTip("the centre of the last plate solve")
         self.from_solve.clicked.connect(self.on_from_solve)
+        self.click_center = QtWidgets.QPushButton("Click && center")
+        self.click_center.setToolTip(
+            "then click a star (or anywhere) on the image: Center brings it to the middle (needs a "
+            "plate solve of this field for scale and orientation, e.g. Solve & sync)")
+        self.click_center.clicked.connect(self.on_click_center)
         g.addWidget(self.from_target, r, 0)
         g.addWidget(self.from_solve, r, 1)
+        g.addWidget(self.click_center, r, 2)
         r += 1
 
         self.goto_button = QtWidgets.QPushButton("Goto")
@@ -386,6 +396,48 @@ class MountDock(QtWidgets.QDockWidget):
         else:
             self.error = "no plate solution yet (Stack & plate solve, key s)"
 
+    def on_click_center(self):
+        """Arm the image: the next click there is centred (Center loop)."""
+        sol = self.main.solution
+        if self.mount is None:
+            return
+        if not sol or not sol.get("wcs"):
+            self.error = "click & center: plate-solve this field first (Solve & sync)"
+            return
+        self.main.view.pick_callback = self.on_click_picked
+        self.main.view.setCursor(QtCore.Qt.CrossCursor)
+        self.error = "click on the image where to center"
+
+    def click_target(self, x, y):
+        """J2000 target that brings live-image pixel (x, y) to the middle: its offset from the image
+        centre, taken through the last solution's WCS (scale, orientation), applied to where the
+        mount says it points (so a field moved since the solve still works)."""
+        from astropy.io import fits
+        from astropy.wcs import WCS
+        main, c = self.main, self.main.c
+        w = WCS(fits.getheader(main.solution["wcs"]))
+        rx, ry = c.region[:2]
+        dx, dy = main.marks_shift
+        sx, sy = main.marks_roi[0] - rx + dx, main.marks_roi[1] - ry + dy   # frame = stack + shift
+        (ra_c, ra_p), (dec_c, dec_p) = w.wcs_pix2world([c.width / 2 - sx, x - sx],
+                                                         [c.height / 2 - sy, y - sy], 0)
+        sep = mt.separation(ra_c, dec_c, ra_p, dec_p)
+        pa = mt.position_angle(ra_c, dec_c, ra_p, dec_p)
+        here = self.mount.position()
+        if here is None:
+            raise RuntimeError("the mount reports no position")
+        return mt.offset_by(*here, pa, sep), sep
+
+    def on_click_picked(self, x, y):
+        try:
+            (ra, dec), sep = self.click_target(x, y)
+        except Exception as e:
+            self.error = f"click & center: {e}"
+            return
+        self.set_target(ra, dec)
+        self.error = f"centering the clicked point ({sep * 60:.1f}′ from the middle)"
+        self.on_center()
+
     # ---- motion ----
     def on_goto(self, track=True):
         t = self.target()
@@ -436,7 +488,8 @@ class MountDock(QtWidgets.QDockWidget):
             self.jog_frame.setStyleSheet(
                 f"QFrame#jog {{ background: {color}; border-radius: 6px; }}" if color else
                 "QFrame#jog { border: 1px solid palette(mid); border-radius: 6px; }")
-        self.jog_frame.setToolTip({True: "tracking", False: "not tracking"}.get(tracking, "not connected"))
+        self.jog_frame.setToolTip({True: "tracking", False: "not tracking"}.get(
+            tracking, "tracking not reported by the driver" if self.mount else "not connected"))
 
     def on_home(self):
         self.job = None
@@ -511,6 +564,11 @@ class MountDock(QtWidgets.QDockWidget):
             return
         if job["phase"] == "slew":
             if not m.slewing():
+                job.update(phase="settle", until=time.monotonic() + SETTLE_S)
+        elif job["phase"] == "settle":
+            if m.slewing():                              # still moving (a correction pass)
+                job["until"] = time.monotonic() + SETTLE_S
+            elif time.monotonic() > job["until"]:
                 job.update(phase="stack", count=main.solve_count, started=time.monotonic())
                 main.on_stack_button()
         elif job["phase"] == "stack":
@@ -563,7 +621,7 @@ class MountDock(QtWidgets.QDockWidget):
         for w in (self.mount_combo, self.focus_combo, self.server_check, self.host_edit,
                   self.link_combo, self.port_edit):
             w.setEnabled(self.client is None and not self.busy)
-        for w in (self.goto_button, self.goto_still, self.center_button, self.sync_button,
+        for w in (self.goto_button, self.goto_still, self.center_button, self.click_center, self.sync_button,
                   self.solve_sync, self.track_check, self.park_button, self.abort_button,
                   self.home_button, self.rate_combo, *self.jog_buttons.values()):
             w.setEnabled(connected)
@@ -577,6 +635,7 @@ class MountDock(QtWidgets.QDockWidget):
                 if not self.jog_buttons[d].isDown():
                     self.on_jog(d, False)
             st = self.mount.status()
+            sim_cam.set_pointing(st["ra"], st["dec"])     # a simulated camera follows the mount
             self.watch_slew(st)
             what = motion(st)
             if self.job:
@@ -591,10 +650,14 @@ class MountDock(QtWidgets.QDockWidget):
                     alt, az = mt.altaz(st["ra"], st["dec"], site[0], site[1])
                     text += f"\nalt {alt:.1f}°  az {az:.1f}°"
             self.pos_label.setText(text)
-            if self.tracking_shown is not bool(st["tracking"]):
-                self.set_tint(bool(st["tracking"]))
+            known = st["tracking"] is not None     # None: the driver has no tracking switch
+            if self.tracking_shown is not st["tracking"]:
+                self.set_tint(st["tracking"])      # None: plain, as unknown
+            self.track_check.setEnabled(known)
+            self.track_check.setToolTip("" if known else
+                "this mount driver cannot switch or report tracking (set it on the mount)")
             self.track_check.blockSignals(True)
-            self.track_check.setChecked(st["tracking"])
+            self.track_check.setChecked(bool(st["tracking"]))
             self.track_check.blockSignals(False)
             self.park_button.setText("Unpark" if st["parked"] else "Park")
             self.home_button.setEnabled(st["can_home"])
@@ -606,6 +669,7 @@ class MountDock(QtWidgets.QDockWidget):
                                                    else "not connected"))
             if self.tracking_shown is not None:
                 self.set_tint(None)
+            sim_cam.set_pointing(None, None)
             self.pos_label.setText("")
             msg = ""
         self.msg_label.setText("\n".join(t for t in (self.error, msg) if t))

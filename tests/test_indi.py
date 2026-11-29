@@ -385,3 +385,13 @@ def test_guide_pulses_move_the_simulator(simulator):
     m.pulse("S", 2000)
     time.sleep(3.5)
     assert abs(m.position()[1] - dec0) * 3600 < 0.3 * expect
+
+
+def test_offset_by_and_position_angle():
+    for ra, dec in ((10.0, 20.0), (250.4, 36.5), (37.9, 89.26), (300.0, -60.0)):
+        for pa, sep in ((0.0, 0.5), (90.0, 0.3), (225.0, 1.2)):
+            r2, d2 = mt.offset_by(ra, dec, pa, sep)
+            assert mt.separation(ra, dec, r2, d2) == pytest.approx(sep, abs=1e-9)
+            assert mt.position_angle(ra, dec, r2, d2) == pytest.approx(pa, abs=1e-6)
+    r2, d2 = mt.offset_by(10.0, 20.0, 90.0, 0.1)            # east = larger RA
+    assert r2 > 10.0 and d2 == pytest.approx(20.0, abs=1e-3)

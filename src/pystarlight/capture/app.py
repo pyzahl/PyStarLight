@@ -299,6 +299,8 @@ def main(argv=None):
             if s.is_asi:
                 info["timestamp_row"] = "frame arrival (Pi clock), minus the exposure"
                 info["comment"] = camera.describe()
+            if camera.kind == "sim":
+                info["comment"] = camera.describe()            # SIMULATED, never a real recording
             # station and equipment from the config's [observer]; the site from the GPS only
             # with a fix (else the config's, marked SITE-SOURCE "config")
             observer = localconfig.section("observer")

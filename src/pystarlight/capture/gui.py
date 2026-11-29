@@ -575,7 +575,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ytrig_check.setVisible(self.c.is_veye)
         self.ytrig_spin.setVisible(self.c.is_veye)
         if not self.c.can_trigger:          # a video device (/dev/videoN), a ZWO ASI camera
-            what = "an ASI camera" if self.c.is_asi else "a video device"
+            what = ("an ASI camera" if self.c.is_asi else "the simulated camera"
+                    if self.c.camera.kind == "sim" else "a video device")
             self.gps_check.setChecked(False)
             self.gps_check.setText(f"GPS trigger  (not for {what})")
             self.gps_check.setToolTip(f"{what} is not triggered here: frames carry the "
@@ -2029,7 +2030,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if box[j, i] - sky < 10 * noise:
                 continue
             r = max(4, int(m["r"]))
-            ys, xs = slice(max(0, j - r), j + r + 1), slice(max(0, i - r), i + r + 1)
+            bh, bw = box.shape                  # clip at the box's far edges too (mgrid would not)
+            ys, xs = slice(max(0, j - r), min(bh, j + r + 1)), slice(max(0, i - r), min(bw, i + r + 1))
             w = np.clip(box[ys, xs] - sky - 3 * noise, 0, None)
             if w.sum() <= 0:
                 continue
