@@ -52,20 +52,28 @@ def _pick(frames, max_frames):
     return frames
 
 
-def remove_hot_pixels(img: np.ndarray, k: float = 6.0) -> np.ndarray:
+def remove_hot_pixels(img: np.ndarray, k: float = 6.0, k_neighbour: Optional[float] = None,
+                      neighbour_share: float = 0.0) -> np.ndarray:
     """Replace isolated single bright pixels (hot pixels, cosmic rays) by their 3x3 median.
 
-    A pixel is replaced only if it is far above the local background and none of its 8
-    neighbours is: stars (several pixels wide) always have bright neighbours and are untouched."""
+    A pixel is replaced only if it is more than k sigma above the local background and none of
+    its 8 neighbours is bright: above k_neighbour sigma (default k) and above neighbour_share of
+    the pixel's own excess. Stars (several pixels wide) always have bright neighbours and are
+    untouched: their neighbours carry 30-60 % of the peak for a FWHM of 1.5-2.5 px. A low
+    k_neighbour (e.g. 2.5) with neighbour_share 0.2 also keeps faint, sharp stars whose
+    neighbours stay under k sigma, while noise next to a strong hot pixel no longer saves it."""
     import cv2
     img = np.ascontiguousarray(img, dtype=np.float32)
     med = cv2.medianBlur(img, 3)                       # much faster than scipy for 3x3
     bg = float(np.median(med[::4, ::4]))
     # pixel noise from the raw image (the median-filtered image is smoother)
     noise = 1.4826 * float(np.median(np.abs(img[::4, ::4] - med[::4, ::4]))) * 1.2 or 1.0
-    bright = img > bg + k * noise
-    n_bright = ndimage.uniform_filter(bright.astype(np.float32), 3) * 9 - bright
-    hot = bright & (n_bright < 0.5) & (img - med > k * noise)
+    ring = np.ones((3, 3), bool)
+    ring[1, 1] = False
+    nmax = ndimage.maximum_filter(img, footprint=ring, mode='nearest')
+    kn = k if k_neighbour is None else k_neighbour
+    quiet = nmax - bg <= np.maximum(kn * noise, neighbour_share * (img - bg))
+    hot = (img > bg + k * noise) & quiet & (img - med > k * noise)
     return np.where(hot, med, img)
 
 

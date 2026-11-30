@@ -785,15 +785,47 @@ def movie_hints(metadata: dict, site: Optional[dict] = None, max_km: float = 20.
     return out
 
 
-def stack_frames(reader, start: int = 0, count: int = 16) -> np.ndarray:
-    """Median of `count` frames from `start`: deeper and free of cosmic rays and hot flickers."""
+BLACK_BOX = 5             # px: a "black box" is exact zeros at least this wide in both directions
+BLACK_CHANGE = 0.005      # stop stacking when this fraction of the frame turns black (or back)
+
+
+def black_boxes(img: np.ndarray, size: int = BLACK_BOX) -> np.ndarray:
+    """Mask of the frame's black boxes: areas of exact zeros at least size x size (pixels a camera
+    did not read out, e.g. outside its ROI windows). Single zero pixels of a clipped background
+    are not boxes."""
+    from scipy.ndimage import binary_dilation, minimum_filter
+    core = minimum_filter((np.asarray(img) == 0).astype(np.uint8), size, mode='nearest').astype(bool)
+    return binary_dilation(core, np.ones((size, size), bool)) & (np.asarray(img) == 0)
+
+
+def stack_frames(reader, start: int = 0, count: int = 16, info: Optional[dict] = None) -> np.ndarray:
+    """Median of up to `count` frames from `start`: deeper and free of cosmic rays and hot flickers.
+    Stops before the first frame whose black boxes (black_boxes: a camera's ROI windows, e.g. a full
+    first frame, then only windows) differ from the first frame's: a median over changing windows
+    has hard window edges the plate solver takes for stars. Black boxes left in the stack are set to
+    the median of the real pixels (no edges). info: filled with 'frames' (used), 'black_px'."""
     stop = min(len(reader) - 1, start + count - 1)
-    return np.median([f.image.astype(np.float32) for f in reader.frames(start, stop)], axis=0)
+    frames, first = [], None
+    for f in reader.frames(start, stop):
+        img = f.image.astype(np.float32)
+        box = black_boxes(img)
+        if first is None:
+            first = box
+        elif np.count_nonzero(box ^ first) > BLACK_CHANGE * box.size:
+            break
+        frames.append(img)
+    out = np.median(frames, axis=0) if len(frames) > 1 else frames[0]
+    if first is not None and first.any() and (~first).any():
+        out = np.where(first, np.float32(np.median(out[~first])), out)
+    if info is not None:
+        info.update(frames=len(frames), black_px=int(first.sum()) if first is not None else 0)
+    return out
 
 
 def solve_movie(movie_path: str, cfg: Optional[dict] = None, site_name: Optional[str] = None,
                 start: int = 0, log: Callable[[str], None] = print,
-                cancel: Optional[threading.Event] = None, force: bool = False):
+                cancel: Optional[threading.Event] = None, force: bool = False, method: str = 'auto',
+                target: str = '', target_radec: Optional[tuple[float, float]] = None):
     """Plate-solve a recording once and cache the solution as <movie>.wcs.fit.
 
     Uses a median stack of [astrometry] stack_frames frames. Hints: the plate scale from
@@ -802,7 +834,10 @@ def solve_movie(movie_path: str, cfg: Optional[dict] = None, site_name: Optional
     unless the recording was made more than 20 km from the station ([observer] latitude /
     longitude: someone else's optics); none with scale_hint = false. site_name: unused (kept
     for callers). The recording's RA/Dec as the
-    field centre unless center_hint = false. Returns (astropy WCS, Orientation)."""
+    field centre unless center_hint = false. Returns (astropy WCS, Orientation).
+    method: 'auto' (the solvers, then the target as the fallback) or 'target' (only the solve from
+    the target star: target_solve). target / target_radec: the target's name and position (e.g.
+    the viewer's star field), default: what the recording names."""
     from pathlib import Path
 
     from ..config import load
@@ -813,17 +848,40 @@ def solve_movie(movie_path: str, cfg: Optional[dict] = None, site_name: Optional
     p = Path(movie_path)
     dest = solution_path(p)
     with open_movie(str(p)) as mv:
-        shape = mv.read(start).image.shape
+        first = mv.read(start)
+        shape, date = first.image.shape, str(getattr(first, 'date', '') or '')
         if dest.exists() and not force:
             w = load_wcs(str(dest))
             log(f'using cached plate solution {dest.name}')
             return w, orientation(w, shape)
-        img = stack_frames(mv, start, int(acfg['stack_frames']))
+        want = int(acfg['stack_frames'])
+        stacked = {}
+        img = stack_frames(mv, start, want, stacked)
+        if stacked['frames'] < want and start + stacked['frames'] < len(mv):
+            # the black boxes changed (camera ROI windows, e.g. a full first frame, then windows):
+            # the next run of frames may be the longer, deeper one
+            nxt = {}
+            img2 = stack_frames(mv, start + stacked['frames'], want, nxt)
+            if nxt['frames'] > stacked['frames']:
+                log(f"frames {start}-{start + stacked['frames'] - 1} have other black boxes (camera ROI "
+                    f"windows): stacking the {nxt['frames']} frames from {start + stacked['frames']}")
+                start, img, stacked = start + stacked['frames'], img2, nxt
         meta = dict(getattr(mv, 'metadata', {}) or {})
+    if stacked['frames'] < want:
+        log(f"stack of {stacked['frames']} frame(s) only: the next frame has other black boxes "
+            '(camera ROI windows)')
+    if stacked['black_px']:
+        log(f"black boxes ({stacked['black_px']} px, not read out) set to the background")
     top, bottom = stamp_rows(img)
     if top or bottom:
         log(f'timestamp rows blanked: top {top}, bottom {bottom}')
         img = prepare_for_astrometry(img, top, bottom)
+    from ..stacking import remove_hot_pixels
+    clean = remove_hot_pixels(img, k=6.0, k_neighbour=2.5, neighbour_share=0.2)
+    spikes = int(np.count_nonzero(clean != img))
+    if spikes:
+        log(f'{spikes} hot pixel(s) removed before solving (single pixels, no bright neighbour)')
+    img = clean
     scale = None
     obs = cfg.get('observer') or {}
     home = ({'lat': obs['latitude'], 'lon': obs['longitude']}
@@ -850,19 +908,94 @@ def solve_movie(movie_path: str, cfg: Optional[dict] = None, site_name: Optional
     else:
         log("WARNING: the recording carries no focal length / sensor and [fallback_equipment] is "
             "not set: no plate-scale hint (blind solve)")
-    path, job = solve_astrometry_net(img, workdir=str(dest.parent / '.wcs-work'), frame_num=start, log=log,
-                                     cancel=cancel, scale_arcsec=scale, center=center,
-                                     scale_err_pct=float(acfg['scale_err_pct']), dest=str(dest),
-                                     return_job=True, solver=acfg.get('solver', 'auto'),
-                                     api_key=acfg.get('api_key') or None, timeout=acfg.get('timeout_s'))
-    w = load_wcs(path)
+    extra = {}
+    if method == 'target':
+        found = _solve_from_target(img, meta, cfg, scale, hints, dest, log, date, target, target_radec,
+                                   forced=True)
+        if found is None:
+            raise RuntimeError('no solution from the target star (see the messages above)')
+        w, extra = found
+        job = 'target'
+    else:
+        w, job, extra = _solve_with_solvers(img, start, dest, log, cancel, scale, center, acfg, meta, cfg,
+                                            hints, date)
     o = orientation(w, shape)
     import json
     with open(dest.with_suffix('.json'), 'w') as f:
         json.dump({'job_id': job, 'stack_start': start, 'stack_frames': int(acfg['stack_frames']),
-                   'orientation': o.__dict__}, f, indent=1)
+                   'orientation': o.__dict__, **extra}, f, indent=1)
     log('plate solution: ' + o.describe())
     return w, o
+
+
+def _solve_with_solvers(img, start, dest, log, cancel, scale, center, acfg, meta, cfg, hints, date):
+    """astrometry.net / ASTAP (solve_astrometry_net), the target star as the fallback:
+    (WCS, job id, extra json)."""
+    extra = {}
+    try:
+        path, job = solve_astrometry_net(img, workdir=str(dest.parent / '.wcs-work'), frame_num=start,
+                                         log=log, cancel=cancel, scale_arcsec=scale, center=center,
+                                         scale_err_pct=float(acfg['scale_err_pct']), dest=str(dest),
+                                         return_job=True, solver=acfg.get('solver', 'auto'),
+                                         api_key=acfg.get('api_key') or None, timeout=acfg.get('timeout_s'))
+        w = load_wcs(path)
+    except Exception as e:
+        if cancel is not None and cancel.is_set():
+            raise
+        found = _solve_from_target(img, meta, cfg, scale, hints, dest, log, date)
+        if found is None:
+            raise
+        log(f'(the solvers failed: {e})')
+        w, extra = found
+        job = 'target'
+    return w, job, extra
+
+
+def _solve_from_target(img, meta, cfg, scale, hints, dest, log, date='', name='', radec=None,
+                       forced=False):
+    """solve_movie's fallback when astrometry.net / ASTAP fail: target_solve.solve_from_target with
+    the recording's named target ([astrometry] target_solve, default on). Its scale: the hint, else
+    the config's scale_arcsec or the recording's optics or [fallback_equipment] even with
+    scale_hint = false (needed here). Writes the solution to dest. (WCS, extra json) or None."""
+    acfg = cfg['astrometry']
+    if not forced and not acfg.get('target_solve', True):
+        return None
+    from . import target_solve as ts
+    name = name or ts.target_name(meta)
+    if not name:
+        log('solve from the target: the recording names no target star '
+            '(TARGET-STAR / OBJNAME "... occ. ...")')
+        return None
+    if not scale:
+        if float(acfg.get('scale_arcsec') or 0) > 0:
+            scale = float(acfg['scale_arcsec'])
+        elif hints['scale']:
+            scale = hints['scale'][0]
+        elif not hints['other_site'] and fallback_scale(meta, cfg.get('fallback_equipment')):
+            scale = fallback_scale(meta, cfg.get('fallback_equipment'))[0]
+    if not scale:
+        log('solve from the target: needs the plate scale ([astrometry] scale_arcsec)')
+        return None
+    log(f'trying to solve from the target {name} ({scale:.2f}"/px)')
+    epoch = None
+    date = (date or str(meta.get('DATE-OBS') or ''))[:10]             # proper motions to this date
+    try:
+        from datetime import datetime
+
+        from .catnames import decimal_year
+        epoch = decimal_year(datetime.strptime(date, '%Y-%m-%d')) if date else None
+    except (ValueError, TypeError):
+        epoch = None
+    res = ts.solve_from_target(img, name, meta, cfg, scale_arcsec=scale,
+                               scale_err=float(acfg.get('scale_err_pct', 20)) / 100.0, epoch=epoch, log=log,
+                               position=radec)
+    if res is None:
+        return None
+    w, info = res
+    from astropy.io import fits
+    fits.PrimaryHDU(header=w.to_header()).writeto(str(dest), overwrite=True)
+    return w, {'solved_by': 'target', 'target_solve': {k: v for k, v in info.items() if k != 'stars'},
+               'matched_stars': info['stars']}
 
 
 def solution_path(movie_path) -> Path:

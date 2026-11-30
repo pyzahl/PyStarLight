@@ -94,3 +94,13 @@ def test_object_name():
     assert object_name({'OBJECT': 'Juno'}) == 'Juno'
     assert object_name({'OBJNAME': ''}, 'Arecibo_20261011_042339_1.ravf') == 'Arecibo'
     assert object_name({'OBJNAME': ''}, 'None_20261011_042339_1.ravf') == ''
+
+
+def test_min_drop_removes_shallow_but_significant_steps():
+    y = event(T[100], T[130], depth=0.99, noise=0.01, seed=3)
+    y -= 0.3 * np.clip((np.minimum(T + DT / 2, T[400]) - np.maximum(T - DT / 2, T[380])) / DT, 0, 1)
+    assert len(steps.fit_steps(T, y).transitions) == 4             # the 30 % dip is 30 sigma
+    fit = steps.fit_steps(T, y, min_drop=steps.min_drop_fraction(0.5))   # 0.5 mag = 37 %
+    assert [tr.kind for tr in fit.transitions] == ['D', 'R']
+    assert fit.transitions[0].time == pytest.approx(T[100], abs=DT)
+    assert steps.min_drop_fraction(0) == 0 and steps.min_drop_fraction(2.5) == pytest.approx(0.9)

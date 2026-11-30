@@ -445,6 +445,11 @@ class Viewer:
         self._auto_ap_ax = self.fig.add_axes([0.685, 0.951, 0.05, 0.032])
         self._auto_ap_button = Button(self._auto_ap_ax, 'Auto ap')
         self._auto_ap_button.on_clicked(lambda e: self.auto_from_field())
+        # T-solve: plate solution from the target star in the star field (wcs/target_solve.py), at any
+        # time; an empty field is filled with the target the recording names
+        self._tsolve_ax = self.fig.add_axes([0.815, 0.951, 0.05, 0.032])
+        self._tsolve_button = Button(self._tsolve_ax, 'T-solve')
+        self._tsolve_button.on_clicked(lambda e: self.solve_from_target())
         self.marker = None            # the star entered: wcs.identify.find_star dict
         self._marker_artists = []
         self._solved_stack = None     # (wcs, median stack of the solved frames) for the drift
@@ -863,7 +868,37 @@ class Viewer:
 
     # ---------------------------------------------------------------- plate solution
 
-    def start_solve(self, force: bool = False):
+    def solve_from_target(self):
+        """T-solve button: plate-solve now from the target star (solve_movie method 'target'): the
+        star in the star field, or, when it is empty, the target the recording names (TARGET-STAR,
+        OBJNAME '... occ. TYC ...'), which is put into the field. Needs the plate scale
+        ([astrometry] scale_arcsec, the recording's or the fallback optics) and the local Gaia
+        catalogue. Replaces a solution there is."""
+        from .wcs.target_solve import target_name
+        if self._solve_job is not None:
+            self.say('a plate solve is running (Esc stops it)')
+            return
+        text = self._star_box.text.strip()
+        if not text:
+            text = target_name(getattr(self.movie, 'metadata', {}) or {})
+            if not text:
+                self.say('T-solve: type the target star into the star field (UCAC4 / TYC / Gaia DR3 name): '
+                         'the recording names none')
+                return
+            self._star_setting = True
+            self._star_box.set_val(text)
+            self._star_setting = False
+            self.say(f'T-solve: target {text} from the recording')
+        m = self.marker or {}
+        same = text in (m.get('query'), m.get('name'))
+        radec = (m['ra'], m['dec']) if same and m.get('ra') is not None and m.get('dec') is not None else None
+        self._before_tsolve = (self.wcs, self.orient, self.stars) if self.orient is not None else None
+        self.wcs = self.orient = None
+        self.stars = []
+        self.start_solve(force=True, method='target', target=text, target_radec=radec)
+
+    def start_solve(self, force: bool = False, method: str = 'auto', target: str = '',
+                    target_radec=None):
         from .wcs.solve import solve_movie
         self._skip_ident = False
         cancel = self._solve_cancel = threading.Event()
@@ -871,7 +906,8 @@ class Viewer:
         def work():       # after Esc (stop_jobs) the results of this thread are dropped
             try:
                 wcs, orient = solve_movie(str(self.path), self.cfg, log=self._solve_log,
-                                          force=force, cancel=cancel)
+                                          force=force, cancel=cancel, method=method, target=target,
+                                          target_radec=target_radec)
                 if cancel.is_set():
                     return
                 self.wcs, self.orient = wcs, orient
@@ -904,6 +940,11 @@ class Viewer:
             return
         self._solve_timer.stop()
         self._solve_job = None
+        before, self._before_tsolve = getattr(self, '_before_tsolve', None), None
+        if self.orient is None and before is not None:      # a failed T-solve keeps the old solution
+            self.wcs, self.orient, self.stars = before
+            self.say_job(f'{self._solve_msg} (the previous plate solution is kept)')
+            return
         if self.orient is None:
             self.say_job(self._solve_msg)
             self._auto_now()                        # references only (no names without a solution)
@@ -2525,11 +2566,16 @@ class Viewer:
             if err is not None:
                 self.say_job(f'PySyzygos prediction: {err}')
                 return
+            used = self.step_min_drop()
             self._prediction = res
             if res is None:
                 print(f'{self.path.name}: no PySyzygos prediction for {asteroid or "this recording"}')
                 return
-            if self._event_args:
+            if self._event_args and self.step_min_drop() > used:   # a stricter step fit now
+                print(f'{self.path.name}: step fit again with a minimum drop of '
+                      f'{100 * self.step_min_drop():.0f} % (prediction {res["mag_drop"]:.2f} mag)')
+                self.show_result()
+            elif self._event_args:
                 self._draw_summary('_summary_mag_fig', '-summary-mag', self._mag_summary_kw)
                 if self._diffraction and self._diffraction[0] is self._event_args[4][0]:
                     self._draw_diffraction()
@@ -2538,6 +2584,17 @@ class Viewer:
             print(msg)
             self.say_job(msg)
         self._background('prediction', lambda: pr.lookup(cfg, asteroid, stars, first, last), done)
+
+    def step_min_drop(self) -> float:
+        """The step fit's minimum drop as a fraction of the flux: [analysis] step_min_drop_mag, or
+        with a PySyzygos prediction step_min_drop_predicted x its predicted flux drop (in flux, not
+        mag: a predicted 13 mag would ask more than any noise-limited bottom shows), the larger."""
+        from .steps import min_drop_fraction
+        a = self.cfg['analysis']
+        own = min_drop_fraction(float(a.get('step_min_drop_mag', 0.0) or 0.0))
+        share = float(a.get('step_min_drop_predicted', 0.0) or 0.0)
+        pred = (self._prediction or {}).get('drop_fraction')
+        return max(own, share * pred) if pred and share > 0 else own
 
     def prediction_report(self) -> Optional[dict]:
         """prediction.compare of the last result's step fit with the PySyzygos prediction (None: none)."""
@@ -2827,7 +2884,8 @@ class Viewer:
         signals = {n: lc[n]['signal'] for n in [target, *refs, *others]}
         mags, calibrated = nz.magnitudes(signals, refs, ref_mags, window=window)
         ens, m0, _ = nz.ensemble(signals, refs, ref_mags, window=window)
-        fit = st.fit_steps(plot.seconds(lc), np.asarray(signals[target], dtype=float) / ens)
+        fit = st.fit_steps(plot.seconds(lc), np.asarray(signals[target], dtype=float) / ens,
+                           min_drop=self.step_min_drop())
         label = f'{band} in mag' if calibrated else '\u0394mag to the references in mag'
         return mags, label, (fit, m0)
 

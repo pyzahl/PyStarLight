@@ -115,6 +115,7 @@ def test_viewer_shows_and_writes_the_prediction(movie, tmp_path):  # noqa: F811
     path = tmp_path / 'favorites.csv'
     write_csv(path, [row(best_utc=when, duration_s='2.3', mag_drop='3.0')])
     v.cfg['prediction'] = {'enabled': True, 'favorites_csv': str(path)}
+    v.cfg['analysis']['step_min_drop_predicted'] = 0.0     # keep the synthetic step fit (no refit)
     v._prediction_state = ''
     v.start_prediction()
     v.finish_jobs()
@@ -130,3 +131,16 @@ def test_viewer_shows_and_writes_the_prediction(movie, tmp_path):  # noqa: F811
     v.finish_jobs()
     table = '\n'.join(t.get_text() for ax in v._diffraction_fig.axes for t in ax.texts)
     assert 'DNR' in table and 'level' in table and 'PySyzygos 476_20261130T0230' in table
+
+
+def test_step_min_drop_from_config_and_prediction():
+    from types import SimpleNamespace
+
+    from pystarlight.viewer import Viewer
+    v = SimpleNamespace(cfg={'analysis': {'step_min_drop_mag': 0.5, 'step_min_drop_predicted': 0.5}},
+                        _prediction=None)
+    assert Viewer.step_min_drop(v) == pytest.approx(steps.min_drop_fraction(0.5))
+    v._prediction = prediction.from_csv_row(row(mag_drop='13.0'))     # a bright star: 13 mag predicted
+    assert Viewer.step_min_drop(v) == pytest.approx(0.5, abs=1e-4)    # half the flux, not 6.5 mag
+    v._prediction = prediction.from_csv_row(row(mag_drop='0.3'))
+    assert Viewer.step_min_drop(v) == pytest.approx(steps.min_drop_fraction(0.5))   # config wins

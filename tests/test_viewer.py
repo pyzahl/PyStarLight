@@ -1037,3 +1037,35 @@ def test_status_line_stays_one_line():
     assert '\n' not in line and len(line) <= Viewer.STATUS_CHARS and line.endswith('...')
     assert Viewer.one_line('short\n  message') == 'short message'
     assert Viewer.one_line('TYC 3574-1718-1  G 9.9') == 'TYC 3574-1718-1  G 9.9'      # spaces kept
+
+
+def test_t_solve_takes_the_target_from_the_recording_and_keeps_a_solution_on_failure(movie, monkeypatch):
+    from astropy.wcs import WCS
+
+    from pystarlight.wcs import orientation, solve
+    w = WCS(naxis=2)
+    w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    w.wcs.crval, w.wcs.crpix = (268.87, -30.02), (160, 120)
+    w.wcs.cd = [[2.4 / 3600, 0], [0, 2.4 / 3600]]
+    calls = []
+
+    def fake(path, cfg, **kw):
+        calls.append(kw)
+        if kw.get('method') == 'target' and len(calls) > 1:
+            raise RuntimeError('no solution from the target star')
+        return w, orientation(w, (240, 320))
+    monkeypatch.setattr(solve, 'solve_movie', fake)
+    monkeypatch.setattr(solve, 'field_stars', lambda *a, **kw: [])
+    v = Viewer(str(movie))
+    meta = dict(getattr(v.movie, 'metadata', {}) or {})
+    v.movie.metadata = {**meta, 'OBJNAME': '(199) Byblis occ. TYC 7378-00213-1'}
+    v._star_box.set_val('')
+    v.solve_from_target()
+    assert v._star_box.text == 'TYC 7378-00213-1'
+    v._solve_job.join(10)
+    v._poll_solve()
+    assert calls[-1]['method'] == 'target' and calls[-1]['target'] == 'TYC 7378-00213-1' and v.wcs is w
+    v.solve_from_target()                                      # fails now: the solution stays
+    v._solve_job.join(10)
+    v._poll_solve()
+    assert v.wcs is w and 'previous plate solution is kept' in v.job_status.get_text()

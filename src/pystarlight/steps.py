@@ -225,12 +225,15 @@ def _timing(t: np.ndarray, y: np.ndarray, dt: float, a: Level, b: Level, k: int,
 
 
 def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
-              min_significance: float = 5.0) -> StepFit:
+              min_significance: float = 5.0, min_drop: float = 0.0) -> StepFit:
     """Piecewise-constant fit of y (flux) against t (s); NaN rows are left out.
     penalty: a change point must lower chi^2 by more than penalty * ln(n) (6: about 6.4 sigma
     for 600 rows; red noise in a real curve needs more than the BIC's 2).
     min_significance: a kept step's level change in units of its error (with the levels'
-    own scatter, which also counts slow wander the noise estimate misses)."""
+    own scatter, which also counts slow wander the noise estimate misses).
+    min_drop: a kept step's level change as a fraction of the brighter level (0 = any; e.g.
+    min_drop_fraction(0.5) for 0.5 mag): significant but shallow steps (scintillation, a
+    neighbour, tracking) are dropped, the smallest first, as for min_significance."""
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(t) & np.isfinite(y)
@@ -260,6 +263,11 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
             near = abs(levels[i].value - levels[i - 1].value) < abs(levels[i].value - levels[i + 1].value)
             cps.pop(i - 1 if near else i)
             continue
+        frac = [abs(levels[i].value - levels[i + 1].value)
+                / max(levels[i].value, levels[i + 1].value, 1e-300) for i in range(len(cps))]
+        if frac and min(frac) < min_drop:
+            cps.pop(int(np.argmin(frac)))
+            continue
         if not z or min(z) >= min_significance:
             break
         cps.pop(int(np.argmin(z)))
@@ -273,6 +281,11 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
         lev.stop = int(rows[lev.stop - 1]) + 1
     fit.levels = levels
     return fit
+
+
+def min_drop_fraction(mag: float) -> float:
+    """A drop of `mag` magnitudes as a fraction of the flux: 1 - 10^(-0.4 mag) (0 for mag <= 0)."""
+    return 1 - 10 ** (-0.4 * mag) if mag and mag > 0 else 0.0
 
 
 def to_mag(flux, m0: float = 0.0):

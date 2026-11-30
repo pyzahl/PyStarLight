@@ -23,6 +23,23 @@ uses [Semantic Versioning](https://semver.org/).
   O-C, duration, mag drop, combined magnitude (box in `-summary-mag`, `event.json` "prediction";
   config `[prediction]`).
 
+- **Plate solve from the target star** (`wcs/target_solve.py`): when astrometry.net and ASTAP fail
+  (few stars: short exposures, camera ROI windows) and the recording names its target
+  (`TARGET-STAR`, `OBJNAME "... occ. TYC ..."`), the target's Gaia position and the plate scale
+  leave only the rotation: target-anchored star pairs vote for scale / rotation / mirror, the
+  winner must beat any other solution by 2 matched stars, then a TAN fit of all matched stars.
+  Config `[astrometry] target_solve` (default on); needs the local Gaia catalogue and a scale.
+  First case: (199) Byblis 2026-09-25, 12 of 20 stars, 2.403"/px, rms 0.7 px. Viewer button
+  **T-solve** forces it at any time (`solve_movie(method='target')`): the star in the star field, or,
+  when empty, the target the recording names, put into the field; a failed T-solve keeps the
+  previous solution.
+- **Solve stack for ROI cameras:** stacking stops where a camera's black boxes (pixels not read
+  out) change, the longer run of identical frames is used, black boxes are set to the background
+  (no window edges as false stars); hot pixels are removed before solving
+  (`remove_hot_pixels(k_neighbour=, neighbour_share=)`: noise next to a hot pixel no longer saves it).
+- **Step fit minimum drop** (`[analysis] step_min_drop_mag`, `step_min_drop_predicted`): shallow but
+  significant false steps are dropped.
+
 ## [1.1.0] - 2026-11-27
 
 ### Added
