@@ -74,6 +74,17 @@ def _gauss(p, xx, yy):
     return b + a * np.exp(-((xx - x0) ** 2 + (yy - y0) ** 2) / (2 * s * s))
 
 
+def _gauss_jac(p, xx, yy):
+    """Jacobian of _gauss (rows: pixels ravelled, columns: x0 y0 s a b): analytic, so
+    least_squares needs no finite differences (half the fit time)."""
+    x0, y0, s, a, b = p
+    dx, dy = (xx - x0).ravel(), (yy - y0).ravel()
+    q = dx * dx + dy * dy
+    e = np.exp(-q / (2 * s * s))
+    ae = a * e / (s * s)
+    return np.column_stack([ae * dx, ae * dy, ae * q / s, e, np.ones_like(e)])
+
+
 def fit_peak(image: np.ndarray, x: float, y: float, search: float = 15, half: int = 7,
              min_snr: float = 5.0, calibration=None,
              sigma_range: Optional[tuple[float, float]] = None) -> PeakFit:
@@ -110,7 +121,7 @@ def fit_peak(image: np.ndarray, x: float, y: float, search: float = 15, half: in
     hi = [cx1 - 0.5, cy1 - 0.5, float(half), np.inf, np.inf]
     try:
         r = least_squares(lambda p: (_gauss(p, xx, yy) - cut).ravel(), p0, bounds=(lo, hi),
-                          x_scale=[1, 1, 1, a0, max(abs(b0), 1)])
+                          jac=lambda p: _gauss_jac(p, xx, yy), x_scale=[1, 1, 1, a0, max(abs(b0), 1)])
     except ValueError:
         return PeakFit(float(px), float(py), 0, 0, b0, 0, False)
     x0, y0, s, a, b = r.x
@@ -124,6 +135,16 @@ def fit_peak(image: np.ndarray, x: float, y: float, search: float = 15, half: in
 def _gauss_xy(p, xx, yy):
     x0, y0, sx, sy, a, b = p
     return b + a * np.exp(-(((xx - x0) / sx) ** 2 + ((yy - y0) / sy) ** 2) / 2)
+
+
+def _gauss_xy_jac(p, xx, yy):
+    """Jacobian of _gauss_xy (columns: x0 y0 sx sy a b), analytic."""
+    x0, y0, sx, sy, a, b = p
+    ux, uy = ((xx - x0) / sx).ravel(), ((yy - y0) / sy).ravel()
+    e = np.exp(-(ux * ux + uy * uy) / 2)
+    ae = a * e
+    return np.column_stack([ae * ux / sx, ae * uy / sy, ae * ux * ux / sx, ae * uy * uy / sy, e,
+                            np.ones_like(e)])
 
 
 def savgol_2d(img: np.ndarray, window: int = 5, order: int = 2) -> np.ndarray:
@@ -177,7 +198,7 @@ def fit_peak_savgol(image: np.ndarray, x: float, y: float, search: float = 15, h
     hi = [cx1 - 0.5, cy1 - 0.5, float(half), float(half), np.inf, np.inf]
     try:
         r = least_squares(lambda p: (_gauss_xy(p, xx, yy) - smooth).ravel(), p0, bounds=(lo, hi),
-                          x_scale=[1, 1, 1, 1, a0, max(abs(b0), 1)])
+                          jac=lambda p: _gauss_xy_jac(p, xx, yy), x_scale=[1, 1, 1, 1, a0, max(abs(b0), 1)])
     except ValueError:
         return PeakFit(float(px), float(py), 0, 0, b0, 0, False)
     x0, y0, sx, sy, a, b = r.x

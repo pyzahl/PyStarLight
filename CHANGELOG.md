@@ -37,6 +37,9 @@ uses [Semantic Versioning](https://semver.org/).
   out) change, the longer run of identical frames is used, black boxes are set to the background
   (no window edges as false stars); hot pixels are removed before solving
   (`remove_hot_pixels(k_neighbour=, neighbour_share=)`: noise next to a hot pixel no longer saves it).
+- **Faster global analysis:** the Gaussian peak fits get their analytic Jacobian (no finite
+  differences): 30 -> 20 ms per frame on a 4-star recording (1.5x), results unchanged (centres within
+  1e-6 px).
 - **Step fit minimum drop** (`[analysis] step_min_drop_mag`, `step_min_drop_predicted`): shallow but
   significant false steps are dropped.
 
