@@ -20,6 +20,8 @@ What it does:
 
   PyStarLight-Setup.cmd                    install or update to the latest release
   PyStarLight-Setup.cmd -Version v1.1.0    a given release
+  PyStarLight-Setup.cmd -Version main      the current source from GitHub (a branch or a commit id too:
+                                           built here, a minute more; the latest release's constraints)
   PyStarLight-Setup.cmd -Uninstall         remove (keeps the settings: %APPDATA%\pystarlight)
   PyStarLight-Setup.cmd -Uninstall -Purge  remove the settings and logs as well
   -Wheel X.whl -Constraints c.txt          install a local build (tests); -NoDesktop no desktop icons
@@ -162,6 +164,27 @@ function Get-Release {
             return @{ tag = 'main'; constraints = '';
                       wheel = "https://github.com/$Repo/archive/refs/heads/main.zip" }
         }
+    } elseif ($Version -notmatch '^v\d') {
+        # a branch or a commit (not a release tag): its source from GitHub, built here, with the
+        # package versions (constraints.txt) of the latest release when there is one
+        Say "   source $Version from GitHub (built here, a minute more)"
+        $cp = ''
+        try {
+            $all = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases" -UseBasicParsing -Headers $hdr
+            $last = $all | Where-Object { -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+            $c = $last.assets | Where-Object { $_.name -like 'constraints*.txt' } | Select-Object -First 1
+            if ($c) {
+                $dl = Join-Path $App 'downloads'
+                New-Item -ItemType Directory -Force -Path $dl | Out-Null
+                $cp = Join-Path $dl $c.name
+                Download $c.browser_download_url $cp
+                Say "   package versions of release $($last.tag_name)"
+            }
+        } catch {
+            Say "   no release constraints ($($_.Exception.Message)): newest package versions"
+        }
+        return @{ tag = $Version; constraints = $cp;
+                  wheel = "https://github.com/$Repo/archive/$Version.zip" }
     } else {
         $api = "https://api.github.com/repos/$Repo/releases/tags/$Version"
         try {
@@ -287,6 +310,8 @@ function Install-Shortcuts {
         @('Check installation', (Join-Path $env:SystemRoot 'System32\cmd.exe'), "/k `"`"$(Join-Path $Bin 'pystarlight.exe')`" doctor --extras desktop`"", 'pystarlight doctor'),
         @('Logs', (Join-Path $env:SystemRoot 'explorer.exe'), "`"$(Join-Path $App 'logs')`"", 'The programs'' log files'),
         @('Update PyStarLight', $ps, "$setup -Pause", 'Install the latest release'),
+        @('Update from GitHub (main)', $ps, "$setup -Version main -Pause",
+          'Install the current source from GitHub (between releases)'),
         @('Install ASTAP (plate solver)', $ps, "$setup -Astap -Pause", 'Offline plate solving: ASTAP + D80 from hnsky.org'),
         @('Uninstall PyStarLight', $ps, "$setup -Uninstall -Pause", 'Remove PyStarLight (keeps the settings)')
     )
@@ -407,11 +432,16 @@ if ($Astap) {                           # Start menu "Install ASTAP": only that
 Get-Uv
 $before = Installed-Version
 $rel = Get-Release
-if ($before -and $rel.tag -ne 'local' -and ('v' + $before) -eq $rel.tag) {
+# what was installed last (a release tag, a branch / commit, 'local'): a source install of main
+# carries the release's version number too, so only the same origin counts as up to date
+$marker = Join-Path $App 'installed-from.txt'
+$from = $(if (Test-Path $marker) { (Get-Content $marker -Raw).Trim() } else { 'v' + $before })
+if ($before -and $rel.tag -match '^v\d' -and ('v' + $before) -eq $rel.tag -and $from -eq $rel.tag) {
     Step "PyStarLight $before is the latest release: nothing to install"
 } else {
     Ensure-Closed 'the setup'           # also for a damaged install whose version cannot be read
     Install-Package $rel
+    Set-Content -Path $marker -Value $rel.tag -Encoding ASCII
 }
 Install-Shortcuts
 Install-FileTypes
@@ -423,7 +453,8 @@ $doctor = $LASTEXITCODE
 
 Write-Host ''
 Write-Host "PyStarLight $(Installed-Version) is installed." -ForegroundColor Green
-Say '  Start menu: PyStarLight -> Analyze, Player, Camera, Settings, Check installation, Update, Install ASTAP, Uninstall'
+Say '  Start menu: PyStarLight -> Analyze, Player, Camera, Settings, Check installation, Update,'
+Say '              Update from GitHub (main), Install ASTAP, Uninstall'
 if ($astapOk) {
     Say '  Plate solving: offline with ASTAP.'
 } else {

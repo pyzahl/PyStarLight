@@ -10,7 +10,7 @@ classic, more hands-on analysis.
 PyStarLight is a Python library with one command on top of it, `pystarlight`, and three
 programs behind it:
 
-- **`pystarlight analyze`, the analysis** (PyStarLight 1.2.0). It opens a recording in any
+- **`pystarlight analyze`, the analysis** (PyStarLight 1.2.1). It opens a recording in any
   common format and plate-solves the field (online or offline). It finds the target by name
   (Gaia DR3, UCAC4, TYC, SIMBAD) or as the star on an asteroid's path (JPL Horizons, e.g.
   `(476) Hedwig`), even when the star is too faint to see. **Auto ap** (or `--auto`, also
@@ -125,7 +125,7 @@ click **Run**.
   versions it was tested with (extra `desktop`). It goes into `%LOCALAPPDATA%\PyStarLight` and
   changes neither PATH nor other Python installations.
 - **Start menu folder PyStarLight:** Analyze, Player, Camera, Settings, Check installation, Logs,
-  Update PyStarLight, Install ASTAP (plate solver), Uninstall PyStarLight.
+  Update PyStarLight, Update from GitHub (main), Install ASTAP (plate solver), Uninstall PyStarLight.
 - **Desktop icons:** Analyze, Player, Camera.
 - **Open with:** `.ravf` `.ser` `.adv` `.aav` open in the player when double-clicked, if no other
   program owns them. The player and the analyzer are also offered under *Open with* (`.avi` too).
@@ -133,7 +133,9 @@ click **Run**.
   If one cannot start, a message box says why.
 - **Settings:** Start menu → *Settings* opens `%APPDATA%\pystarlight\config.toml` in Notepad
   (created from the template the first time).
-- **Update:** run the file again, or *Update PyStarLight*. **Uninstall:** *Uninstall PyStarLight*.
+- **Update:** run the file again, or *Update PyStarLight*. Between releases *Update from GitHub
+  (main)* (or `PyStarLight-Setup.cmd -Version main`, also a branch or a commit id) installs the
+  current source from GitHub, built on the machine. **Uninstall:** *Uninstall PyStarLight*.
   It keeps your settings (`-Purge` removes them too). Close the PyStarLight programs first: Windows
   does not let a running program's files be replaced; the setup says so and offers to end them.
 - **Plate solving** offline: **ASTAP** and its **D80** star database (www.hnsky.org, free, not part of

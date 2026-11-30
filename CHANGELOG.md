@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-30
+
+### Added
+- **Windows: update from GitHub between releases:** `PyStarLight-Setup.cmd -Version main` (or a branch /
+  a commit id) installs that source from GitHub, built on the machine, with the latest release's
+  package versions (constraints.txt); Start menu item *Update from GitHub (main)*. The setup remembers
+  where the installed version came from (`installed-from.txt`), so the normal *Update* installs the
+  next release even when a source install already carries its version number.
+
 ### Fixed
 - **T-solve without a plate scale** (a fresh install: no `scale_arcsec`, no optics in the recording,
   no `[fallback_equipment]`): it scans 0.5 .. 10 "/px (steps of 1.35x, a catalogue cone sized for each)
