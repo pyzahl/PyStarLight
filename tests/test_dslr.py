@@ -220,6 +220,10 @@ def test_dslr_window(monkeypatch, tmp_path):
     main.settings = QtCore.QSettings("PyStarLight", "camera")
     main.c = SimpleNamespace(gps=None)
     main.dir_edit = QtWidgets.QLineEdit(str(tmp_path / "rec"))
+    (tmp_path / "rec").mkdir(exist_ok=True)
+    main.note_target_name = lambda: None                   # the camera's data folders (datadirs.py)
+    main.data_layout = lambda: SimpleNamespace(target_dir=lambda: str(tmp_path / "rec"),
+                                               session_dir=lambda: str(tmp_path / "rec"))
     main.target_name = lambda: "TYC 3574-1718-1"
     main.target_radec = (310.1, 45.2)
     main.file_tag = lambda: "476_TYC-3574-1718-1"          # as the recordings: <asteroid>_<star>
@@ -278,6 +282,10 @@ def test_program_tab_edits_saves_and_runs(monkeypatch, tmp_path):
     main.settings = QtCore.QSettings("PyStarLight", "camera")
     main.c = SimpleNamespace(gps=None)
     main.dir_edit = QtWidgets.QLineEdit(str(tmp_path / "rec"))
+    (tmp_path / "rec").mkdir(exist_ok=True)
+    main.note_target_name = lambda: None                   # the camera's data folders (datadirs.py)
+    main.data_layout = lambda: SimpleNamespace(target_dir=lambda: str(tmp_path / "rec"),
+                                               session_dir=lambda: str(tmp_path / "rec"))
     main.file_tag = lambda: "TYC-3574-1718-1"
     cam = FakeCamera(files=("IMG_0006.JPG",))
     thread = ds.DslrThread(factory=lambda *a, clock: ds.Dslr(g=fake_gp(cam), clock=clock))

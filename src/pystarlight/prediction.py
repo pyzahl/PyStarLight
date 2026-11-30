@@ -43,8 +43,11 @@ def parse_utc(text) -> datetime | None:
     """'2026-11-30T02:26:35.053' ('Z' or no zone = UTC) -> aware datetime; None if not a time."""
     if not text:
         return None
+    # Python 3.10's fromisoformat takes no 'Z' and only 3 or 6 digits of a second: pad to 6
+    s = str(text).strip().replace('Z', '+00:00')
+    s = re.sub(r'(\.\d{1,6})\d*', lambda m: m.group(1).ljust(7, '0'), s)
     try:
-        t = datetime.fromisoformat(str(text).strip().replace('Z', '+00:00'))
+        t = datetime.fromisoformat(s)
     except ValueError:
         return None
     return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)

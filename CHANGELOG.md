@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-29
+
 ### Added
 - **Windows setup offers ASTAP:** when no ASTAP with a star database is found, it asks to download
   and install ASTAP + D80 (official downloads linked from hnsky.org; their installers ask for
@@ -51,6 +53,25 @@ uses [Semantic Versioning](https://semver.org/).
   of the steps) widens the significance errors, with the overall scatter as the floor for short
   levels. Byblis 2026-09-25 (6 ms frames, phi 0.94): 8 transitions -> the real D / R only, and the
   diffraction fit no longer takes two flashes for a second star.
+- **Camera: data folders** (`capture/datadirs.py`, CAPTURE.md "Data folders"): everything under
+  `[paths] data_root` (default `~/PyStarLightData`), one folder per night (UTC date of its sunset at
+  the site; by day the day's date) and per target (a new name typed, or a goto 2 deg or more away;
+  `RA1642+3630` without a name), the night's `session.log`, `regions.json`, logs and a `tmp/` for
+  solve-only stacks.
+- **Camera: Mount panel Click & center** (click a star: through the last plate solution it becomes
+  the target, Center brings it to the middle), tracking box via LX200 Alignment (Land / Polar),
+  settle after a goto.
+- **Camera: simulated camera** (`capture/sim_cam.py`, `--camera sim:mount` or `sim:<field>`): renders
+  Gaia DR3 stars of the local catalogue with the station's optics, follows the mount with a pointing
+  error until the first sync; stacks and plate solves work as with a real camera; recordings say
+  SIMULATED. For testing the mount, solve and center loop without sky.
+
+### Fixed
+- Python 3.10: times with other than 3 or 6 digits of a second (event.json's 0.1 ms, favorites'
+  `.5`) are read (`prediction.parse_utc`, `capture/favorites.parse_utc`); the capture's config and
+  photo programs read TOML with `tomli` where there is no `tomllib` (`capture/localconfig.py`,
+  `capture/schedule.py`).
+- Mount panel: `track_marks` no longer crashes at the edge of the search box.
 
 ## [1.1.0] - 2026-11-27
 

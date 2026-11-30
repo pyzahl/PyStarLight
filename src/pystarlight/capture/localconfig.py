@@ -12,6 +12,15 @@ import re
 import sys
 
 
+def _tomllib():
+    """tomllib (Python 3.11+), else tomli (Python 3.10: a dependency there)."""
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
+    return tomllib
+
+
 def user_config_path():
     """~/.config/pystarlight/config.toml (as pystarlight.config.user_config_path)."""
     if sys.platform == "win32":
@@ -45,7 +54,7 @@ def read():
     if p is None:
         return {}
     try:
-        import tomllib
+        tomllib = _tomllib()
         with open(p, "rb") as f:
             return tomllib.load(f)
     except Exception:
@@ -85,7 +94,7 @@ def update_section(name, values, path=None, drop=()):
     user config file, mode 600): existing lines are replaced in place (their comments kept),
     new keys are added at the end of the table, keys in drop are removed (renamed ones). The
     result is checked to parse before it replaces the file. Returns the path written."""
-    import tomllib
+    tomllib = _tomllib()
     path = path or config_path() or user_config_path()
     try:
         with open(path, encoding="utf-8") as f:

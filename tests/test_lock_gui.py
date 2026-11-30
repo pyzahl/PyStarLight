@@ -37,6 +37,7 @@ def window(qt, tmp_path, sky):
                              decode=SimpleNamespace(max_value=65535),
                              stacker=SimpleNamespace(out_dir=str(tmp_path), name="cam"),
                              recorder=SimpleNamespace(state="idle"))
+    main.data_layout = lambda: SimpleNamespace(session_dir=lambda: str(tmp_path))   # the night's folder
     main.marks = [{"kind": "target", "x": TARGET[0], "y": TARGET[1]}]
     main.marks_shift = (0.0, 0.0)
     main.marks_check, main.stack_show = QtWidgets.QCheckBox(), QtWidgets.QCheckBox()

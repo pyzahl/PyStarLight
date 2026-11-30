@@ -283,7 +283,7 @@ def test_window_measures_and_guides(monkeypatch, tmp_path):
     main.solve_count, main.solve_thread, main.solved_path = 0, None, None
     main.solution, main.solve_log = None, ""
 
-    def on_stack_button():
+    def on_stack_button(mode=None):                  # "solve": a stack only for the plate solve
         stacker.state, stacker.path = "done", str(tmp_path / f"stack{main.solve_count}.fits")
 
     def start_solve(path):

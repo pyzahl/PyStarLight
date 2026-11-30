@@ -55,7 +55,8 @@ def narrow(combo, chars=10):
 
 def motion(st):
     return ("slewing" if st["slewing"] else "parked" if st["parked"] else
-            "tracking" if st["tracking"] else "tracking not reported" if st["tracking"] is None else "not tracking")
+            "tracking" if st["tracking"] else
+            "tracking not reported" if st["tracking"] is None else "not tracking")
 
 
 class MountDock(QtWidgets.QDockWidget):

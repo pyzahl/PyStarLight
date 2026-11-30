@@ -455,7 +455,10 @@ def _item(lists, i, k):
 
 
 def load_toml(text, day=None, local=False):
-    import tomllib
+    try:
+        import tomllib
+    except ImportError:                     # Python 3.10
+        import tomli as tomllib
     d = tomllib.loads(text)
     day = Date.fromisoformat(d["date"]) if d.get("date") and day is None else (day or today())
     local = bool(d.get("local", local))

@@ -17,6 +17,7 @@ only, so the Pi's system Python runs it.
 
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -66,8 +67,10 @@ def past_hours():
 
 
 def parse_utc(text):
-    """'2026-10-17T04:36:28.345' (UTC, 'Z' optional) -> aware datetime."""
-    t = datetime.fromisoformat(str(text).strip().rstrip("Z"))
+    """'2026-10-17T04:36:28.345' (UTC, 'Z' optional) -> aware datetime. Any number of digits of a
+    second (Python 3.10's fromisoformat takes only 3 or 6)."""
+    s = re.sub(r"(\.\d{1,6})\d*", lambda m: m.group(1).ljust(7, "0"), str(text).strip().rstrip("Z"))
+    t = datetime.fromisoformat(s)
     return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 

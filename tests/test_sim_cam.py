@@ -110,7 +110,10 @@ def test_frame_has_stars():
 
 def test_on_the_indi_simulator():
     """Sync and goto on INDI's telescope simulator: the simulated sky follows (skipped without it)."""
-    import shutil, socket, time
+    import shutil
+    import socket
+    import time
+
     from pystarlight.capture import indi
     from pystarlight.capture import mount as mt
     if not (shutil.which("indiserver") and shutil.which("indi_simulator_telescope")):
