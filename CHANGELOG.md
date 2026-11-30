@@ -42,6 +42,12 @@ uses [Semantic Versioning](https://semver.org/).
   1e-6 px).
 - **Step fit minimum drop** (`[analysis] step_min_drop_mag`, `step_min_drop_predicted`): shallow but
   significant false steps are dropped.
+- **Step fit in scintillation noise** (short exposures): a level brighter than both neighbours and
+  clearly above the typical flux (a flash) is no event (`fit_steps(dips_only=True)`; the baseline
+  between two events stays); the noise's frame-to-frame correlation (AR(1), measured independently
+  of the steps) widens the significance errors, with the overall scatter as the floor for short
+  levels. Byblis 2026-09-25 (6 ms frames, phi 0.94): 8 transitions -> the real D / R only, and the
+  diffraction fit no longer takes two flashes for a second star.
 
 ## [1.1.0] - 2026-11-27
 

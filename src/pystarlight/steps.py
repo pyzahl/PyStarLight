@@ -224,8 +224,33 @@ def _timing(t: np.ndarray, y: np.ndarray, dt: float, a: Level, b: Level, k: int,
     return float(tau[j]), lo, hi, mc
 
 
+def _ar1_factor(phi: float, n: int) -> float:
+    """Variance of the mean of n AR(1) values (lag-1 correlation phi) over that of n independent
+    ones: (1 + phi) / (1 - phi) - 2 phi (1 - phi^n) / (n (1 - phi)^2), at least 1."""
+    if not phi > 0 or n < 2:
+        return 1.0
+    return max(1.0, (1 + phi) / (1 - phi) - 2 * phi * (1 - phi ** n) / (n * (1 - phi) ** 2))
+
+
+def _lag1(y: np.ndarray, window: int = 101) -> tuple[float, float]:
+    """(phi, scatter): the noise's lag-1 correlation, independent of any step model (for AR(1)
+    noise var(diff) = 2 var (1 - phi)), and its scatter around a running median of `window` rows
+    (keeps steps of events longer than half the window out); both robust (MAD). phi in [0, 0.98];
+    (0, 0) for short series."""
+    if y.size < 3 * window:
+        return 0.0, 0.0
+    from scipy.ndimage import median_filter
+    dev = y - median_filter(y, window, mode='nearest')
+    var = (MAD * np.median(np.abs(dev - np.median(dev)))) ** 2
+    d = np.diff(y)
+    vd = (MAD * np.median(np.abs(d - np.median(d)))) ** 2
+    if not var > 0:
+        return 0.0, 0.0
+    return float(np.clip(1 - vd / (2 * var), 0.0, 0.98)), float(math.sqrt(var))
+
+
 def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
-              min_significance: float = 5.0, min_drop: float = 0.0) -> StepFit:
+              min_significance: float = 5.0, min_drop: float = 0.0, dips_only: bool = True) -> StepFit:
     """Piecewise-constant fit of y (flux) against t (s); NaN rows are left out.
     penalty: a change point must lower chi^2 by more than penalty * ln(n) (6: about 6.4 sigma
     for 600 rows; red noise in a real curve needs more than the BIC's 2).
@@ -233,7 +258,12 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
     own scatter, which also counts slow wander the noise estimate misses).
     min_drop: a kept step's level change as a fraction of the brighter level (0 = any; e.g.
     min_drop_fraction(0.5) for 0.5 mag): significant but shallow steps (scintillation, a
-    neighbour, tracking) are dropped, the smallest first, as for min_significance."""
+    neighbour, tracking) are dropped, the smallest first, as for min_significance.
+    dips_only: a level brighter than both neighbours and clearly above the typical flux (a
+    scintillation flash in short exposures) is joined to its neighbours: an occultation never
+    brightens the star. The baseline between two events stays (it is not above the typical flux).
+    Correlated noise (lag-1 correlation phi of the residuals, e.g. 0.9 for scintillation at 6 ms)
+    widens the level errors by the AR(1) factor, so short wanders are not significant steps."""
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(t) & np.isfinite(y)
@@ -246,14 +276,29 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
         return fit
     threshold = penalty * math.log(max(tt.size, 3))
     cps = _change_points(yy, sigma, threshold, min_len, max_steps)
+    # correlated noise (scintillation): the level errors widen by the AR(1) factor, and a short level's
+    # own scatter (inside one slow wander) is no measure of the noise: at least the overall scatter
+    phi, wander = _lag1(yy)
+    floor = max(sigma, wander) if phi > 0.3 else sigma
+    typical = float(np.median(yy))
     while True:
         bounds = [0, *cps, yy.size]
         levels = [_level(yy, bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
         for lev in levels:              # scatter for the errors: at least the point-to-point noise
             s = lev.scatter if np.isfinite(lev.scatter) else sigma
             lev.scatter = max(s, sigma)
-            lev.error = lev.scatter / math.sqrt(lev.n)
-        z = [abs(levels[i].value - levels[i + 1].value) / math.hypot(levels[i].error, levels[i + 1].error)
+            lev.error = lev.scatter * math.sqrt(_ar1_factor(phi, lev.n) / lev.n)
+        # significance only: a short level's own scatter (inside one wander) is no noise measure
+        zerr = [max(lev.scatter, floor) * math.sqrt(_ar1_factor(phi, lev.n) / lev.n) for lev in levels]
+        if dips_only:
+            bump = [i for i in range(1, len(levels) - 1)
+                    if levels[i].value > max(levels[i - 1].value, levels[i + 1].value)
+                    and levels[i].value - typical > max(3 * zerr[i], 0.1 * abs(typical))]
+            if bump:                    # a flash: join it to both neighbours
+                i = max(bump, key=lambda j: levels[j].value)
+                del cps[i - 1:i + 1]
+                continue
+        z = [abs(levels[i].value - levels[i + 1].value) / math.hypot(zerr[i], zerr[i + 1])
              for i in range(len(cps))]
         mid = [i for i in range(1, len(levels) - 1) if levels[i].n <= 2 * min_len
                and min(levels[i - 1].value, levels[i + 1].value) < levels[i].value

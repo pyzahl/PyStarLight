@@ -104,3 +104,28 @@ def test_min_drop_removes_shallow_but_significant_steps():
     assert [tr.kind for tr in fit.transitions] == ['D', 'R']
     assert fit.transitions[0].time == pytest.approx(T[100], abs=DT)
     assert steps.min_drop_fraction(0) == 0 and steps.min_drop_fraction(2.5) == pytest.approx(0.9)
+
+
+def test_flashes_are_not_steps_but_the_baseline_between_two_events_is():
+    y = event(T[100], T[130], depth=0.99, noise=0.02, seed=4)
+    y[300:303] += 0.6                                          # a 3-frame scintillation flash
+    fit = steps.fit_steps(T, y)
+    assert [tr.kind for tr in fit.transitions] == ['D', 'R']
+    assert len(steps.fit_steps(T, y, dips_only=False).transitions) == 4
+    two = event(T[100], T[130], depth=0.99, noise=0.02, seed=5) - 0.99 * (
+        event(T[300], T[340], depth=1.0, noise=0.0) < 0.5)     # two events, baseline between
+    assert [tr.kind for tr in steps.fit_steps(T, two).transitions] == ['D', 'R', 'D', 'R']
+
+
+def test_red_noise_rarely_makes_steps():
+    rng = np.random.default_rng(6)
+    false = 0
+    for _ in range(20):
+        e = np.zeros(T.size)
+        for i in range(1, T.size):                             # AR(1), phi 0.9: slow wander, 11 % rms
+            e[i] = 0.9 * e[i - 1] + rng.normal(0, 0.05)
+        false += bool(steps.fit_steps(T, 1.0 + e).transitions)
+    assert false <= 2                                          # was most curves without the AR(1) errors
+    found = sum(len(steps.fit_steps(T, event(T[200], T[215], depth=0.5, noise=0.05, seed=s)).transitions) == 2
+                for s in range(10))
+    assert found == 10                                         # short real events in white noise stay
