@@ -32,7 +32,10 @@ uses [Semantic Versioning](https://semver.org/).
   First case: (199) Byblis 2026-09-25, 12 of 20 stars, 2.403"/px, rms 0.7 px. Viewer button
   **T-solve** forces it at any time (`solve_movie(method='target')`): the star in the star field, or,
   when empty, the target the recording names, put into the field; a failed T-solve keeps the
-  previous solution.
+  previous solution. Without the local Gaia catalogue (a fresh Windows install) the field stars come
+  from Gaia DR3 online (GAVO, else ESA; standard library only); when the target's name cannot be
+  resolved either (CDS / ESA down), the brightest stars around the recording's RA / Dec are tried as
+  the anchor, under the same 2-star lead rule.
 - **Solve stack for ROI cameras:** stacking stops where a camera's black boxes (pixels not read
   out) change, the longer run of identical frames is used, black boxes are set to the background
   (no window edges as false stars); hot pixels are removed before solving

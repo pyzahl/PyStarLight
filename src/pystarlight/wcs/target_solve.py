@@ -10,7 +10,8 @@ detections that land on a catalogue star, and the winner is fitted (TAN projecti
 fit_wcs_from_points) from all matched stars, then matched again and refitted once.
 
 Catalogue: the local Gaia DR3 extract (wcs.localcat, PySyzygos'), proper motion to the
-recording's date. Without it nothing is tried. The target's position: TARGET-RA / -DEC, else
+recording's date; without it Gaia DR3 online (online_cone: GAVO, else ESA; stdlib only, so a
+fresh Windows install works with network). The target's position: TARGET-RA / -DEC, else
 the local catalogue around the recording's RA / DEC, else catnames.resolve_target (online).
 
     w, info = solve_from_target(image, 'TYC 7378-00213-1', meta, cfg, scale_arcsec=2.4)
@@ -53,6 +54,18 @@ def _num(m: dict, key: str) -> Optional[float]:
     return v if math.isfinite(v) else None
 
 
+N_ANCHORS = 8           # target unknown: the brightest catalogue stars in the field tried as the anchor
+
+
+def header_center(metadata: dict) -> Optional[tuple[float, float]]:
+    """The recording's own field centre (RA / DEC; ADV: RA in hours) in degrees, or None."""
+    m = {str(k).upper(): v for k, v in (metadata or {}).items()}
+    ra, dec = _num(m, 'RA'), _num(m, 'DEC')
+    if ra is None or dec is None or not -90 <= dec <= 90 or (ra, dec) == (0, 0):
+        return None
+    return (ra * 15.0 if 0 <= ra < 24 else ra), dec
+
+
 def target_position(name: str, metadata: dict, cat, epoch: float,
                     log: Callable[[str], None] = print) -> Optional[tuple[float, float]]:
     """(ra, dec) in degrees of the named target at `epoch`: TARGET-RA / -DEC, else the local
@@ -64,7 +77,7 @@ def target_position(name: str, metadata: dict, cat, epoch: float,
         return ra, dec
     sid = parse_star_id(name)
     ra, dec = _num(m, 'RA'), _num(m, 'DEC')
-    if sid is not None and ra is not None and dec is not None:
+    if cat is not None and sid is not None and ra is not None and dec is not None:
         ra = ra * 15.0 if 0 <= ra < 24 else ra              # ADV: RA in hours
         for s in cat.cone(ra, dec, 7200.0, epoch=epoch):
             if s.get(sid[0]) == sid[1]:
@@ -76,6 +89,33 @@ def target_position(name: str, metadata: dict, cat, epoch: float,
     except Exception as e:                              # offline, not found
         log(f'target {name}: position not found ({e})')
         return None
+
+
+def online_cone(ra: float, dec: float, radius_arcsec: float, epoch: float, mag_limit: float = 14.0,
+                rows: int = 600) -> list[dict]:
+    """Gaia DR3 stars to G mag_limit within the radius, brightest first, from the TAP services of
+    catnames (GAVO, else ESA), moved to `epoch`, in the local catalogue's layout ({'source_id', 'ra',
+    'dec', 'g', 'tyc': 0, 'ucac4': 0}). Raises when no service answers (offline)."""
+    from .catnames import GAIA_EPOCH, GAIA_TABLES, TAP_SERVICES, _f, _move, tap_query
+    r = radius_arcsec / 3600.0
+    errors = []
+    for service in TAP_SERVICES:
+        try:
+            got = tap_query(f'SELECT TOP {int(rows)} source_id, ra, dec, pmra, pmdec, phot_g_mean_mag '
+                            f'FROM {GAIA_TABLES[service]} WHERE 1=CONTAINS(POINT(ra, dec), '
+                            f'CIRCLE({ra:.7f}, {dec:.7f}, {r:.7f})) AND phot_g_mean_mag <= {mag_limit:.2f} '
+                            'ORDER BY phot_g_mean_mag', service)
+        except Exception as e:                          # offline, busy: the next service
+            errors.append(f'{service.split("/")[2]}: {str(e)[:120]}')
+            continue
+        out = []
+        for x in got:
+            sra, sdec = _move(_f(x['ra']), _f(x['dec']), _f(x['pmra']), _f(x['pmdec']), epoch - GAIA_EPOCH)
+            if np.isfinite(sra) and np.isfinite(sdec):
+                out.append({'source_id': int(x['source_id']), 'ra': sra, 'dec': sdec,
+                            'g': _f(x['phot_g_mean_mag']), 'tyc': 0, 'ucac4': 0})
+        return out
+    raise RuntimeError('; '.join(errors) or 'no Gaia service')
 
 
 def _tangent(ra, dec, ra0, dec0):
@@ -178,13 +218,15 @@ def solve_from_target(image: np.ndarray, name: str, metadata: dict, cfg: Optiona
     from .localcat import local_catalog, tyc_name, ucac4_name
     from .solve import stamp_rows
     cat = local_catalog(cfg)
-    if cat is None:
-        log('solve from the target: no local Gaia catalogue')
-        return None
     epoch = decimal_year() if epoch is None else epoch
     pos = position or target_position(name, metadata, cat, epoch, log)
-    if pos is None:
-        return None
+    anchored = pos is not None
+    if pos is None:                                      # the name unknown here (offline catalogues):
+        pos = header_center(metadata)                    # the brightest stars around the field centre
+        if pos is None:
+            return None
+        log(f'solve from the target: {name} not found; trying the {N_ANCHORS} brightest stars around '
+            "the recording's RA / Dec as the anchor")
     img = np.asarray(image, dtype=np.float64)
     top, bottom = stamp_rows(img)
     det_c = candidates(img, n=n_detect, nsigma=8.0, stamp=(top, bottom))
@@ -194,24 +236,52 @@ def solve_from_target(image: np.ndarray, name: str, metadata: dict, cfg: Optiona
     det = np.array([(c.x, c.y) for c in det_c])
     h, w = img.shape
     radius = math.hypot(h, w) * (scale_arcsec * (1 + scale_err) if scale_arcsec else 20.0)
-    stars = [s for s in cat.cone(pos[0], pos[1], min(radius, 3 * 3600.0), epoch=epoch) if s['g'] <= mag_limit]
+    if cat is not None:
+        stars = [s for s in cat.cone(pos[0], pos[1], min(radius, 3 * 3600.0), epoch=epoch)
+                 if s['g'] <= mag_limit]
+    else:
+        log('solve from the target: no local Gaia catalogue, asking Gaia DR3 online')
+        try:
+            stars = online_cone(pos[0], pos[1], min(radius, 1.5 * 3600.0), epoch, mag_limit)
+        except Exception as e:
+            log(f'solve from the target: no local Gaia catalogue and Gaia DR3 online not reached ({e})')
+            return None
+    stars = [s for s in stars if s.get('g') is not None and np.isfinite(s['g'])]
     stars.sort(key=lambda s: s['g'])
     stars = stars[:500]
-    t0 = min(range(len(stars)), key=lambda i: math.hypot(stars[i]['ra'] - pos[0], stars[i]['dec'] - pos[1])) \
-        if stars else None
-    if t0 is None:
+    if not stars:
         log('solve from the target: no catalogue stars around it')
         return None
-    stars.insert(0, stars.pop(t0))                       # the target at row 0
-    ra = np.array([s['ra'] for s in stars])
-    dec = np.array([s['dec'] for s in stars])
-    xi, eta = _tangent(ra, dec, ra[0], dec[0])
-    sky = np.column_stack([xi, eta])
-    res = match(det, sky, range(min(n_target, len(det))), scale_arcsec, scale_err)
-    if res is None:
+    if anchored:
+        anchors = [min(range(len(stars)), key=lambda i: math.hypot(stars[i]['ra'] - pos[0],
+                                                                    stars[i]['dec'] - pos[1]))]
+    else:                                                # within the field around its centre
+        half = 0.5 * math.hypot(h, w) * (scale_arcsec or 20.0)
+        cosd = math.cos(math.radians(pos[1]))
+        anchors = [i for i, st in enumerate(stars)
+                   if math.hypot((st['ra'] - pos[0]) * cosd, st['dec'] - pos[1]) * 3600 <= half][:N_ANCHORS]
+    tried = []
+    for i0 in anchors:
+        order = [i0] + [i for i in range(len(stars)) if i != i0]          # the anchor at row 0
+        ra = np.array([stars[i]['ra'] for i in order])
+        dec = np.array([stars[i]['dec'] for i in order])
+        xi, eta = _tangent(ra, dec, ra[0], dec[0])
+        res = match(det, np.column_stack([xi, eta]), range(min(n_target, len(det))), scale_arcsec, scale_err)
+        if res is None:
+            continue
+        n_, (k_, sc_, an_, mi_), hit_, idx_, oth_ = res
+        cx, cy = _tangent(np.array([pos[0]]), np.array([pos[1]]), ra[0], dec[0])
+        centre = _place(np.array([[cx[0], cy[0]]]), det[k_], sc_, an_, mi_)[0]    # the field centre's pixel
+        tried.append((n_, (k_, sc_, an_, mi_), hit_, idx_, oth_, ra, dec, order, centre))
+    if not tried:
         log('solve from the target: no consistent scale / rotation')
         return None
-    n, (k, s_, a_, mirror), hit, idx, other = res
+    tried.sort(key=lambda r: -r[0])
+    n, (k, s_, a_, mirror), hit, idx, other, ra, dec, order, centre = tried[0]
+    for r in tried[1:]:                                  # other anchors: the same solution or a rival
+        if np.hypot(*(r[8] - centre)) > 3 * TOL_PX or abs(r[1][1] / s_ - 1) > 0.05 or r[1][3] != mirror:
+            other = max(other, r[0])
+    stars = [stars[i] for i in order]
     need = max(MIN_MATCH, math.ceil(MIN_SHARE * len(det)), other + MIN_LEAD)
     if n < need:
         log(f'solve from the target: {n} of {len(det)} stars match, the next different solution {other} '
@@ -238,6 +308,8 @@ def solve_from_target(image: np.ndarray, name: str, metadata: dict, cfg: Optiona
             'rotation_deg': math.degrees(a_) % 360, 'mirrored': bool(mirror), 'rms_px': rms,
             'stars': [(float(det[j][0]), float(det[j][1]), label(stars[idx[j]]), float(stars[idx[j]]['g']))
                       for j in np.flatnonzero(hit)]}
-    log(f"solved from the target {name}: {info['matched']} of {len(det)} stars matched, "
+    how = f'the target {name}' if anchored else "the brightest stars around the recording's RA / Dec"
+    info['anchored_on_target'] = anchored
+    log(f"solved from {how}: {info['matched']} of {len(det)} stars matched, "
         f'{scale:.3f}"/px, rms {rms:.2f} px')
     return wcs, info
