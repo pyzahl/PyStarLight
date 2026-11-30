@@ -6,6 +6,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **T-solve without a plate scale** (a fresh install: no `scale_arcsec`, no optics in the recording,
+  no `[fallback_equipment]`): it scans 0.5 .. 10 "/px (steps of 1.35x, a catalogue cone sized for each)
+  instead of giving up; the same 2-star lead over any different solution, now across all scales.
+  A failed T-solve shows its reason in the viewer's status line, not "see the messages above".
+
 ## [1.2.0] - 2026-11-29
 
 ### Added

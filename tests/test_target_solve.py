@@ -87,3 +87,20 @@ def test_solve_from_target_online_only(monkeypatch, known):
     assert info['scale_arcsec'] == pytest.approx(2.4, rel=0.01)
     x, y = w.all_world2pix([[ra0, dec0]], 0)[0]
     assert abs(x - 160) < 0.5 and abs(y - 120) < 0.5
+
+
+def test_solve_from_target_scans_the_scale_when_none_is_known(monkeypatch):
+    from pystarlight.wcs import localcat
+    rng = np.random.default_rng(8)
+    ra0, dec0 = 268.87, -30.02
+    cosd = math.cos(math.radians(dec0))
+    stars = [{'source_id': i, 'ra': ra0 + d[0] / 3600 / cosd, 'dec': dec0 + d[1] / 3600, 'g': g,
+              'tyc': 0, 'ucac4': 0}
+             for i, (d, g) in enumerate(zip(rng.uniform(-500, 500, (40, 2)), rng.uniform(8, 13, 40)))]
+    stars[0].update(ra=ra0, dec=dec0, g=7.5)
+    img = _field_image(stars, ra0, dec0, scale=2.4)
+    monkeypatch.setattr(localcat, 'local_catalog', lambda cfg=None: None)
+    monkeypatch.setattr(ts, 'online_cone', lambda ra, dec, r, epoch, mag: [dict(s) for s in stars])
+    w, info = ts.solve_from_target(img, 'TYC 1-2-1', {}, {}, scale_arcsec=None, epoch=2026.0,
+                                   position=(ra0, dec0), log=lambda s: None)
+    assert info['scale_arcsec'] == pytest.approx(2.4, rel=0.01) and info['rms_px'] < 0.5

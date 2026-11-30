@@ -55,6 +55,8 @@ def _num(m: dict, key: str) -> Optional[float]:
 
 
 N_ANCHORS = 8           # target unknown: the brightest catalogue stars in the field tried as the anchor
+SCAN_STEP = 1.35        # no plate scale known: scales 0.5 .. 10 "/px in steps of this factor (+- the step)
+SCAN_SCALES = tuple(0.5 * SCAN_STEP ** i for i in range(int(math.log(20) / math.log(SCAN_STEP)) + 1))
 
 
 def header_center(metadata: dict) -> Optional[tuple[float, float]]:
@@ -235,53 +237,68 @@ def solve_from_target(image: np.ndarray, name: str, metadata: dict, cfg: Optiona
         return None
     det = np.array([(c.x, c.y) for c in det_c])
     h, w = img.shape
-    radius = math.hypot(h, w) * (scale_arcsec * (1 + scale_err) if scale_arcsec else 20.0)
-    if cat is not None:
-        stars = [s for s in cat.cone(pos[0], pos[1], min(radius, 3 * 3600.0), epoch=epoch)
-                 if s['g'] <= mag_limit]
-    else:
+    cosd = math.cos(math.radians(pos[1]))
+    if cat is None:
         log('solve from the target: no local Gaia catalogue, asking Gaia DR3 online')
-        try:
-            stars = online_cone(pos[0], pos[1], min(radius, 1.5 * 3600.0), epoch, mag_limit)
-        except Exception as e:
-            log(f'solve from the target: no local Gaia catalogue and Gaia DR3 online not reached ({e})')
-            return None
-    stars = [s for s in stars if s.get('g') is not None and np.isfinite(s['g'])]
-    stars.sort(key=lambda s: s['g'])
-    stars = stars[:500]
-    if not stars:
-        log('solve from the target: no catalogue stars around it')
-        return None
-    if anchored:
-        anchors = [min(range(len(stars)), key=lambda i: math.hypot(stars[i]['ra'] - pos[0],
-                                                                    stars[i]['dec'] - pos[1]))]
-    else:                                                # within the field around its centre
-        half = 0.5 * math.hypot(h, w) * (scale_arcsec or 20.0)
-        cosd = math.cos(math.radians(pos[1]))
-        anchors = [i for i, st in enumerate(stars)
-                   if math.hypot((st['ra'] - pos[0]) * cosd, st['dec'] - pos[1]) * 3600 <= half][:N_ANCHORS]
-    tried = []
-    for i0 in anchors:
-        order = [i0] + [i for i in range(len(stars)) if i != i0]          # the anchor at row 0
-        ra = np.array([stars[i]['ra'] for i in order])
-        dec = np.array([stars[i]['dec'] for i in order])
-        xi, eta = _tangent(ra, dec, ra[0], dec[0])
-        res = match(det, np.column_stack([xi, eta]), range(min(n_target, len(det))), scale_arcsec, scale_err)
-        if res is None:
-            continue
-        n_, (k_, sc_, an_, mi_), hit_, idx_, oth_ = res
-        cx, cy = _tangent(np.array([pos[0]]), np.array([pos[1]]), ra[0], dec[0])
-        centre = _place(np.array([[cx[0], cy[0]]]), det[k_], sc_, an_, mi_)[0]    # the field centre's pixel
-        tried.append((n_, (k_, sc_, an_, mi_), hit_, idx_, oth_, ra, dec, order, centre))
+    problems = []
+
+    def attempt(scale, err):
+        """Every anchor at this scale (+- err): [(matched, (k, scale, angle, mirror), hit, idx,
+        runner-up, ra, dec, stars, centre pixel)]."""
+        radius = math.hypot(h, w) * scale * (1 + err)
+        if cat is not None:
+            stars = [st for st in cat.cone(pos[0], pos[1], min(radius, 3 * 3600.0), epoch=epoch)
+                     if st['g'] <= mag_limit]
+        else:
+            try:
+                stars = online_cone(pos[0], pos[1], min(radius, 1.5 * 3600.0), epoch, mag_limit)
+            except Exception as e:
+                problems.append(f'Gaia DR3 online not reached ({e})')
+                return []
+        stars = sorted((st for st in stars if st.get('g') is not None and np.isfinite(st['g'])),
+                       key=lambda st: st['g'])[:500]
+        if not stars:
+            problems.append('no catalogue stars around it')
+            return []
+        if anchored:
+            anchors = [min(range(len(stars)), key=lambda i: math.hypot((stars[i]['ra'] - pos[0]) * cosd,
+                                                                        stars[i]['dec'] - pos[1]))]
+        else:                                            # within the field around its centre
+            half = 0.5 * math.hypot(h, w) * scale * (1 + err)
+            anchors = [i for i, st in enumerate(stars) if math.hypot((st['ra'] - pos[0]) * cosd,
+                                                                     st['dec'] - pos[1]) * 3600 <= half]
+            anchors = anchors[:N_ANCHORS]
+        out = []
+        for i0 in anchors:
+            order = [i0] + [i for i in range(len(stars)) if i != i0]      # the anchor at row 0
+            ra = np.array([stars[i]['ra'] for i in order])
+            dec = np.array([stars[i]['dec'] for i in order])
+            xi, eta = _tangent(ra, dec, ra[0], dec[0])
+            res = match(det, np.column_stack([xi, eta]), range(min(n_target, len(det))), scale, err)
+            if res is None:
+                continue
+            n_, (k_, sc_, an_, mi_), hit_, idx_, oth_ = res
+            cx, cy = _tangent(np.array([pos[0]]), np.array([pos[1]]), ra[0], dec[0])
+            centre = _place(np.array([[cx[0], cy[0]]]), det[k_], sc_, an_, mi_)[0]    # field centre's pixel
+            out.append((n_, (k_, sc_, an_, mi_), hit_, idx_, oth_, ra, dec, [stars[i] for i in order],
+                        centre))
+        return out
+
+    if scale_arcsec:
+        tried = attempt(scale_arcsec, scale_err)
+    else:                                                # no scale known: scan 0.5 .. 10 "/px
+        log('solve from the target: no plate scale known, trying 0.5 .. 10 "/px')
+        tried = []
+        for sc in SCAN_SCALES:
+            tried += attempt(sc, SCAN_STEP - 1)
     if not tried:
-        log('solve from the target: no consistent scale / rotation')
+        log('solve from the target: ' + (problems[-1] if problems else 'no consistent scale / rotation'))
         return None
     tried.sort(key=lambda r: -r[0])
-    n, (k, s_, a_, mirror), hit, idx, other, ra, dec, order, centre = tried[0]
-    for r in tried[1:]:                                  # other anchors: the same solution or a rival
+    n, (k, s_, a_, mirror), hit, idx, other, ra, dec, stars, centre = tried[0]
+    for r in tried[1:]:                                  # other anchors / scales: the same or a rival
         if np.hypot(*(r[8] - centre)) > 3 * TOL_PX or abs(r[1][1] / s_ - 1) > 0.05 or r[1][3] != mirror:
             other = max(other, r[0])
-    stars = [stars[i] for i in order]
     need = max(MIN_MATCH, math.ceil(MIN_SHARE * len(det)), other + MIN_LEAD)
     if n < need:
         log(f'solve from the target: {n} of {len(det)} stars match, the next different solution {other} '

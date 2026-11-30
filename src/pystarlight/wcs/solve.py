@@ -910,10 +910,16 @@ def solve_movie(movie_path: str, cfg: Optional[dict] = None, site_name: Optional
             "not set: no plate-scale hint (blind solve)")
     extra = {}
     if method == 'target':
-        found = _solve_from_target(img, meta, cfg, scale, hints, dest, log, date, target, target_radec,
+        said = []
+
+        def keep(msg):                      # the last message is the reason shown on failure
+            said.append(msg)
+            log(msg)
+        found = _solve_from_target(img, meta, cfg, scale, hints, dest, keep, date, target, target_radec,
                                    forced=True)
         if found is None:
-            raise RuntimeError('no solution from the target star (see the messages above)')
+            why = said[-1].replace('solve from the target: ', '') if said else 'see the log'
+            raise RuntimeError(f'no solution from the target star: {why}')
         w, extra = found
         job = 'target'
     else:
@@ -973,10 +979,9 @@ def _solve_from_target(img, meta, cfg, scale, hints, dest, log, date='', name=''
             scale = hints['scale'][0]
         elif not hints['other_site'] and fallback_scale(meta, cfg.get('fallback_equipment')):
             scale = fallback_scale(meta, cfg.get('fallback_equipment'))[0]
-    if not scale:
-        log('solve from the target: needs the plate scale ([astrometry] scale_arcsec)')
-        return None
-    log(f'trying to solve from the target {name} ({scale:.2f}"/px)')
+    log(f'trying to solve from the target {name} '
+        + (f'({scale:.2f}"/px)' if scale else '(no plate scale known: [astrometry] scale_arcsec, '
+                                              'the recording\'s or the fallback optics; scanning)'))
     epoch = None
     date = (date or str(meta.get('DATE-OBS') or ''))[:10]             # proper motions to this date
     try:
