@@ -6,6 +6,26 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **IOTA-ES report form after each run:** `<movie>.report.txt` (form 2.04, the DVTI+CAM template's
+  layout), rewritten with every `event.json`: the step fit's D / R (mid-exposure) and duration,
+  Acc_D / Acc_R at 95 % confidence (`[output] iotaes_acc_ci`; 0.68 = 1 sigma), recording and station
+  data, prediction and diffraction fit when there are. The config's `[observer]` e-mail, observatory
+  and telescope go in only for recordings naming that observer (or nobody). A draft to complete
+  (address, weather). Off with `[output] iotaes_report = false`.
+- **Tangra's JSON report and the analysis log after each run:** `<movie>.report.json` (format
+  version 1, H. Pavlov's spec; what IOTA Hub takes) and `<movie>.analysis-log.txt`, with every
+  `event.json` (`[output] json_report`). D / R final (mid-exposure, a known camera delay subtracted),
+  1 sigma errors, SNR; timing source and device, asteroid, star, observers, site and aperture only
+  from the recording's metadata; the rest `null` for PySyzygos' Observation Manager to complete.
+- **Send (`e`) hands over the report:** `POST /api/obs/v1/report` (multipart: report, light curve,
+  log, plots). A PySyzygos without that route (404 / 405), or not running: the `event.json` as
+  before (analysis route, inbox, queue).
+
+### Changed
+- The `event.json` note on an empty `step_fit.events` reads "when the step fit finds no event, ..."
+  (it read like a statement about the run).
+
 ## [1.2.1] - 2026-11-30
 
 ### Added

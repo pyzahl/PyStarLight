@@ -26,6 +26,9 @@ programs behind it:
   - magnitude histograms;
   - an `event.json` with every detail of the event, which can go straight to PySyzygos'
     observation report;
+  - the report as **Tangra's JSON report** (`<movie>.report.json`, the file IOTA Hub takes) with
+    PyStarLight's own analysis log (`<movie>.analysis-log.txt`), and a draft **IOTA-ES report
+    form** (`<movie>.report.txt`);
   - optionally a **Tangra `.lc` file** (config `[output] tangra_lc`): target and up to three
     reference / check stars with the 35×35 pixel box around each in every frame, so Tangra 3
     opens it without the video and can re-measure the light curve; and a compressed copy of the
@@ -574,7 +577,7 @@ All keys:
 | `a`, button **Run** | analyse from the current frame to the end |
 | `A`, button **Auto ap** (next to **Set target**; the **Auto** below the image is the display stretch) | **automatic apertures**: the star typed in the star field is the target (Enter not needed; empty: the recording's target, see [Fully automatic](#fully-automatic---auto)), references picked over the field; replaces the apertures. Then `a` runs |
 | button **phot: auto** | photometry of the next run: auto (the better of the two by the references), circle, optimal; see [Run](#3-run) |
-| `e`, button **Send** | send `<movie>.event.json` to PySyzygos' observation report (see [Run](#3-run)) |
+| `e`, button **Send** | send the report (`<movie>.report.json`, light curve, log, plots; an older PySyzygos: `<movie>.event.json`) to PySyzygos' Observation Manager (see [Run](#3-run)) |
 | `s` / `l` | save / load apertures (`<movie>.apertures.json`) |
 | `p` | plate-solve again (offline with ASTAP or a local astrometry.net, else uploads to nova.astrometry.net) |
 | `i` | identify the stars in the apertures (local catalogue, else SIMBAD); stars without a name are tried again automatically |
@@ -659,14 +662,19 @@ Written next to the movie:
 | `<movie>-summary-mag.pdf/.png` | the same layout in **magnitudes** (fainter down): on the catalogue G scale of the identified references (their summed light, smoothed like the normalisation, gives each frame's zero point, so clouds drop out; V if they have no G), else Δmag to the references. On the target's curve: a multi-step fit (`steps.fit_steps`, in flux) with each level's 1 sigma band and every transition (D/R) with its UTC time and 1 sigma error bar, plus a close-up row of the transitions; the times are also in the viewer's status line (how it is fitted: [Event timing](#event-timing-the-automatic-step-fit)) |
 | `<movie>-mag-hist.pdf/.png` | magnitude histograms: the target in each level of the step fit (e.g. before D, between D and R, after R), and below for comparison all check stars (role `c`; without any, the two references closest to the target's magnitude), each with a fitted Gaussian envelope (mean and sigma in the legend) |
 | `<movie>.event.json` | the event: object (OBJNAME/OBJECT, else the ASTRID file-name prefix), target star (name, ids, G/V, RA/Dec, astrometric check), references and check stars, every fitted level (UTC span, flux and magnitude with error of the mean and per-frame scatter, or a 3 sigma 'fainter than' limit), every D/R (UTC, 1 sigma, chi^2 + 1 interval, Monte Carlo sigma, change, significance), D/R pairs nested from the inside with durations and the time base (accuracy, camera / trigger delay applied or not), the searched interval (no event: `events` is empty), the light-curve file names, the recording's metadata as read, and `recording.station`: site (with its source: GPS, config, recorder, none), observers, equipment and timing in one layout for RAVF, ADV and SER (`station.station_of`), and `integrity` (`ok` / `changed` / `none`: the recording's `STATION-DIGEST` checked). Key `e` / **Send** posts it to PySyzygos (below) |
+| `<movie>.report.txt` | **IOTA-ES report form** (2.04, the DVTI+CAM template's layout), drafted with every `event.json` (`[output] iotaes_report`): D / R and duration of the step fit's first event (mid-exposure, not corrected for a camera delay), Acc_D / Acc_R its 1 sigma scaled to `iotaes_acc_ci` (default 0.95 = 1.96 sigma, as PyOTE's time error bar), recording and station data, the PySyzygos prediction and the diffraction fit (in ExtraComments) when there are. The config's `[observer]` e-mail, observatory, telescope type, aperture, focal length and method go in only when the recording names this observer or nobody. Address, weather, transparency and the like stay empty for the observer to complete |
+| `<movie>.report.json` | **Tangra's JSON report** (format version 1, [H. Pavlov's spec](http://www.hristopavlov.net/json-report-format.html); the file Tangra 4 writes and IOTA Hub takes), rewritten with every `event.json` (`[output] json_report`). Filled: `result`, `event.date`, every event of the step fit (D / R final: mid-exposure, a known camera delay subtracted unless the time stamps contain it; `errorSeconds` 1 sigma, at least 0.001; `snr` = DNR), `timing` (VideoFrameAnalysis, source / device from the recording's time source) and, only from the recording's metadata, asteroid, star, observers, site, aperture. `optionalData`: generator, equipment, timing (delays, exposure, video system and file format, embedded time stamps, the time stamps' check, shutter of known Sony sensors), recording, light curve. Observers, site name, telescope type, conditions, comments, submission and the prediction stay `null`: PySyzygos' Observation Manager completes and checks them |
+| `<movie>.analysis-log.txt` | PyStarLight's own log of the analysis, sent with the report: recording and time base, the time stamps' check, stars, photometry choice, every step-fit level and transition, the reported times and how they were made, diffraction fit, prediction, and the messages of the session since Run |
 | `<movie>.astrometry.json` | Gaia reduction (with the local catalogue): model, each star's O-C and magnitude, the apertures' RA/Dec and magnitudes |
 | `<movie>.apertures.json` | the apertures, reloaded next time |
 | `<movie>.wcs.fit` | the plate solution |
 | `<movie>-stack.fits/.svg/.png/.pdf` | **stacked field**: all analysed frames registered with the tracked shift + rotation and averaged (`[output] stack_image`); FITS with the plate solution, figure with apertures, names, catalogue IDs, compass and 1′ scale bar. In the SVG the image and the annotation layers (`apertures`, `aperture-labels`, `stars`, `compass`) are separate groups |
 
-**Sending the analysis to PySyzygos.** `e` (or **Send**) hands `<movie>.event.json` to
-PySyzygos' observation GUI (`pysyzygos gui-observation`, port 8088), which opens the report of
-the matching favorite (IOTA-ES report form) with every field marked by its origin. Usually the
+**Sending the analysis to PySyzygos.** `e` (or **Send**) hands the report to PySyzygos'
+observation GUI (`pysyzygos gui-observation`, port 8088): `<movie>.report.json` with the light
+curve (`<movie>.csv`), the analysis log and the plots (`POST /api/obs/v1/report`, multipart). A
+PySyzygos without that route yet gets `<movie>.event.json` as before. It opens the report of the
+matching favorite with every field marked by its origin. Usually the
 videos are analysed on the computer that runs PySyzygos, and then nothing needs setting: at
 every start the observation GUI writes a connection file (`~/.config/pysyzygos/observation_api.json`
 on Linux, `~/Library/Application Support/PySyzygos/` on macOS, `%APPDATA%\PySyzygos\` on
@@ -918,6 +926,8 @@ x, y = wcs.target_pixel(wcs.load_wcs(fits_path), '18h12m01s +22d07m00s')
 | `stacking` | registered field stack (FITS with the plate solution, annotated SVG/PNG/PDF) |
 | `export` | PyMovie-layout CSV for PyOTE |
 | `station` | station data (site, observers, equipment, timing) of RAVF / ADV / SER recordings for `event.json` |
+| `iotaes` | IOTA-ES report form text from `event.json` + `[observer]` (`<movie>.report.txt`) |
+| `json_report` | Tangra's JSON report (`<movie>.report.json`) and the analysis log from `event.json` |
 | `report_push` | hands `event.json` to PySyzygos' observation report (server, inbox or queue) |
 | `config` | private config from the template, first-time defaults from PySyzygos' `sites.py` (`pystarlight config`) |
 | `timestamps` | `VtiReader` (IOTA 2/3, BoxSprite, Kiwi NTSC/PAL, GHS), `check_timing()`, midnight rollover |
@@ -964,7 +974,8 @@ you publish results obtained with PyStarLight.
   processing is derived from version 4.2.8) and *PyOTE* (occultation timing),
   https://github.com/bob-anderson-ok/pymovie, https://github.com/bob-anderson-ok/py-ote.
 - IOTA-ES asteroidal occultation report form 2.03 (the layout PySyzygos fills from
-  `event.json`), https://www.iota-es.de.
+  `event.json`) and 2.04 (the DVTI+CAM template, written as `<movie>.report.txt`),
+  https://www.iota-es.de.
 
 **Astrometry and plate solving**
 

@@ -347,6 +347,17 @@ stack_formats = ["svg", "png", "pdf"]
 # (Tangra holds 4), the 35x35 pixel box around each per frame, so Tangra can open it without
 # the video and re-measure (other aperture, background, PSF photometry).
 tangra_lc = false
+# IOTA-ES report form <movie>.report.txt with every event.json (the DVTI+CAM template's layout):
+# D / R of the step fit (mid-exposure), recording and station data, [observer] (its e-mail,
+# observatory, ... only for recordings naming this observer or none), the PySyzygos prediction.
+# A draft: address, weather, transparency are left for the observer.
+iotaes_report = true
+iotaes_acc_ci = 0.95       # Acc_D / Acc_R: the fit's 1 sigma scaled to this confidence (0.68 = 1 sigma)
+# Tangra's JSON report <movie>.report.json (format version 1, what IOTA Hub takes) and this
+# analysis' log <movie>.analysis-log.txt, with every event.json: D / R final (mid-exposure, a known
+# camera delay subtracted), 1 sigma; recording data only. e / Send hands both, the light curve
+# and the plots to PySyzygos, which completes the report (observers, site, conditions, prediction).
+json_report = true
 # Compressed copy of the movie after each run: "" (none), "mp4" (H.264, 8 bit, asinh stretch,
 # spatial denoise, frame number and time burnt in: to look at, lossy, not for photometry) or
 # "mkv" (FFV1, lossless, the recorded 16-bit pixels, ~1/4 of raw). Needs ffmpeg.

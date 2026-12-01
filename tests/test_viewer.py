@@ -106,6 +106,14 @@ def test_viewer_workflow(movie):
     assert ev['movie'] == movie.name and ev['target']['aperture'] == 'target'
     assert ev['references'] and all(r['role'] == 'reference' for r in ev['references'])
     assert ev['step_fit']['levels'] and 'transitions' in ev['step_fit'] and ev['notes']
+    form = movie.with_name('shake.report.txt').read_text(encoding='utf-8')       # IOTA-ES report form
+    assert form.startswith('#IOTA-ES ASTEROIDAL OCCULTATION') and '#Observatory: Test (T)' in form
+    rj = json.loads(movie.with_name('shake.report.json').read_text(encoding='utf-8'))   # Tangra JSON report
+    assert rj['reportData']['formatVersion'] == 1
+    assert rj['optionalData']['generator']['application'] == 'PyStarLight'
+    assert rj['optionalData']['lightCurve']['comparisonStars'] == len(ev['references']) + len(ev['checks'])
+    log = movie.with_name('shake.analysis-log.txt').read_text(encoding='utf-8')
+    assert 'analysis log' in log and 'STEP FIT' in log and 'MESSAGES' in log
     meta = ev['recording']['metadata']                    # the SER header and its sidecar, unchanged
     assert meta['STATION'] == 'Test (T)' and meta['LATITUDE-TEXT'] == '46.9924869' and meta['Observer'] == ''
     st = ev['recording']['station']

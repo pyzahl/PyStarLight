@@ -1,4 +1,7 @@
-"""Hand an analysis (`<movie>.event.json`) to PySyzygos' observation GUI.
+"""Hand an analysis to PySyzygos' observation GUI: the report (`push_report`: Tangra's JSON report
+`<movie>.report.json` with the light curve, the analysis log and the plots, multipart
+`POST /api/obs/v1/report`, docs/observation_interface.md 2c / 3) or, for a PySyzygos without that
+route and for the inbox / queue, the `<movie>.event.json` (`push_with`, below).
 
 NEW CODE. PySyzygos (`pysyzygos gui-observation`, port 8088; its docs/observation_interface.md
 section 3) takes the event.json and opens the report of the matching favorite.
@@ -47,8 +50,13 @@ ERRORS = {400: 'not an analysis', 401: 'token refused (pysyzygos gui --new-token
 class SendError(Exception):
     """The server answered with an error (not worth queueing: sending again gives the same)."""
 
+    def __init__(self, msg, code=None):
+        super().__init__(msg)
+        self.code = code
+
 
 API_PATH = '/api/obs/v1/analysis'
+REPORT_PATH = '/api/obs/v1/report'      # the Tangra JSON report + light curve + log + plots (multipart)
 
 
 def connection_file() -> Path:
@@ -128,10 +136,11 @@ def outbox() -> Path:
     return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'pystarlight' / 'outbox'
 
 
-def _request(url: str, token: str, path: str = '', body: bytes | None = None, timeout: float = 10.0) -> dict:
+def _request(url: str, token: str, path: str = '', body: bytes | None = None, timeout: float = 10.0,
+             content_type: str = 'application/json') -> dict:
     headers = {'Accept': 'application/json'}
     if body is not None:
-        headers['Content-Type'] = 'application/json'
+        headers['Content-Type'] = content_type
     if token:
         headers['Authorization'] = f'Bearer {token}'
     req = urllib.request.Request(url.rstrip('/') + path, data=body, headers=headers,
@@ -145,7 +154,7 @@ def _request(url: str, token: str, path: str = '', body: bytes | None = None, ti
         except Exception:
             msg = ''
         raise SendError(f'PySyzygos answered {e.code}: {ERRORS.get(e.code, e.reason)}'
-                        + (f' ({msg})' if msg else '')) from None
+                        + (f' ({msg})' if msg else ''), e.code) from None
     except ValueError:
         raise SendError('PySyzygos answered, but not with JSON') from None
 
@@ -229,3 +238,73 @@ def push(path, url: str, token: str = '', timeout: float = 10.0, inbox: str = ''
     msg = answer.get('msg') or ('received' if answer.get('ok') else 'not accepted')
     more = f' (+{len(earlier)} queued)' if earlier else ''
     return f'sent {Path(path).name} to PySyzygos{more}: {msg}'
+
+
+# ------------------------------------------------------------------ the report (planned route)
+def multipart(parts) -> tuple[bytes, str]:
+    """multipart/form-data of [(field, file name, content type, bytes)]: (body, Content-Type)."""
+    boundary = 'pystarlight-' + os.urandom(12).hex()
+    out = bytearray()
+    for field, name, ctype, data in parts:
+        out += (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; '
+                f'filename="{name}"\r\nContent-Type: {ctype}\r\n\r\n').encode()
+        out += data + b'\r\n'
+    out += f'--{boundary}--\r\n'.encode()
+    return bytes(out), f'multipart/form-data; boundary={boundary}'
+
+
+def report_parts(report, lightcurve=None, log=None, attachments=()) -> list:
+    """The parts of POST /api/obs/v1/report: report (JSON), lightcurve (.csv), log (.txt), plots;
+    attachments that would take the whole past MAX_BYTES are left out."""
+    body = Path(report).read_bytes()
+    json.loads(body)                        # only JSON goes out as the report
+    parts = [('report', Path(report).name, 'application/json', body)]
+    for field, p, ctype in (('lightcurve', lightcurve, 'text/csv'), ('log', log, 'text/plain')):
+        if p and Path(p).is_file():
+            parts.append((field, Path(p).name, ctype, Path(p).read_bytes()))
+    size = sum(len(x[3]) for x in parts)
+    if size > MAX_BYTES:
+        raise ValueError(f'{Path(report).name} with its light curve and log: larger than 20 MB')
+    types = {'.png': 'image/png', '.pdf': 'application/pdf', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg'}
+    for p in attachments:
+        p = Path(p)
+        if not p.is_file() or size + p.stat().st_size > MAX_BYTES:
+            continue
+        data = p.read_bytes()
+        size += len(data)
+        parts.append(('attachment', p.name, types.get(p.suffix.lower(), 'application/octet-stream'), data))
+    return parts
+
+
+def send_report(url: str, token: str, report, lightcurve=None, log=None, attachments=(),
+                timeout: float = 30.0) -> dict:
+    """POST the report with its files to url + /api/obs/v1/report; the server's answer (ok, file,
+    asteroid, date, favorites, missing). Raises SendError / OSError / ValueError as send()."""
+    if not url:
+        raise ValueError('no PySyzygos observation server: set [pysyzygos_observations] url')
+    body, ctype = multipart(report_parts(report, lightcurve, log, attachments))
+    return _request(url, token, REPORT_PATH, body, timeout, content_type=ctype)
+
+
+def push_report(event_path, conn: dict, report=None, lightcurve=None, log=None, attachments=(),
+                timeout: float = 30.0) -> str:
+    """The report to PySyzygos (POST /api/obs/v1/report with the light curve, the log and the
+    plots); a PySyzygos without that route yet (404 / 405), one that is not running, or no
+    report file: the event.json as before (push_with: analysis route, inbox, queue). A line for
+    the status bar."""
+    if report and Path(report).is_file() and conn.get('url'):
+        try:
+            answer = send_report(conn['url'], conn['token'], report, lightcurve, log, attachments, timeout)
+        except SendError as e:
+            if e.code not in (404, 405):
+                return f'not sent: {e}'
+        except ValueError as e:
+            return f'not sent: {e}'
+        except OSError:
+            pass                            # not running: push_with copies the event.json to the inbox
+        else:
+            msg = answer.get('msg') or ('received' if answer.get('ok') else 'not accepted')
+            left = answer.get('missing') or []
+            return (f'sent {Path(report).name} to PySyzygos: {msg}'
+                    + (f"; to complete there: {', '.join(left)}" if left else ''))
+    return push_with(event_path, conn, timeout)

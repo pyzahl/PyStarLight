@@ -21,7 +21,8 @@ Keys    left / right   previous / next frame      page up / down  -/+ 25 frames
         a              run the analysis from this frame to the end (phot button: photometry)
         A, Auto ap     automatic apertures: the star typed in the star field as the target (else the
                        recording's TARGET-STAR), references picked over the field ([auto] in the config)
-        e              send <movie>.event.json to PySyzygos' observation report (also Send)
+        e              send the report (<movie>.report.json, light curve, log, plots; a PySyzygos
+                       without that route: <movie>.event.json) to PySyzygos (also Send)
         s / l          save / load apertures (<movie>.apertures.json)
         p              plate-solve again (cached as <movie>.wcs.fit; automatic on opening when cached
                        or solved offline with ASTAP or solve-field; uploads to nova.astrometry.net only
@@ -33,7 +34,9 @@ Keys    left / right   previous / next frame      page up / down  -/+ 25 frames
 Toolbar zoom/pan works as usual.
 
 Results are written next to the movie: <movie>.csv (PyMovie layout, opens in PyOTE),
-<movie>.pystarlight.csv (all columns), <movie>-summary(-mag).pdf/png, <movie>.event.json, ...
+<movie>.pystarlight.csv (all columns), <movie>-summary(-mag).pdf/png, <movie>.event.json,
+<movie>.report.txt (IOTA-ES report form), <movie>.report.json (Tangra's JSON report),
+<movie>.analysis-log.txt, ...
 Settings come from the config file (pystarlight config init / show).
 """
 
@@ -531,6 +534,17 @@ class Viewer:
         self.status.set_text(self.one_line(msg))
         self.fig.canvas.draw_idle()
         self._print(msg)
+        self._remember(msg)
+
+    def _remember(self, msg):
+        """The messages since Run, for the analysis log (json_report.log_text): each once, running
+        counters left out."""
+        text = ' '.join(str(msg or '').split())
+        log = self.__dict__.setdefault('_messages', [])
+        if not text or text.startswith(('analysing ...', 'starting ...')) or (log and log[-1][1] == text):
+            return
+        log.append((time.strftime('%H:%M:%S', time.gmtime()), text))
+        del log[:-500]
 
     def _print(self, msg):
         """--batch: each new message once; running counters (elapsed time, frame) left out. A
@@ -550,6 +564,7 @@ class Viewer:
         self.job_status.set_text(self.one_line(msg))
         self.fig.canvas.draw_idle()
         self._print(msg)
+        self._remember(msg)
 
     def frames_per(self, seconds: float) -> int:
         """Frames in `seconds`, from the timestamps (else the file's frame rate, else 6 fps,
@@ -2115,6 +2130,7 @@ class Viewer:
         busy = self._solve_job is not None or self._ident_job is not None
         missing = [] if busy or self._skip_ident else self._unidentified()
         self._result = self._error = None
+        self._messages = []
 
         def work():
             try:
@@ -2179,7 +2195,8 @@ class Viewer:
         if self.show_result() is False:              # it said why (e.g. no references)
             return
         formats = ", ".join(self.cfg["plot"]["formats"])
-        self.say(f'wrote {csv.name}, {self.event_path().name}, {self.path.stem}-summary[-mag], '
+        self.say(f'wrote {csv.name}, {self.event_path().name}, {self.path.stem}.report.json / .txt, '
+                 f'{self.path.stem}-summary[-mag], '
                  f'-mag-hist ({formats}); {self.photometry_summary(lc)}'
                  f'roles and Y G W R now update the plot; {self.step_summary()}')
         print(self.step_summary())
@@ -2334,9 +2351,11 @@ class Viewer:
     # ---------------------------------------------------------------- send to PySyzygos
 
     def send_event(self):
-        """e / Send: <movie>.event.json to PySyzygos' observation GUI (report_push: its connection
-        file, else the config), in the background; its answer ('msg') goes to the job line. Not
-        running: copied into its inbox."""
+        """e / Send: the report to PySyzygos' observation GUI (report_push.push_report: its
+        connection file, else the config), in the background: <movie>.report.json with the light
+        curve, the analysis log and the plots; a PySyzygos without the report route yet: the
+        <movie>.event.json as before. Its answer ('msg') goes to the job line. Not running: the
+        event.json is copied into its inbox."""
         from . import report_push as rp
         path = self.event_path()
         if not path.exists():
@@ -2353,7 +2372,12 @@ class Viewer:
 
         def work():
             try:
-                self._send_msg = rp.push_with(path, conn)
+                from . import json_report as jr
+                stem = self.path.stem
+                plots = [self.path.with_name(stem + suffix + '.png')
+                         for suffix in ('-summary-mag', '-summary', '-mag-hist', '-diffraction')]
+                self._send_msg = rp.push_report(path, conn, jr.report_path(self.path),
+                                                self.path.with_suffix('.csv'), jr.log_path(self.path), plots)
             except Exception as e:          # never let the token into a message: only the error type
                 self._send_msg = f'not sent: {type(e).__name__}'
         self._send_job = threading.Thread(target=work, daemon=True)
@@ -2824,8 +2848,8 @@ class Viewer:
                       'step_fit.time_base.shift_to_mid_exposure_s (from timestamp_reference; the '
                       'CSV files keep the recorded stamps); the step fit takes the exposure as the '
                       'frame interval; no camera delay correction by the analysis',
-                      'no event: step_fit.events is empty, searched from searched_start_utc to '
-                      'searched_end_utc',
+                      'when the step fit finds no event, step_fit.events is empty (searched from '
+                      'searched_start_utc to searched_end_utc)',
                       'step model is sharp: no diffraction or stellar diameter',
                       'sigma_s: the larger of the chi^2 + 1 half width and the Monte Carlo scatter'],
         }
@@ -2835,7 +2859,57 @@ class Viewer:
                 json.dump(rec, f, indent=1)
         except OSError as e:
             self.say_job(f'could not write {self.event_path().name}: {e}')
+        self.write_iotaes(rec)
+        self.write_json_report(rec, lc, target, refs, checks)
         return rec
+
+    def lc_info(self, lc, target, refs, checks) -> dict:
+        """Facts of the light curve for the JSON report and the log: valid points of the target,
+        the frames analysed (whole movie or a part), comparison stars, the time stamps' check."""
+        from .timestamps.timing import check_timing
+        info: dict = {'comparison_stars': len(refs) + len(checks),
+                      'from_overlay': any(s is not None for s in (lc.time_score or []))}
+        col = lc[target] if target in lc.columns else {}
+        sig = np.asarray(col.get('signal', []), dtype=float)
+        info['points'] = int(np.isfinite(sig).sum())
+        frames = np.asarray(col.get('frame', []))
+        if frames.size:
+            info['frames_from'], info['frames_to'] = int(frames.min()), int(frames.max())
+            info['whole'] = info['frames_from'] == 0 and info['frames_to'] >= self.n - 1
+        if lc.time:
+            rep = check_timing(lc.time)
+            info['time_base_ok'] = bool(rep.ok) if np.isfinite(rep.step) else None
+            info['timing_summary'] = rep.summary()
+        return info
+
+    def write_json_report(self, rec: dict, lc, target, refs, checks):
+        """[output] json_report: <movie>.report.json (Tangra's JSON report, json_report.build) and
+        <movie>.analysis-log.txt (this analysis' log), rewritten with every event.json."""
+        if not (self.cfg.get('output', {}) or {}).get('json_report', True):
+            return
+        from . import json_report as jr
+        try:
+            info = self.lc_info(lc, target, refs, checks)
+            report = jr.build(rec, info)
+            jr.write(jr.report_path(self.path), report)
+            jr.write_log(jr.log_path(self.path),
+                         jr.log_text(rec, report, getattr(self, '_messages', []), info))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.say_job(f'could not write {jr.report_path(self.path).name}: {e}')
+
+    def write_iotaes(self, rec: dict):
+        """[output] iotaes_report: <movie>.report.txt, the IOTA-ES report form drafted from the event
+        record and the config's [observer] (iotaes.report_text); rewritten with every event.json."""
+        oc = self.cfg.get('output', {}) or {}
+        if not oc.get('iotaes_report', True):
+            return
+        from . import iotaes
+        path = iotaes.report_path(self.path)
+        try:
+            iotaes.write_report(path, rec, self.cfg.get('observer') or {},
+                                float(oc.get('iotaes_acc_ci', 0.95)))
+        except (OSError, ValueError) as e:
+            self.say_job(f'could not write {path.name}: {e}')
 
     def _diffraction_report(self, date: str) -> dict:
         """event.json "diffraction_fit": times (UTC) of the diffraction-aware fit with 1 sigma and their
