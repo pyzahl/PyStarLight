@@ -171,9 +171,11 @@ def delay_handling(timing: dict) -> tuple[str, float]:
 
 
 # ------------------------------------------------------------------------------------- report
-def build(event: dict, lc_info: dict | None = None) -> dict:
+def build(event: dict, lc_info: dict | None = None, time_source_default: str = 'GPS') -> dict:
     """The JSON report (a dict) of an event.json record; lc_info: {'points', 'frames_from',
-    'frames_to', 'whole', 'comparison_stars', 'time_base_ok', 'from_overlay'} (all optional)."""
+    'frames_to', 'whole', 'comparison_stars', 'time_base_ok', 'from_overlay'} (all optional).
+    time_source_default ('GPS', 'NTP' or ''): the time source when the recording names none
+    (optionalData.pyStarLight.timeSource says it was assumed)."""
     lc_info = lc_info or {}
     rec = event.get('recording') or {}
     meta = {str(k).upper(): v for k, v in (rec.get('metadata') or {}).items()}
@@ -203,6 +205,9 @@ def build(event: dict, lc_info: dict | None = None) -> dict:
         ('WGS84' if str(site.get('source') or '').upper() == 'GPS' else None)
     aperture = _num(eq.get('aperture_mm'))
     source, device = timing_source(tm, st.get('recorder') or '')
+    assumed = source is None and str(time_source_default or '').upper() in ('GPS', 'NTP')
+    if assumed:
+        source, device = timing_source({'source': str(time_source_default).upper()})
     fmt = str(st.get('format') or '').upper() or None
     camera, model = camera_names(eq)
     exposure = _num(tm.get('exposure_s')) or _num(fit.get('frame_interval_s'))
@@ -261,6 +266,8 @@ def build(event: dict, lc_info: dict | None = None) -> dict:
                          + (f', camera delay {delay_s} s subtracted' if delay_s else ''),
                 'errors': '1 sigma: the larger of the chi^2 + 1 half width and the Monte Carlo scatter',
                 'stepFitEvents': len(events),
+                **({'timeSource': f'{str(time_source_default).upper()}: assumed '
+                                  '([output] time_source_default), not in the recording'} if assumed else {}),
             },
         },
     }

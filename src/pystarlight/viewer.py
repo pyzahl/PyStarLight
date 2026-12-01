@@ -2890,7 +2890,7 @@ class Viewer:
         from . import json_report as jr
         try:
             info = self.lc_info(lc, target, refs, checks)
-            report = jr.build(rec, info)
+            report = jr.build(rec, info, (self.cfg.get('output', {}) or {}).get('time_source_default', 'GPS'))
             jr.write(jr.report_path(self.path), report)
             jr.write_log(jr.log_path(self.path),
                          jr.log_text(rec, report, getattr(self, '_messages', []), info))
@@ -2907,7 +2907,7 @@ class Viewer:
         path = iotaes.report_path(self.path)
         try:
             iotaes.write_report(path, rec, self.cfg.get('observer') or {},
-                                float(oc.get('iotaes_acc_ci', 0.95)))
+                                float(oc.get('iotaes_acc_ci', 0.95)), oc.get('time_source_default', 'GPS'))
         except (OSError, ValueError) as e:
             self.say_job(f'could not write {path.name}: {e}')
 

@@ -18,6 +18,9 @@ uses [Semantic Versioning](https://semver.org/).
   `event.json` (`[output] json_report`). D / R final (mid-exposure, a known camera delay subtracted),
   1 sigma errors, SNR; timing source and device, asteroid, star, observers, site and aperture only
   from the recording's metadata; the rest `null` for PySyzygos' Observation Manager to complete.
+- **Time source default GPS** (`[output] time_source_default`, "GPS" / "NTP" / ""): both reports use
+  it when the recording names no time source (DVTI, older files) and say it was assumed. The IOTA-ES
+  form's observing method defaults to a (video).
 - **Send (`e`) hands over the report:** `POST /api/obs/v1/report` (multipart: report, light curve,
   log, plots). A PySyzygos without that route (404 / 405), or not running: the `event.json` as
   before (analysis route, inbox, queue).

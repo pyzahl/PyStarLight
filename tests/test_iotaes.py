@@ -83,6 +83,7 @@ def test_config_station_only_for_own_recordings():
     assert f['ObservingMethod'] == 'a' and f['TelescopeType'] == 'SCT'
     other = fields(iotaes.report_text(record(), {**me, 'name': 'Somebody Else'}))
     assert other['E-mail'] == '' and other['Observatory'] == '' and other['Observer1'] == 'Carsten Ziolek'
+    assert other['ObservingMethod'] == 'a'                             # the default: video
     unnamed = fields(iotaes.report_text(record(observers=()), me))     # the recording names nobody: ours
     assert unnamed['Observer1'] == 'Carsten Ziolek' and unnamed['E-mail'] == 'c@example.org'
 
@@ -93,6 +94,16 @@ def test_negative_and_prediction():
     assert f['PREDICTTIME'] == '19 Sep 2026, 18:56:29' and f['DATE'] == '19 Sep 2026, 18:56:29'
     assert f['Prediction'] == 'yes' and f['ProbabilityPercent'] == '100.0'   # a fraction -> percent
     assert f['PredictedDurationSec'] == '21.8' and f['DeltaMag'] == '0.2'
+
+
+def test_time_source_default():
+    rec = record()
+    del rec['recording']['station']['timing']['source']                # a DVTI file: none recorded
+    f = fields(iotaes.report_text(rec))
+    assert f['Timesource'] == 'a' and f['TimeSource'] == 'GPS' and 'GPS: assumed' in f['ExtraComments']
+    f = fields(iotaes.report_text(rec, time_source_default=''))
+    assert f['Timesource'] == '' and 'assumed' not in f['ExtraComments']
+    assert fields(iotaes.report_text(record()))['ExtraComments'].count('assumed') == 0
 
 
 def test_write(tmp_path):

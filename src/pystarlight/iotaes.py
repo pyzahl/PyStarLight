@@ -91,8 +91,11 @@ def _own(observers, observer: dict) -> bool:
     return not names or (bool(me) and me in names)
 
 
-def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95) -> str:
-    """The IOTA-ES report form of an event.json record (see the module doc)."""
+def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95,
+                time_source_default: str = 'GPS') -> str:
+    """The IOTA-ES report form of an event.json record (see the module doc). time_source_default
+    ('GPS', 'NTP' or ''): the time source when the recording names none, said in ExtraComments.
+    The observing method: the recording's, else the config's (own recordings), else a (video)."""
     observer = observer or {}
     rec = event.get('recording') or {}
     meta = {str(k).upper(): v for k, v in (rec.get('metadata') or {}).items()}
@@ -150,7 +153,11 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95)
     aperture = eq.get('aperture_mm') or cfg.get('aperture_mm')
     focal = eq.get('focal_length_mm') or cfg.get('focal_length_mm')
     tel_code = _telescope_code(eq.get('telescope_type') or cfg.get('telescope_type'))
-    method = str(eq.get('method') or cfg.get('observing_method') or '').strip()
+    method = str(eq.get('method') or cfg.get('observing_method') or 'a').strip()
+    t_source = str(tm.get('source') or '').upper()
+    assumed = not t_source and str(time_source_default or '').upper() in TIME_SOURCE
+    if assumed:
+        t_source = str(time_source_default).upper()
     method = method if method in METHODS and len(method) == 1 else ''
     camera = str(eq.get('camera') or cfg.get('camera') or '')
     if camera and eq.get('serial') and str(eq['serial']) not in camera:
@@ -184,6 +191,8 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95)
                          + f", DNR {_num(ev.get('dnr'), 1)}.")
         if len(events) > 1:
             extra.append(f'{len(events) - 1} more D/R event(s) in the step fit: see event.json.')
+    if assumed:
+        extra.append(f'Time source {t_source}: assumed, not in the recording.')
     delay = tm.get('camera_delay_s')
     if delay and not tm.get('delay_applied'):
         extra.append(f'Camera delay {delay} s NOT applied to the times.')
@@ -250,7 +259,7 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95)
         f"#Exp_Time: {_num(exposure, 3) if exposure else ''}",
         '#Timesource  _=unspecified a=GPS b=NTP c=Telephone (fixed or mobile) d=Radio time signal '
         'e=Internal clock of recorder f=Stopwatch g=Other',
-        f"#Timesource: {TIME_SOURCE.get(tm.get('source') or '', '')}",
+        f"#Timesource: {TIME_SOURCE.get(t_source, '')}",
         f'#Camera: {camera}',
         f'#Signal/Noise: {snr}',
         '#Weatherconditions',
@@ -291,7 +300,7 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95)
         f"#CameraWidthHeight: {f'{width}x{height}' if width and height else ''}",
         f"#CameraRecordingFormat: {st.get('format') or ''}",
         f"#ImageSensor: {eq.get('sensor') or ''}",
-        f"#TimeSource: {tm.get('source_text') or tm.get('source') or ''}",
+        f"#TimeSource: {tm.get('source_text') or t_source}",
         '#TimeInserter: -',
         '#FrameGrabber: -',
         f"#RecordingSoftware: {st.get('recorder') or ''}",
@@ -310,7 +319,8 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95)
     return '\n'.join(lines) + '\n'
 
 
-def write_report(path: str | Path, event: dict, observer: dict | None = None, acc_ci: float = 0.95) -> Path:
+def write_report(path: str | Path, event: dict, observer: dict | None = None, acc_ci: float = 0.95,
+                 time_source_default: str = 'GPS') -> Path:
     path = Path(path)
-    path.write_text(report_text(event, observer, acc_ci), encoding='utf-8')
+    path.write_text(report_text(event, observer, acc_ci, time_source_default), encoding='utf-8')
     return path

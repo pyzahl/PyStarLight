@@ -52,7 +52,12 @@ def test_report_data_from_the_recording_and_the_fit():
     assert rd['site']['latitude'] == pytest.approx(46.9925236) and rd['site']['altitudeMetres'] == 969.4
     assert rd['site']['location'] is None and rd['site']['datum'] is None   # recorder site: datum unknown
     assert rd['telescope'] is None and rd['conditions'] is None and rd['comments'] is None
-    assert rd['timing'] == {'method': 'VideoFrameAnalysis', 'source': None, 'device': None}   # not in file
+    assert rd['timing'] == {'method': 'VideoFrameAnalysis', 'source': 'GpsTimeInserted', 'device': 'GPS'}
+    assert 'assumed' in od['pyStarLight']['timeSource']                # not in the file: the default
+    plain = jr.build(EVENT, INFO, time_source_default='')['reportData']['timing']
+    assert plain == {'method': 'VideoFrameAnalysis', 'source': None, 'device': None}
+    ntp = jr.build(EVENT, INFO, time_source_default='NTP')['reportData']['timing']
+    assert (ntp['source'], ntp['device']) == ('Other', 'Computer NTP')
     ev = rd['events'][0]
     assert ev['secondStar'] is False and ev['snr'] == 2.5
     assert ev['d'] == {'timeUtc': '2026-09-19T18:56:17.6535Z', 'errorSeconds': 0.577}
@@ -84,6 +89,7 @@ def test_delay_gps_negative_and_parts():
     assert od['timing']['instrumentalDelays'] == 'AcquisitionDelayApplied'
     assert od['timing']['acquisitionDelayMs'] == 32.0
     assert rd['timing']['source'] == 'GpsTimeInserted' and rd['timing']['device'] == 'GPS'
+    assert 'timeSource' not in od['pyStarLight']                       # from the recording
     assert rd['site']['datum'] == 'WGS84' and rd['telescope'] == {'apertureCm': 35.6, 'type': None}
     assert (od['lightCurve']['framesFrom'], od['lightCurve']['framesTo']) == (100, 159)
     st['timing']['delay_applied'] = True

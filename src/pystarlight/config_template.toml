@@ -352,6 +352,10 @@ tangra_lc = false
 # observatory, ... only for recordings naming this observer or none), the PySyzygos prediction.
 # A draft: address, weather, transparency are left for the observer.
 iotaes_report = true
+# Time source of both reports when the recording names none (DVTI / older files): "GPS"
+# (IOTA-ES a, JSON GpsTimeInserted / GPS), "NTP" (b, Other / Computer NTP) or "" (left empty).
+# The reports say it was assumed. The observing method of the form defaults to a (video).
+time_source_default = "GPS"
 iotaes_acc_ci = 0.95       # Acc_D / Acc_R: the fit's 1 sigma scaled to this confidence (0.68 = 1 sigma)
 # Tangra's JSON report <movie>.report.json (format version 1, what IOTA Hub takes) and this
 # analysis' log <movie>.analysis-log.txt, with every event.json: D / R final (mid-exposure, a known
