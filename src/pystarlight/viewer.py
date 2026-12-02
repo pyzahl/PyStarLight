@@ -289,7 +289,7 @@ def run_analysis(movie_path, apertures, start, stop, cfg, calibration=None, prog
     a = cfg['analysis']
     with open_movie(str(movie_path)) as mv:
         if a['mode'] == 'global' and any(ap.role in ('target', 'reference', 'check') for ap in apertures):
-            from .globaltrack import analyze_global
+            from .globaltrack import TARGET_RADII_FWHM, analyze_global
             ret = analyze_global(mv, apertures, start, stop, radius=a['radius'] or None,
                                   radius_fwhm=a['radius_fwhm'],
                                   background=a['background'], search=a['search'],
@@ -298,6 +298,8 @@ def run_analysis(movie_path, apertures, start, stop, cfg, calibration=None, prog
                                   photometry=a['photometry'],
                                   optimal_radius_fwhm=a['optimal_radius_fwhm'],
                                   seeing_frames=a['seeing_frames'],
+                                  target_photometry=a.get('target_photometry', 'off'),
+                                  target_radii_fwhm=tuple(a.get('target_radii_fwhm') or TARGET_RADII_FWHM),
                                   calibration=calibration, progress=progress)
             mv.close ()
             return ret
@@ -2998,15 +3000,22 @@ class Viewer:
     def photometry_summary(lc) -> str:
         """'photometry auto: circle (references 3.8 % vs optimal 6.7 %); ' after a run."""
         p = getattr(lc, 'photometry', None) or {}
+        t = p.get('target') or {}
+        tgt = ''
+        if t.get('chosen') and t['chosen'] != 'run':
+            tgt = (f"target (experimental): {t['chosen']}, noise {100 * t['noise'][t['chosen']]:.1f} % vs "
+                   f"{100 * t['run_noise']:.1f} %, aperture correction {t['aperture_correction']:.3f}; ")
+        elif t:
+            tgt = 'target (experimental): as the stars; '
         if p.get('requested') != 'auto':
-            return ''
+            return tgt
         sc = p.get('reference_scatter', {})
         name = {'aperture': 'circle', 'optimal': 'optimal'}
         other = next((m for m in sc if m != p['method']), None)
         if p['method'] not in sc or other is None:
-            return f'photometry auto: {name[p["method"]]} ({p.get("why", "")}); '
+            return f'photometry auto: {name[p["method"]]} ({p.get("why", "")}); ' + tgt
         return (f'photometry auto: {name[p["method"]]} (references {sc[p["method"]] * 100:.1f} % vs '
-                f'{name[other]} {sc[other] * 100:.1f} %); ')
+                f'{name[other]} {sc[other] * 100:.1f} %); ' + tgt)
 
     def step_summary(self) -> str:
         """'events: D at 04:24:13.012 UTC +- 0.011 s (...); R at ...' of the last result plot."""

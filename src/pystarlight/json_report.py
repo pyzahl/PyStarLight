@@ -339,6 +339,7 @@ def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None
             L.append(f"{role:7s} {s.get('aperture', '?')}: {s.get('name') or '?'}  "
                      f"G {_fmt(s.get('gmag'), 2)}")
     choice = phot.get('choice') or {}
+    tp = choice.get('target') or {}
     sat = phot.get('saturation') or {}
     L += ['', 'PHOTOMETRY',
           f"method: {choice.get('method', '?')} (requested {choice.get('requested', '?')}; "
@@ -348,6 +349,9 @@ def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None
                                            (choice.get('reference_scatter') or {}).items()) or '?'),
           f"magnitudes: {phot.get('magnitudes', '?')}; normalised over "
           f"{phot.get('normalize_window', '?')} rows",
+          *([f"target photometry (EXPERIMENTAL): {tp.get('chosen')} ({tp.get('why', '')}), aperture "
+             f"correction {_fmt(tp.get('aperture_correction'), 4)}; noise per candidate "
+             + ', '.join(f'{k} {_fmt(v, 4)}' for k, v in (tp.get('noise') or {}).items())] if tp else []),
           f"saturation: level {sat.get('level', '?')} ({sat.get('level_from', '?')}); excluded references "
           f"{sat.get('excluded_references') or 'none'}"]
     L += ['', f"STEP FIT (band {fit.get('band') or '?'}, m0 {_fmt(fit.get('m0'), 4)}, noise "

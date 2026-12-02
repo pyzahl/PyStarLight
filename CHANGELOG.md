@@ -25,6 +25,12 @@ uses [Semantic Versioning](https://semver.org/).
   log, plots). A PySyzygos without that route (404 / 405), or not running: the `event.json` as
   before (analysis route, inbox, queue).
 
+- **Experimental: the target's own photometry** (`[analysis] target_photometry = "auto"`, default
+  "off"): the target is also measured with circles of `target_radii_fwhm` (0.6-1.5) x the frame's
+  seeing and with the optimal extraction, and keeps the one with the lowest frame-to-frame noise
+  when it beats the run's photometry; flux scaled by the aperture correction from the references.
+  For faint, sky-limited targets, where the references' 1.5 FWHM circle takes in too much sky.
+
 ### Fixed
 - **The step fit lost an occultation under clouds** ((617) Menoetius 2026-01-04, a 94 % drop at 66
   sigma): the clear stretch before D sat above the typical flux and above both neighbours (a cloud

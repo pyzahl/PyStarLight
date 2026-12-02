@@ -288,3 +288,31 @@ exposure 0.006 s, rows 20026, refs 2, photometry aperture, step-fit noise 0.1064
 | 0 | PSL raw | 3.1 | 0.4 | 99.5 | 3.09 | 1882 / 470 |
 | 0 | PSL / ensemble unsmoothed | 2.5 | 0.4 | 99.5 | 2.45 | 1882 / 470 |
 | 0 | PSL / ensemble smoothed 31 (viewer) | 2.8 | 0.4 | 99.5 | 2.79 | 1882 / 470 |
+
+## Experiment: the target's own photometry (2026-12-01, `[analysis] target_photometry = "auto"`)
+
+Same 8 events, same apertures, `--batch` with the option on (scratch config: step_min_drop_mag 0.05,
+diffraction on, no stack / movie). Target noise = 1.4826 MAD of frame differences / sqrt 2 over the
+75th percentile.
+
+| event | target noise: run -> chosen | chosen | aperture corr. | baseline SNR raw: before / now (PyMovie) | D / R change (ms) |
+|---|---|---|---|---|---|
+| 2002 LF35 | 18.1 % -> 15.5 % | circle 0.8 FWHM | 0.69 | 2.7 / 3.3 (3.3) | +17 / +19 (both now within 13 ms of the report) |
+| 2010 OW41 | 15.6 % -> 12.5 % | optimal | 0.95 | 5.3 / 6.0 (6.1) | +2 / +3, errors 16/11 -> 9/6 ms |
+| 1997 YR1 | 17.7 % -> 13.8 % | circle 0.8 FWHM | 0.76 | 5.1 / 5.7 (5.4) | **step fit: no event** (below) |
+| Menoetius | 9.2 % -> 8.4 % | circle 1.0 FWHM | 0.85 | 7.0 / 7.5 (6.7) | -5 / 0 |
+| Fringilla | 6.4 % -> 6.3 % | circle 1.2 FWHM | 0.93 | 12.4 / 12.3 | 0 / -7 |
+| Dommanget | 11.5 % -> 11.1 % | circle 1.0 FWHM | 0.83 | 7.5 / 7.0 | +1 / 0 |
+| Hedwig (1 s) | 3.3 % -> 3.1 % | circle 1.5 FWHM | 1.02 | 28.0 / 27.3 | 0 / -150 (inside 0.5 s) |
+| Byblis (6 ms) | 6.1 % kept | the run's | 1 | 3.1 / 3.1 | 0 / 0 |
+
+- The gap to PyMovie on faint short-exposure targets is closed (LF35, OW41, YR1), bright / long
+  exposures unchanged. Candidate noise curves are shallow around 0.8-1.2 FWHM; optimal extraction wins
+  only on OW41 and is close elsewhere: it is not broken, the references' choice just never looks at
+  the target.
+- **YR1 regression, a step-fit item, not photometry:** the quieter curve makes row 371 deeper
+  (-0.08 instead of 0.06): that frame is the one-frame "YR1 B" d/r Carsten reported (19:41:50.858).
+  The change-point search then takes one wide box (rows 370-382) over it and the main event; its
+  levels' scatter is large, the significance falls just below 5 and the pruning drops both edges.
+  To fix: refine a box's edges (or split off a short neighbouring dip) before the significance cut.
+- Keep the option experimental until that is fixed and more recordings (own ASTRID data) are checked.

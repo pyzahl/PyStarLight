@@ -502,6 +502,9 @@ def reference_scatter(cols: dict, names) -> Optional[float]:
     return float(np.median(out)) if out else None
 
 
+TARGET_RADII_FWHM = (0.6, 0.8, 1.0, 1.2, 1.5)     # target_photometry='auto': circles in seeing FWHM
+
+
 def auto_radius(fwhms, factor: float = 1.5) -> float:
     """Photometry radius from the measured star widths: factor x median FWHM (at least
     1.5 px; 4 px without any fit). The FWHM is set by the seeing, so this adapts to it.
@@ -521,7 +524,8 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
                    target_drift: bool = True, dim_fraction: float = 0.4,
                    savgol_fit: bool = False, savgol_window: int = 5, savgol_order: int = 2,
                    photometry: str = 'aperture', optimal_radius_fwhm: float = 3.0,
-                   seeing_frames: int = 5,
+                   seeing_frames: int = 5, target_photometry: str = 'off',
+                   target_radii_fwhm=TARGET_RADII_FWHM,
                    progress: Optional[Callable[[int, dict], None]] = None,
                    cancel: Optional[threading.Event] = None) -> LightCurves:
     """Track all star apertures together and measure with sub-pixel circular apertures.
@@ -558,6 +562,17 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
         target is not looked at); lc.photometry holds the choice and both scatters. Bright
         stars and short exposures (scintillation) favour the circle, faint sky-limited stars
         the optimal extraction.
+    target_photometry: EXPERIMENTAL. 'off' (the target measured as every star), or 'auto': the
+        target is also measured with circles that follow each frame's seeing (target_radii_fwhm x
+        the seeing FWHM) and with the optimal extraction, and keeps the one with the lowest
+        point-to-point noise (target_noise: its frame-to-frame differences, which an
+        occultation's two edges hardly change, relative to its bright level) when that beats the
+        run's own photometry. Its signal and noise are then divided by the aperture correction:
+        the median ratio of that measurement to the run's on the reference and check stars, so
+        magnitudes and depths stay on the stars' scale. A faint, sky-limited target gains most
+        from a small circle (about 0.7 FWHM in theory); the references keep the run's
+        photometry. lc.photometry['target'] holds the choice, every candidate's noise and the
+        correction.
     Columns per star: signal (sum - area*bkavg), sum, area, bkavg, bkstd,
         noise (bkstd*sqrt(area), background-only), xc/yc (aperture centre used),
         x_fit/y_fit/fwhm/peak_snr (this star's own fit), used (1 if it steered tracking),
@@ -597,6 +612,14 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
             return circle_stats(img, cx, cy, radius, calibration)
         return measure
     measures = {m: measure_with(m) for m in methods}
+    candidates = {}                         # experimental: the target's own photometry
+    if target_photometry == 'auto' and target is not None:
+        candidates = {f'circle {k:g} FWHM': circle_measure(k, calibration) for k in target_radii_fwhm}
+        candidates['optimal'] = measures.get('optimal') or measure_with('optimal')
+    elif target_photometry not in ('off', 'auto'):
+        raise ValueError("target_photometry must be 'off' or 'auto'")
+    cand_names = {target.name, *comparison} if candidates else set()
+    cand_vals = {n: {k: [] for k in candidates} for n in cand_names}
 
     rows = []
     glob = {a.name: [] for a in apertures if a.role != 'sky'}   # global-solution centres
@@ -642,6 +665,11 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
                 s, area, maxpx, hits = measures[m](img, cx, cy, info['psf_fwhm'])
                 vals[m][a.name] = (fr.index, s - area * bk, s, area, bk, bs, bs * math.sqrt(area),
                                    cx, cy, fx, fy, fw, snr, used, dimmed, maxpx, hits)
+            if a.name in cand_names:
+                for k, meas in candidates.items():
+                    s, area, maxpx, hits = meas(img, cx, cy, info['psf_fwhm'])
+                    cand_vals[a.name][k].append((fr.index, s - area * bk, s, area, maxpx, hits,
+                                                 bs * math.sqrt(area)))
         rows.append((fr.index, fr.date, fr.time, info, vals))
         if progress:
             progress(fr.index, vals[methods[0]])
@@ -667,6 +695,11 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
     cols, measure = by_method[chosen], measures[chosen]
     info_keys = list(rows[0][3]) if rows else []
     psf = np.array([r[3]['psf_fwhm'] for r in rows], dtype=float)
+    target_choice = None
+    if candidates and rows:
+        target_choice, measure, correction = _choose_target_photometry(
+            cols, target.name, [n for n in comparison if n in cand_vals and n != target.name], cand_vals,
+            candidates, order, measure)
     if target_drift and target is not None and rows:
         tc = cols[target.name]
         if savgol_fit:                       # offsets from the global solution, not the fit centres
@@ -677,6 +710,10 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
         else:
             _apply_target_drift(reader, tc, target, background, cols,
                                 sky, calibration, preprocess, lunar, cancel, measure, psf)
+    if target_choice is not None and target_choice['chosen'] != 'run':
+        tc = cols[target.name]
+        tc['signal'] /= correction
+        tc['noise'] /= correction
     frame_info = {k: np.array([r[3][k] for r in rows], dtype=float) for k in info_keys}
     frame_info['radius'] = psf if chosen == 'optimal' else np.full(len(rows), radius)
     frame_info['optimal'] = np.full(len(rows), float(chosen == 'optimal'))
@@ -686,10 +723,75 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
     if photometry == 'auto':
         phot['why'] = ('lower reference scatter' if all(v is not None for v in scatter.values())
                        else 'fewer than two references: circular aperture')
+    if target_choice is not None:
+        phot['target'] = target_choice
     return LightCurves(cols, [r[1] for r in rows], [r[2] for r in rows], [None] * len(rows),
                        roles={a.name: a.role for a in apertures}, frame_info=frame_info,
                        source=str(getattr(reader, 'path', '')), metadata=dict(reader.metadata),
                        mode='global', apertures=list(apertures), photometry=phot)
+
+
+def circle_measure(k: float, calibration=None):
+    """measure(img, cx, cy, fwhm) of a circle of k x the frame's seeing FWHM (follows the seeing)."""
+    def measure(img, cx, cy, fwhm):
+        return circle_stats(img, cx, cy, max(1.0, k * fwhm), calibration)
+    return measure
+
+
+def target_noise(signal) -> Optional[float]:
+    """Point-to-point noise of a light curve relative to its bright level: 1.4826 MAD of the
+    frame-to-frame differences / sqrt(2), over the 75th percentile of the signal. An
+    occultation adds only its two edges to the differences (the MAD ignores them) and leaves
+    the 75th percentile on the baseline while it covers less than a quarter of the rows. None
+    for fewer than 10 good rows or no bright level."""
+    y = np.asarray(signal, dtype=float)
+    y = y[np.isfinite(y)]
+    if y.size < 10:
+        return None
+    d = np.diff(y)
+    sigma = 1.4826 * float(np.median(np.abs(d - np.median(d)))) / math.sqrt(2)
+    top = float(np.percentile(y, 75))
+    return sigma / top if top > 0 else None
+
+
+def _choose_target_photometry(cols, target, comparison, cand_vals, candidates, order, run_measure):
+    """target_photometry='auto' (experimental): the candidate with the lowest target_noise, if it
+    beats the run's own photometry of the target by more than 2 %; its values replace the
+    target's columns (before the drift pass, which then measures with it). Returns (choice dict,
+    the target's measure function, aperture correction)."""
+    tc = cols[target]
+    run_noise = target_noise(tc['signal'])
+    noise, series = {}, {}
+    for k in candidates:
+        v = np.array(cand_vals[target][k], dtype=float).reshape(-1, 7)[order]
+        series[k] = v
+        noise[k] = target_noise(v[:, 1])
+    good = {k: v for k, v in noise.items() if v is not None}
+    choice = {'requested': 'auto', 'run_noise': run_noise, 'noise': noise, 'chosen': 'run',
+              'aperture_correction': 1.0, 'note': 'EXPERIMENTAL'}
+    if not good or run_noise is None:
+        choice['why'] = 'no noise estimate'
+        return choice, run_measure, 1.0
+    best = min(good, key=good.get)
+    if good[best] >= 0.98 * run_noise:
+        choice['why'] = f"the run's photometry is as good ({best}: {good[best]:.4f} vs {run_noise:.4f})"
+        return choice, run_measure, 1.0
+    ratios = []                             # aperture correction from the comparison stars
+    for n in comparison:
+        v = np.array(cand_vals[n][best], dtype=float).reshape(-1, 7)[order][:, 1]
+        ref = np.asarray(cols[n]['signal'], dtype=float)
+        ok = np.isfinite(v) & np.isfinite(ref) & (ref > 0)
+        if ok.sum() >= 5:
+            ratios.append(float(np.median(v[ok] / ref[ok])))
+    correction = float(np.median(ratios)) if ratios else 1.0
+    if not correction > 0:
+        correction = 1.0
+    v = series[best]
+    tc['signal'], tc['sum'], tc['area'] = v[:, 1].copy(), v[:, 2].copy(), v[:, 3].copy()
+    tc['maxpx'], tc['hit_defect'], tc['noise'] = v[:, 4].copy(), v[:, 5].copy(), v[:, 6].copy()
+    choice.update(chosen=best, aperture_correction=correction,
+                  why=f'lowest point-to-point noise ({good[best]:.4f} vs the run\'s {run_noise:.4f})')
+    return choice, candidates[best], correction
 
 
 def _running_median(y, window):

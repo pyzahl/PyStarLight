@@ -175,6 +175,13 @@ photometry = "auto"        # "auto": both measured, kept is the one whose refere
                            # stars and short exposures). Viewer button "phot: ..."
 optimal_radius_fwhm = 3.0  # optimal: weights out to this many FWHM
 seeing_frames = 5          # optimal: running median of the reference stars' FWHM over these frames
+# EXPERIMENTAL (until tested on more recordings): the target's own photometry. "auto": the target
+# is also measured with circles of target_radii_fwhm x the frame's seeing and with the optimal
+# extraction, and keeps the one with the lowest frame-to-frame noise when it beats the run's
+# photometry (faint, sky-limited targets: a small circle); its flux is scaled by the aperture
+# correction measured on the references. "off": as every star.
+target_photometry = "off"
+target_radii_fwhm = [0.6, 0.8, 1.0, 1.2, 1.5]
 step_min_drop_mag = 0.0    # step fit (D/R): a step must change the target by at least this many mag
                            # (0 = any significant step; 0.5 mag = 37 %, 1 mag = 60 %): stops shallow
                            # false drops (scintillation, tracking); keep it below the shallowest

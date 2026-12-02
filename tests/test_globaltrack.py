@@ -355,3 +355,42 @@ def test_reference_scatter_is_the_references_against_each_other():
     q, n = reference_scatter(quiet, list(quiet)), reference_scatter(noisy, list(noisy))
     assert 0.008 < q < 0.02 and 0.04 < n < 0.07
     assert reference_scatter(quiet, ['r0']) is None
+
+
+def render_faint(i, rng):
+    """A faint, sky-limited target (peak 40 over sky noise 8) with a half-depth event, bright references."""
+    y, x = np.indices((H, W))
+    img = rng.normal(300, 8, (H, W))
+    for k, (_, _, a) in enumerate(STARS):
+        if k == 0:
+            a = 40 * (0.5 if i in EVENT else 1.0)
+        cx, cy = truth(i, k, False)
+        img += a * np.exp(-((y - cy) ** 2 + (x - cx) ** 2) / (2 * SIGMA ** 2))
+    return img
+
+
+def test_target_photometry_auto_takes_a_small_circle_for_a_faint_target(tmp_path):
+    """EXPERIMENTAL target_photometry='auto': a sky-limited target is measured best by a circle of
+    about 0.7 FWHM (or the optimal extraction); its flux is put back on the full-light scale by
+    the aperture correction from the references, so the depth and the level stay."""
+    from pystarlight.globaltrack import target_noise
+    rng = np.random.default_rng(12)
+    p = tmp_path / 'faint.ser'
+    write_ser(p, [render_faint(i, rng) for i in range(90)])
+    with open_movie(str(p)) as mv:
+        off = analyze_global(mv, apertures())
+        auto = analyze_global(mv, apertures(), target_photometry='auto')
+    assert 'target' not in off.photometry
+    t = auto.photometry['target']
+    assert t['chosen'] != 'run' and (t['chosen'] == 'optimal' or float(t['chosen'].split()[1]) <= 1.0), t
+    assert t['noise'][t['chosen']] < 0.8 * t['run_noise']               # clearly quieter
+    assert 0.3 < t['aperture_correction'] < 1.1                  # optimal: about 1 (total flux)
+    a, o = auto['target']['signal'], off['target']['signal']
+    base = np.r_[0:38, 57:90]
+    ev = np.array(list(EVENT))
+    assert np.median(a[base]) == pytest.approx(np.median(o[base]), rel=0.08)   # same light scale
+    assert np.median(a[ev]) / np.median(a[base]) == pytest.approx(0.5, abs=0.1)
+    assert target_noise(a) < target_noise(o)
+    with pytest.raises(ValueError):
+        with open_movie(str(p)) as mv:
+            analyze_global(mv, apertures(), target_photometry='yes')

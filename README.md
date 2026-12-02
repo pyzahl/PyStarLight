@@ -651,6 +651,16 @@ checks) track together:
   circle (references 3.9 % vs 4.9 %), with D and R within 1σ of PyOTE on PyMovie's apertures;
   with optimal the event's recovery depended on which faint references were added. On faint
   synthetic stars it keeps the optimal extraction. The button cycles auto → circle → optimal.
+- **experimental: the target's own photometry** (`[analysis] target_photometry = "auto"`, default
+  `"off"` until tested on more recordings). The choice above is made on the bright references, so
+  a faint, sky-limited target gets their 1.5 FWHM circle, which takes in up to three times the sky
+  of PyMovie's mask (CZ-Data: 5-20 % less SNR on faint targets at short exposures). With `auto` the
+  target is also measured with circles of 0.6-1.5 × the frame's seeing (`target_radii_fwhm`) and
+  with the optimal extraction, and keeps the one with the **lowest frame-to-frame noise** (robust:
+  an occultation adds only its two edges) when it beats the run's photometry; its flux is divided
+  by the aperture correction measured on the references (the same measurement over the run's), so
+  magnitudes and depths stay on the stars' scale. Status line, `event.json`
+  (`photometry.choice.target`: every candidate's noise) and the analysis log say what was taken.
 
 Written next to the movie:
 
