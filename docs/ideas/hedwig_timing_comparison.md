@@ -86,7 +86,8 @@ B2 32-59 (the partial frames 18 and 31 left out). SNR = mean / std per frame; DN
 | PSL / 5-ref ensemble, unsmoothed | 33.6 | 35.1 | 33.7 | 34.0 | 34.3 | 10.54 | 3.58 | 12.3 | -0.21 |
 | PSL / 5-ref ensemble smoothed 31 (viewer) | 29.9 | 48.5 | 28.6 | 29.3 | 29.1 | 10.40 | 3.05 | 14.2 | 0.13 |
 
-PyOTE itself: PyMovie sigma_B 12448 (SNR 32.2), DNR 3.29; PSL photometry sigma_B 11795 (SNR 33.2), DNR
+PyOTE itself: PyMovie sigma_B 12448 (SNR 32.2), DNR 3.29 (Carsten's run: ref01 smoothed over 18 readings, not 8;
+the 8 was the PyOTE run on PyStarLight's CSV); PSL photometry sigma_B 11795 (SNR 33.2), DNR
 3.13. The PyOTE-like rows imitate its normalisation with a centred 8-point running mean (PyOTE's exact
 smoothing differs), so they are close to, not equal to, its numbers.
 
@@ -112,3 +113,5 @@ Findings:
   uses that calm stretch and so narrows its error bars; our step fit uses one noise level.
 - Lag-1 autocorrelation of the baseline: +0.2 raw (slow trends), -0.21 with the unsmoothed ensemble
   (dividing by a noisy curve), +0.13 for the viewer's curve.
+
+All CZ-Data events compared the same way, with SORA: [cz_events_comparison.md](cz_events_comparison.md).

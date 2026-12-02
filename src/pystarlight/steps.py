@@ -291,9 +291,14 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
         # significance only: a short level's own scatter (inside one wander) is no noise measure
         zerr = [max(lev.scatter, floor) * math.sqrt(_ar1_factor(phi, lev.n) / lev.n) for lev in levels]
         if dips_only:
+            # a flash returns to where it came from: its neighbours differ less than it rises above
+            # them. A clear stretch between a cloud level and an occultation's bottom is no flash
+            # (its neighbours differ by the event's depth); joining it would remove the D or R.
             bump = [i for i in range(1, len(levels) - 1)
                     if levels[i].value > max(levels[i - 1].value, levels[i + 1].value)
-                    and levels[i].value - typical > max(3 * zerr[i], 0.1 * abs(typical))]
+                    and levels[i].value - typical > max(3 * zerr[i], 0.1 * abs(typical))
+                    and abs(levels[i - 1].value - levels[i + 1].value)
+                    < levels[i].value - max(levels[i - 1].value, levels[i + 1].value)]
             if bump:                    # a flash: join it to both neighbours
                 i = max(bump, key=lambda j: levels[j].value)
                 del cps[i - 1:i + 1]
