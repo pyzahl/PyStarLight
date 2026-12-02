@@ -31,6 +31,18 @@ uses [Semantic Versioning](https://semver.org/).
   when it beats the run's photometry; flux scaled by the aperture correction from the references.
   For faint, sky-limited targets, where the references' 1.5 FWHM circle takes in too much sky.
 
+- **Experimental: single-event search** (`[analysis] step_single_event`, default off; viewer button
+  **1-event**): when the step fit finds no event, the strongest dip of any width is kept as one D/R
+  event if AR(1) noise like the curve's, searched the same way, reaches it less often than
+  `step_single_fap` (0.01). For short events in long recordings: (140521) 2001 TS170 on 2026-12-01,
+  3 frames of 40 ms in 2174 (z 6.7, false alarm 0.005). `event.json` `step_fit.single_event`.
+- **The star field fills itself from the recording:** opening a movie with an empty star field (no
+  `.target.json`) puts in the target the recording names (`TARGET-STAR`, the star of `OBJNAME`
+  "... occ. UCAC4 ..." as DVTI / OccuRec write it, else `TARGET-RA` / `-DEC`), looked up and marked
+  as if typed once the plate solution is there. A typed entry or a saved marker is never replaced.
+- Viewer buttons **tgt phot** (the target's own photometry, next run) and **1-event**, both off by
+  default.
+
 ### Fixed
 - **The step fit lost an occultation under clouds** ((617) Menoetius 2026-01-04, a 94 % drop at 66
   sigma): the clear stretch before D sat above the typical flux and above both neighbours (a cloud

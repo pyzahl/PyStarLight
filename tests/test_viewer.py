@@ -1101,3 +1101,49 @@ def test_a_lost_target_role_never_falls_back_to_a_reference(movie, capsys):
     assert v.ensure_target() is None and 'no target' in v.status.get_text()
     v.run()
     assert v._job is None                                # nothing started
+
+
+def test_experimental_buttons_default_off_and_toggle(movie):
+    """tgt phot (target_photometry, next run) and 1-event (step_single_event) start off with the
+    template's config and toggle; 1-event refits a result on screen."""
+    v = Viewer(str(movie))
+    assert v._target_phot_button.label.get_text() == 'tgt phot: off'
+    assert v._single_button.label.get_text() == '1-event: off'
+    v.toggle_target_photometry()
+    assert v.cfg['analysis']['target_photometry'] == 'auto'
+    assert v._target_phot_button.label.get_text() == 'tgt phot: auto'
+    v.toggle_single_event()
+    assert v.cfg['analysis']['step_single_event'] is True
+    assert v._single_button.label.get_text() == '1-event: on'
+    v.toggle_target_photometry()
+    v.toggle_single_event()
+    assert v.cfg['analysis']['target_photometry'] == 'off' and not v.cfg['analysis']['step_single_event']
+
+
+def test_empty_star_field_gets_the_recorded_target(movie):
+    """The DVTI recording of 2026-12-01 names its event only in OBJNAME ('(140521) 2001 TS170 occ.
+    UCAC4 355-198133'): an empty star field gets the star, marked once the plate solution is there;
+    a typed entry or a marker is never replaced."""
+    v = Viewer(str(movie))
+    v.marker = None
+    v._star_box.set_val('')
+    v.movie.metadata = {'OBJNAME': '(140521) 2001 TS170 occ. UCAC4 355-198133'}
+    submitted = []
+    v._star_submit = submitted.append
+    assert v.fill_recorded_target() == 'UCAC4 355-198133'
+    assert v._star_box.text == 'UCAC4 355-198133' and submitted == []      # no lookup without a solution
+    v.wcs = object()
+    v._mark_recorded_target()
+    assert submitted == ['UCAC4 355-198133']
+    v._mark_recorded_target()
+    assert submitted == ['UCAC4 355-198133']                                # once
+    assert v.fill_recorded_target() == ''                                    # the field is not empty
+    v._star_box.set_val('')
+    v.movie.metadata = {'TARGET-RA': '316.344377', 'TARGET-DEC': '-19.066343'}
+    assert v.fill_recorded_target() == '316.344377 -19.066343'
+    v._star_box.set_val('TYC 1-2-1')                                          # typed meanwhile
+    v._mark_recorded_target()
+    assert submitted == ['UCAC4 355-198133']
+    v._star_box.set_val('')
+    v.movie.metadata = {'OBJNAME': 'Moon'}
+    assert v.fill_recorded_target() == ''

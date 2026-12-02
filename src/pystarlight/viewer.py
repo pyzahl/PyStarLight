@@ -247,6 +247,18 @@ def load_aperture_stars(path) -> dict:
 STAR_APERTURE_ROLES = ('target', 'reference', 'check')
 PHOT_LABELS = {'auto': 'phot: auto', 'aperture': 'phot: circle', 'optimal': 'phot: optimal'}
 DIFFR_LABELS = {'off': 'diffr: off', 'auto': 'diffr: auto', 'on': 'diffr: on'}
+# top bar (figure coordinates [left, bottom, width, height]): the star field and its buttons at the
+# left, the analysis options at the right; the frame / UTC line (self.info) below it, over the image
+TOP_Y, TOP_H = 0.958, 0.032
+TOP_BAR = {
+    'star': [0.07, TOP_Y, 0.17, TOP_H], 'Set target': [0.245, TOP_Y, 0.065, TOP_H],
+    'Auto ap': [0.315, TOP_Y, 0.05, TOP_H], 'T-solve': [0.37, TOP_Y, 0.05, TOP_H],
+    'rename': [0.48, TOP_Y, 0.14, TOP_H],                       # shown while renaming (n)
+    'phot': [0.64, TOP_Y, 0.075, TOP_H], 'tgt phot': [0.72, TOP_Y, 0.075, TOP_H],
+    '1-event': [0.80, TOP_Y, 0.065, TOP_H], 'diffr': [0.87, TOP_Y, 0.065, TOP_H],
+}
+TARGET_PHOT_LABELS = {'off': 'tgt phot: off', 'auto': 'tgt phot: auto'}        # experimental
+SINGLE_LABELS = {False: '1-event: off', True: '1-event: on'}                   # experimental
 DIFFR_AUTO_FRACTION = 0.1       # auto: fit when (Fresnel scale + star) / shadow speed >= this x frame
 LIVE_ZOOM_INTERVAL = 0.5        # s between zoom-view updates while analysing
 
@@ -346,8 +358,8 @@ class Viewer:
 
         self.fig = plt.figure(figsize=(12, 7.5))
         self.fig.canvas.manager.set_window_title(f'PyStarLight {__version__} - {self.path.name}')
-        self.ax = self.fig.add_axes([0.04, 0.24, 0.80, 0.70])     # right margin: key cheat sheet
-        self.info = self.fig.text(0.04, 0.955, '', family='monospace', fontsize=10)
+        self.ax = self.fig.add_axes([0.04, 0.24, 0.80, 0.68])     # right margin: key cheat sheet
+        self.info = self.fig.text(0.04, 0.93, '', family='monospace', fontsize=10)    # below the top bar
         self.status = self.fig.text(0.04, 0.026, '', fontsize=9, color='0.3')   # own row below the buttons
         # background jobs (plate solve, identification, stacking): own line, never hiding `status`
         self.job_status = self.fig.text(0.04, 0.006, '', fontsize=8, color='0.45')
@@ -391,13 +403,21 @@ class Viewer:
                                            [self.per_frame])
         self._per_frame_box.on_clicked(self._on_per_frame)
         # photometry for the next run: auto (the better of the two, by the references) / circle / optimal
-        self._phot_button = Button(self.fig.add_axes([0.765, 0.172, 0.075, 0.036]),
+        self._phot_button = Button(self.fig.add_axes(TOP_BAR['phot']),
                                    PHOT_LABELS.get(self.cfg['analysis']['photometry'], 'auto'))
         self._phot_button.on_clicked(lambda e: self.cycle_photometry())
         # diffraction-aware event fit after the step fit: off / auto (when it matters) / on
-        self._diffr_button = Button(self.fig.add_axes([0.74, 0.951, 0.07, 0.032]),
+        self._diffr_button = Button(self.fig.add_axes(TOP_BAR['diffr']),
                                     DIFFR_LABELS[self.diffraction_mode()])
         self._diffr_button.on_clicked(lambda e: self.cycle_diffraction())
+        # experimental: the target's own photometry (next run) and the single-event search (now)
+        tp = self.cfg['analysis'].get('target_photometry', 'off')
+        self._target_phot_button = Button(self.fig.add_axes(TOP_BAR['tgt phot']),
+                                          TARGET_PHOT_LABELS.get(tp, TARGET_PHOT_LABELS['off']))
+        self._target_phot_button.on_clicked(lambda e: self.toggle_target_photometry())
+        single = bool(self.cfg['analysis'].get('step_single_event', False))
+        self._single_button = Button(self.fig.add_axes(TOP_BAR['1-event']), SINGLE_LABELS[single])
+        self._single_button.on_clicked(lambda e: self.toggle_single_event())
 
         self.slider = Slider(self.fig.add_axes([0.2, 0.115, 0.6, 0.025]), 'frame', 0, self.n - 1,
                              valinit=0, valstep=1, valfmt='%d')
@@ -431,7 +451,7 @@ class Viewer:
             x += width + gap
         self.fig.add_artist(self.cheat_sheet())
         # rename (n): a text box at the top, shown while typing
-        self._rename_ax = self.fig.add_axes([0.70, 0.951, 0.14, 0.032])
+        self._rename_ax = self.fig.add_axes(TOP_BAR['rename'])
         self._rename_box = QuickTextBox(self._rename_ax, 'new name ')
         self._rename_box.on_submit(self._rename_submit)
         self._rename_ax.set_visible(False)
@@ -439,20 +459,20 @@ class Viewer:
         self._renaming = None         # the aperture being renamed
         # star field (top): Gaia DR3 / UCAC4 / TYC / HIP name or RA/Dec -> marker; Set target puts
         # the target aperture there
-        self._star_ax = self.fig.add_axes([0.47, 0.951, 0.14, 0.032])
+        self._star_ax = self.fig.add_axes(TOP_BAR['star'])
         self._star_box = QuickTextBox(self._star_ax, 'star ')
         self._star_box.on_submit(self._star_submit)
         self._star_setting = False    # set_val submits too: not a lookup then
-        self._set_target_ax = self.fig.add_axes([0.615, 0.951, 0.065, 0.032])
+        self._set_target_ax = self.fig.add_axes(TOP_BAR['Set target'])
         self._set_target_button = Button(self._set_target_ax, 'Set target')
         self._set_target_button.on_clicked(lambda e: self.target_to_marker())
         # Auto: the star typed there as the target (Enter not needed) and references picked (A)
-        self._auto_ap_ax = self.fig.add_axes([0.685, 0.951, 0.05, 0.032])
+        self._auto_ap_ax = self.fig.add_axes(TOP_BAR['Auto ap'])
         self._auto_ap_button = Button(self._auto_ap_ax, 'Auto ap')
         self._auto_ap_button.on_clicked(lambda e: self.auto_from_field())
         # T-solve: plate solution from the target star in the star field (wcs/target_solve.py), at any
         # time; an empty field is filled with the target the recording names
-        self._tsolve_ax = self.fig.add_axes([0.815, 0.951, 0.05, 0.032])
+        self._tsolve_ax = self.fig.add_axes(TOP_BAR['T-solve'])
         self._tsolve_button = Button(self._tsolve_ax, 'T-solve')
         self._tsolve_button.on_clicked(lambda e: self.solve_from_target())
         self.marker = None            # the star entered: wcs.identify.find_star dict
@@ -608,7 +628,7 @@ class Viewer:
             'n rename  1 2 zoom view',
             '<- ->  1 frame  PgUp/Dn 25',
             'a run  A auto  s/l save/load',
-            'e send event.json',
+            'e send report',
             'p plate-solve' + (' (offline)' if self.local_solver else ' (upload)'),
             'i identify  N names',
             'star field: DR3/UCAC4/TYC',
@@ -715,6 +735,30 @@ class Viewer:
                                    'aperture': 'circular aperture',
                                    'optimal': 'optimal extraction (Naylor), Gaussian weights of the seeing'
                                    }[a['photometry']])
+
+    def toggle_target_photometry(self):
+        """tgt phot button (EXPERIMENTAL): [analysis] target_photometry off <-> auto for the next run."""
+        a = self.cfg['analysis']
+        a['target_photometry'] = 'off' if a.get('target_photometry', 'off') == 'auto' else 'auto'
+        self._target_phot_button.label.set_text(TARGET_PHOT_LABELS[a['target_photometry']])
+        self.say('target photometry (experimental, next run): ' + (
+            'auto: the target also measured with small circles of the seeing and the optimal extraction, '
+            'the quietest kept (aperture correction from the references)' if a['target_photometry'] == 'auto'
+            else 'off: the target measured as every star'))
+
+    def toggle_single_event(self):
+        """1-event button (EXPERIMENTAL): [analysis] step_single_event. When the step fit finds no event,
+        search the strongest dip of any width and keep it as one D/R event when noise makes it less
+        often than step_single_fap (steps.single_event). Applies at once to a result on screen."""
+        a = self.cfg['analysis']
+        a['step_single_event'] = not a.get('step_single_event', False)
+        self._single_button.label.set_text(SINGLE_LABELS[a['step_single_event']])
+        self.say('single-event search (experimental): ' + (
+            f"on: without an event, the strongest dip of any width is kept when its false-alarm "
+            f"probability is below {float(a.get('step_single_fap', 0.01)):g}" if a['step_single_event']
+            else 'off'))
+        if self._lc is not None and self._event_args is not None:
+            self.show_result()
 
     def diffraction_mode(self) -> str:
         """'off', 'auto' or 'on' from [diffraction] mode (an older enabled = true counts as 'on')."""
@@ -980,6 +1024,7 @@ class Viewer:
         self.say_job('plate solved: ' + self.orient.describe()
                      + (f'   |   brightest: {names}' if names else '') + note)
         self.update_zooms()
+        self._mark_recorded_target()
 
     def stop_jobs(self):
         """Esc: stop plate solving and star identification (SIMBAD can hang without network).
@@ -1519,6 +1564,33 @@ class Viewer:
             self._star_setting = True
             self._star_box.set_val(self.marker.get('query') or self.marker.get('name', ''))
             self._star_setting = False
+        else:
+            self.fill_recorded_target()
+
+    def fill_recorded_target(self) -> str:
+        """An empty star field gets the target the recording names (recorded_target: TARGET-STAR, the
+        star of OBJNAME '(140521) 2001 TS170 occ. UCAC4 355-198133' as DVTI / OccuRec write it, else
+        TARGET-RA / -DEC); it is looked up and marked as if typed once there is a plate solution
+        (_show_solution). Returns the text put in ('' if none)."""
+        if self.marker is not None or self._star_box.text.strip():
+            return ''
+        name, radec, _ = self.recorded_target()
+        text = name or (f'{radec[0]:.6f} {radec[1]:+.6f}' if radec else '')
+        if not text:
+            return ''
+        self._star_setting = True
+        self._star_box.set_val(text)
+        self._star_setting = False
+        self._recorded_fill = text
+        self.say_job(f'star field: {text}, the target the recording names (marked once plate solved)')
+        return text
+
+    def _mark_recorded_target(self):
+        """After a plate solution: look up and mark the star field's text that fill_recorded_target put
+        in, unless it was changed or a marker exists meanwhile."""
+        text, self._recorded_fill = getattr(self, '_recorded_fill', None), None
+        if text and self.marker is None and self._star_box.text.strip() == text and self.wcs is not None:
+            self._star_submit(text)
 
     def _star_submit(self, text):
         """Enter in the star field (or leaving it): look the star up in the background
@@ -2991,8 +3063,17 @@ class Viewer:
         signals = {n: lc[n]['signal'] for n in [target, *refs, *others]}
         mags, calibrated = nz.magnitudes(signals, refs, ref_mags, window=window)
         ens, m0, _ = nz.ensemble(signals, refs, ref_mags, window=window)
-        fit = st.fit_steps(plot.seconds(lc), np.asarray(signals[target], dtype=float) / ens,
-                           min_drop=self.step_min_drop())
+        t, flux = plot.seconds(lc), np.asarray(signals[target], dtype=float) / ens
+        fit = st.fit_steps(t, flux, min_drop=self.step_min_drop())
+        a = self.cfg['analysis']
+        if not fit.transitions and a.get('step_single_event', False):      # experimental
+            one = st.single_event(t, flux, fap=float(a.get('step_single_fap', 0.01)),
+                                  min_drop=self.step_min_drop())
+            if one is not None:
+                fit = one
+                s = one.single
+                print(f"single-event search: z {s['z']:.1f}, false-alarm probability {s['fap']:.3f} "
+                      f"({s['simulations']} AR(1) simulations), {s['width']} rows")
         label = f'{band} in mag' if calibrated else '\u0394mag to the references in mag'
         return mags, label, (fit, m0)
 
@@ -3025,8 +3106,11 @@ class Viewer:
         if not fit.transitions:
             return 'step fit: no event'
         m0 = self._event_args[4][1] if self._event_args and self._event_args[4][0] is fit else 0.0
-        return 'step fit: ' + '; '.join(plot._event_text(fit, i, m0, self._mag_band)
-                                        for i in range(len(fit.transitions)))
+        one = getattr(fit, 'single', None)
+        how = (f"single-event search (experimental, false-alarm {one['fap']:.3f}, z {one['z']:.1f}): "
+               if one else 'step fit: ')
+        return how + '; '.join(plot._event_text(fit, i, m0, self._mag_band)
+                               for i in range(len(fit.transitions)))
 
     def _target_and_refs(self):
         norm = {n for n, r in self.roles.items() if r['normalize']}

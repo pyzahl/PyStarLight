@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from typing import Optional
 
 import numpy as np
 
@@ -90,6 +91,7 @@ class StepFit:
     noise: float            # point-to-point noise of the flux
     levels: list[Level] = field(default_factory=list)
     transitions: list[Transition] = field(default_factory=list)
+    single: Optional[dict] = None   # single_event's search when it found the event (z, fap, width, rows)
 
     def model(self, t: np.ndarray | None = None) -> np.ndarray:
         """Flux of the step model at the times t (default: the fitted rows), steps sharp."""
@@ -333,6 +335,94 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
     return fit
 
 
+SINGLE_WIDTHS = (2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256, 320,
+                 400, 500, 640, 800, 1000)
+
+
+def _box_z(y: np.ndarray, sigma: float, phi: float, widths) -> tuple[float, int, int]:
+    """(z, width, first row) of the strongest dip: a box of w rows against the mean of 3 w rows on
+    each side, in units of its own error (sigma per row, AR(1) widening of both means)."""
+    c = np.concatenate([[0.0], np.cumsum(y)])
+    best = (-np.inf, 0, -1)
+    for w in widths:
+        lo = np.arange(3 * w, y.size - 4 * w + 1)
+        if not lo.size:
+            break
+        inside = (c[lo + w] - c[lo]) / w
+        around = ((c[lo] - c[lo - 3 * w]) + (c[lo + 4 * w] - c[lo + w])) / (6 * w)
+        err = sigma * math.sqrt(_ar1_factor(phi, w) / w + _ar1_factor(phi, 6 * w) / (6 * w))
+        z = (around - inside) / err
+        k = int(np.argmax(z))
+        if z[k] > best[0]:
+            best = (float(z[k]), w, int(lo[k]))
+    return best
+
+
+def single_event(t, y, fap: float = 0.01, n_sim: int = 200, min_width: int = 2,
+                 max_width: Optional[int] = None, min_drop: float = 0.0,
+                 seed: int = 0) -> Optional[StepFit]:
+    """One short event the whole-curve fit cannot afford (fit_steps' penalty grows with the number of
+    rows: a 3-row total drop at 20 % noise in 2000 rows is below it). The strongest dip of any width
+    (_box_z) is compared with the strongest dips of n_sim simulated curves of AR(1) noise with this
+    curve's point-to-point noise and lag-1 correlation, the same length and the same search: the share
+    that reaches it is the false-alarm probability (the search over all places and widths included).
+    Below `fap`: the event is fitted by fit_steps on a window around it (its D and R with the usual
+    partial-frame timing and errors) and returned as a StepFit of the whole curve (levels before,
+    inside, after), with .single = {z, fap, width, first_row, rows}. None otherwise (also when the
+    window fit does not give one D and one R, or the drop is below min_drop).
+    (2026-12-01: (140521) 2001 TS170, 3 rows of 40 ms at 20 % noise in 2174 rows: z 6.2, fap < 0.5 %.)"""
+    t = np.asarray(t, dtype=float)
+    y = np.asarray(y, dtype=float)
+    ok = np.isfinite(t) & np.isfinite(y)
+    rows = np.nonzero(ok)[0]
+    tt, yy = t[ok], y[ok]
+    n = yy.size
+    if n < 30:
+        return None
+    sigma = _noise(yy)
+    phi, _ = _lag1(yy)
+    top = max_width or max(min_width, n // 4)
+    widths = [w for w in SINGLE_WIDTHS if min_width <= w <= top]
+    if not widths:
+        return None
+    z, w, i = _box_z(yy, sigma, phi, widths)
+    if not np.isfinite(z) or i < 0:
+        return None
+    rng = np.random.default_rng(seed)
+    a = math.sqrt(max(1e-12, 1 - phi * phi))
+    hits = 0
+    for _ in range(n_sim):
+        e = rng.standard_normal(n)
+        if phi > 0:
+            from scipy.signal import lfilter
+            e = lfilter([a], [1, -phi], e)
+        sim = e * sigma / _noise(e)
+        hits += _box_z(sim, sigma, phi, widths)[0] >= z
+    p = (hits + 1) / (n_sim + 1)
+    if p > fap:
+        return None
+    pad = max(50, 10 * w)
+    a0, b0 = max(0, i - pad), min(n, i + w + pad)
+    win = fit_steps(tt[a0:b0], yy[a0:b0], min_drop=min_drop)
+    kinds = [tr.kind for tr in win.transitions]
+    if kinds != ['D', 'R']:
+        return None
+    d_row, r_row = (a0 + tr.index for tr in win.transitions)   # window rows -> rows of tt / yy
+    for tr in win.transitions:
+        tr.index = int(rows[a0 + tr.index])                     # -> the caller's row numbers
+    fit = StepFit(t=tt, y=yy, dt=win.dt, noise=sigma)
+    bounds = [0, d_row, r_row, n]
+    fit.levels = [_level(yy, bounds[k], bounds[k + 1]) for k in range(3)]
+    for lev in fit.levels:
+        lev.scatter = max(lev.scatter if np.isfinite(lev.scatter) else sigma, sigma)
+        lev.error = lev.scatter * math.sqrt(_ar1_factor(phi, lev.n) / lev.n)
+        lev.start, lev.stop = int(rows[lev.start]), int(rows[lev.stop - 1]) + 1
+    fit.transitions = list(win.transitions)
+    fit.single = {'z': z, 'fap': p, 'width': w, 'first_row': int(rows[i]), 'simulations': n_sim,
+                  'window_rows': [int(rows[a0]), int(rows[b0 - 1])]}
+    return fit
+
+
 def min_drop_fraction(mag: float) -> float:
     """A drop of `mag` magnitudes as a fraction of the flux: 1 - 10^(-0.4 mag) (0 for mag <= 0)."""
     return 1 - 10 ** (-0.4 * mag) if mag and mag > 0 else 0.0
@@ -483,4 +573,5 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
     return {'band': band, 'm0': num(m0, 4), 'frame_interval_s': num(fit.dt, 6),
             'noise_flux': num(fit.noise), 'rows_fitted': int(fit.t.size),
             'searched_start_utc': utc(edges[0]), 'searched_end_utc': utc(edges[-1]),
-            'levels': levels, 'transitions': transitions, 'events': sorted(pairs, key=lambda p: p['D'])}
+            'levels': levels, 'transitions': transitions, 'events': sorted(pairs, key=lambda p: p['D']),
+            **({'single_event': fit.single} if getattr(fit, 'single', None) else {})}

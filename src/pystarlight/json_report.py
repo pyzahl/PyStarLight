@@ -373,6 +373,11 @@ def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None
                  f"{_fmt(e.get('duration_sigma_s'), 2)} s  "
                  f"drop {_fmt(100 * (_num(e.get('drop_fraction')) or 0), 1)} %"
                  f"  {_fmt(e.get('delta_mag'), 3)} mag  DNR {_fmt(e.get('dnr'), 1)}")
+    one = fit.get('single_event')
+    if one:
+        L.append(f"found by the single-event search (EXPERIMENTAL): z {_fmt(one.get('z'), 2)}, false-alarm "
+                 f"probability {_fmt(one.get('fap'), 4)} ({one.get('simulations')} AR(1) simulations), "
+                 f"{one.get('width')} rows, fitted on rows {one.get('window_rows')}")
     if not fit.get('events'):
         L.append('no event found by the step fit')
     L += ['', 'REPORTED (report.json)', f"result: {rd['result']}",

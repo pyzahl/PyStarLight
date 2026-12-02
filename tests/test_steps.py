@@ -1,5 +1,7 @@
 """Step fit of a light curve: event times and their errors on synthetic occultations."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -150,3 +152,35 @@ def test_red_noise_rarely_makes_steps():
     found = sum(len(steps.fit_steps(T, event(T[200], T[215], depth=0.5, noise=0.05, seed=s)).transitions) == 2
                 for s in range(10))
     assert found == 10                                         # short real events in white noise stay
+
+
+def test_single_event_finds_a_short_drop_the_whole_curve_fit_cannot_afford():
+    """2001 TS170 (2026-12-01) as a synthetic curve: 3 rows of a total drop at 20 % noise in 2200 rows
+    (on the real curve fit_steps' whole-curve threshold missed it); single_event compares the
+    strongest dip with simulated noise of the curve (AR(1)) and keeps it."""
+    rng = np.random.default_rng(21)
+    n, dt = 2200, 0.04
+    t = np.arange(n) * dt
+    e = np.empty(n)
+    e[0] = rng.normal()
+    for i in range(1, n):                                       # lag-1 correlation 0.3 as observed
+        e[i] = 0.3 * e[i - 1] + math.sqrt(1 - 0.09) * rng.normal()
+    y = 1 + 0.2 * e
+    y[1500:1503] = 0.2 * e[1500:1503]                            # the star gone for 3 frames
+    one = steps.single_event(t, y)
+    assert one is not None and [tr.kind for tr in one.transitions] == ['D', 'R']
+    assert one.transitions[0].time == pytest.approx(t[1500] - dt / 2, abs=dt)
+    assert one.transitions[1].time == pytest.approx(t[1503] - dt / 2, abs=dt)
+    assert one.single['fap'] < 0.01 and one.single['width'] == 3
+    assert [lv.start for lv in one.levels] == [0, 1500, 1503] and one.levels[-1].stop == n
+    rep = steps.event_report(one, date='2026-12-01')
+    assert rep['single_event']['width'] == 3 and len(rep['events']) == 1
+
+
+def test_single_event_keeps_quiet_on_noise():
+    rng = np.random.default_rng(22)
+    false = 0
+    for _ in range(10):
+        y = 1 + 0.2 * rng.normal(size=1500)
+        false += steps.single_event(np.arange(1500) * 0.04, y, n_sim=100) is not None
+    assert false <= 1

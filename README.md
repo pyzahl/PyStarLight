@@ -577,12 +577,13 @@ All keys:
 | `a`, button **Run** | analyse from the current frame to the end |
 | `A`, button **Auto ap** (next to **Set target**; the **Auto** below the image is the display stretch) | **automatic apertures**: the star typed in the star field is the target (Enter not needed; empty: the recording's target, see [Fully automatic](#fully-automatic---auto)), references picked over the field; replaces the apertures. Then `a` runs |
 | button **phot: auto** | photometry of the next run: auto (the better of the two by the references), circle, optimal; see [Run](#3-run) |
+| buttons **tgt phot: off / auto**, **1-event: off / on** | experimental, off by default: the target's own photometry (next run) and the single-event search (applies at once); see [Run](#3-run) |
 | `e`, button **Send** | send the report (`<movie>.report.json`, light curve, log, plots; an older PySyzygos: `<movie>.event.json`) to PySyzygos' Observation Manager (see [Run](#3-run)) |
 | `s` / `l` | save / load apertures (`<movie>.apertures.json`) |
 | `p` | plate-solve again (offline with ASTAP or a local astrometry.net, else uploads to nova.astrometry.net) |
 | `i` | identify the stars in the apertures (local catalogue, else SIMBAD); stars without a name are tried again automatically |
 | `N`, button **Names** | star names on the image on / off (default `[display] star_names`) |
-| field **star**, button **Set target** | type the target star (Gaia DR3 id, `UCAC4 634-113397` or `UCAC4-634-113397`, `TYC 3574-1718-1`, `HIP ...`, RA Dec, any SIMBAD name, or the **asteroid**: `(476) Hedwig`, `476 Hedwig`, `2003 SB60`) and Enter: found in the local catalogue around the plate solution (offline; also stars too faint to see) and marked with open ticks and its name, following the drift frame by frame. An asteroid's position during the recording comes from JPL Horizons (network; topocentric with the recording's site), and the target is the catalogue star within 15″ of its path (else the asteroid's own position). Lookups run in the background: the window keeps responding while SIMBAD or Horizons think. **Set target** puts the target aperture exactly there (`u` then centres it on the peak) and names it after that star. Kept in `<movie>.target.json`; an empty field removes the marker |
+| field **star**, button **Set target** | type the target star (Gaia DR3 id, `UCAC4 634-113397` or `UCAC4-634-113397`, `TYC 3574-1718-1`, `HIP ...`, RA Dec, any SIMBAD name, or the **asteroid**: `(476) Hedwig`, `476 Hedwig`, `2003 SB60`) and Enter: found in the local catalogue around the plate solution (offline; also stars too faint to see) and marked with open ticks and its name, following the drift frame by frame. An asteroid's position during the recording comes from JPL Horizons (network; topocentric with the recording's site), and the target is the catalogue star within 15″ of its path (else the asteroid's own position). Lookups run in the background: the window keeps responding while SIMBAD or Horizons think. **Set target** puts the target aperture exactly there (`u` then centres it on the peak) and names it after that star. Kept in `<movie>.target.json`; an empty field removes the marker. **Filled by itself** when a movie opens with an empty field: the target the recording names (`TARGET-STAR`, the star of `OBJNAME` "(140521) 2001 TS170 occ. UCAC4 355-198133" as DVTI / OccuRec write it, else `TARGET-RA` / `-DEC`), marked once the plate solution is there |
 | Esc | stop plate solving / star identification |
 | ctrl+o, button **Open** | open another recording (file dialog) |
 | `f` | full screen (matplotlib) |
@@ -661,6 +662,14 @@ checks) track together:
   by the aperture correction measured on the references (the same measurement over the run's), so
   magnitudes and depths stay on the stars' scale. Status line, `event.json`
   (`photometry.choice.target`: every candidate's noise) and the analysis log say what was taken.
+  Viewer button **tgt phot: off / auto** (next run).
+- **experimental: single-event search** (button **1-event: off / on**, `[analysis]
+  step_single_event`, default off). The step fit's threshold grows with the number of rows, so a
+  short event in a long recording can stay below it (2001 TS170: 3 frames of 40 ms at 20 % noise in
+  2174 frames). With it on, when the step fit finds no event, the strongest dip of any width is
+  compared with simulated noise of the same scatter, frame-to-frame correlation, length and search;
+  kept as one D/R event (fitted on a window around it) when noise reaches it less often than
+  `step_single_fap` (0.01). Status line, `event.json` (`step_fit.single_event`) and the log say so.
 
 Written next to the movie:
 
