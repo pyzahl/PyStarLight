@@ -71,6 +71,11 @@ scratch copy.
 
 ## Bugs and items found
 
+Fixed 2026-12-01: 1 and 2 (and the reports now take the deepest event, `steps.main_event`). Rerun:
+Menoetius whole curve D 22:44:02.822 / R 22:44:22.925 (report 02.820 / 22.933), plus a weak cloud
+dip at 22:41 (DNR 1.5) that the reports no longer take; OW41 with the original apertures.json:
+`ap7` taken as the target with a WARNING.
+
 1. **Step fit misses a 94 % drop under clouds (Menoetius):** the change points include the event, but
    with `max_steps` 10 the cloud wander takes most steps, and the `dips_only` merge then removes the
    66-sigma D (rows 1850-2400: only R kept, at a shifted time; whole curve: nothing, or with

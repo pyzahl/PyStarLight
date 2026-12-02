@@ -183,6 +183,10 @@ def build(event: dict, lc_info: dict | None = None, time_source_default: str = '
     site, eq, tm = st.get('site') or {}, st.get('equipment') or {}, st.get('timing') or {}
     fit = event.get('step_fit') or {}
     events, trans = fit.get('events') or [], fit.get('transitions') or []
+    if len(events) > 1:                     # the main event (the deepest) first, the others in time order
+        from .steps import main_event
+        k = main_event(events)
+        events = [events[k], *events[:k], *events[k + 1:]]
     delays, delay_s = delay_handling(tm)
     shift = timedelta(seconds=delay_s)
 

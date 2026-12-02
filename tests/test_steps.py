@@ -117,6 +117,27 @@ def test_flashes_are_not_steps_but_the_baseline_between_two_events_is():
     assert [tr.kind for tr in steps.fit_steps(T, two).transitions] == ['D', 'R', 'D', 'R']
 
 
+def test_a_clear_stretch_before_an_occultation_under_clouds_is_no_flash():
+    """Menoetius 2026-01-04 under clouds: the clear baseline before D sits above the typical flux
+    (cloud levels pull the median down) and above both neighbours (a cloud level and the bottom).
+    The flash rule joined it away and with it the D of a 94 % drop; a flash returns to where it
+    came from, this stretch does not."""
+    rng = np.random.default_rng(11)
+    y = np.full(T.size, 0.8)                                   # under a cloud
+    y[150:300] = 1.0                                           # clear
+    y[300:360] = 0.05                                          # the occultation
+    y[360:] = 0.85                                             # thinner cloud
+    y += rng.normal(0, 0.02, T.size)
+    kinds = [(tr.kind, tr.index) for tr in steps.fit_steps(T, y).transitions]
+    assert ('D', 300) in kinds and ('R', 360) in kinds, kinds
+
+
+def test_main_event_is_the_deepest():
+    ev = [{'drop_fraction': 0.37, 'dnr': 1.5}, {'drop_fraction': 0.94, 'dnr': 5.8}, {'drop_fraction': 0.5}]
+    assert steps.main_event(ev) == 1 and steps.main_event([]) == -1
+    assert steps.main_event([{'drop_fraction': 0.9, 'dnr': 2}, {'drop_fraction': 0.9, 'dnr': 4}]) == 1
+
+
 def test_red_noise_rarely_makes_steps():
     rng = np.random.default_rng(6)
     false = 0

@@ -1077,3 +1077,27 @@ def test_t_solve_takes_the_target_from_the_recording_and_keeps_a_solution_on_fai
     v._solve_job.join(10)
     v._poll_solve()
     assert v.wcs is w and 'previous plate solution is kept' in v.job_status.get_text()
+
+
+def test_a_lost_target_role_never_falls_back_to_a_reference(movie, capsys):
+    """OW41: an apertures.json of PyStarLight 0.1 kept every role but the target's (role ''), and
+    the run took ref1 (the first red aperture, all are red) as the target: measured the wrong star
+    without a word. The target now is the red aperture without a role, said with a WARNING, and
+    nothing is analysed when there is none."""
+    from pystarlight.tracking import Aperture
+
+    v = Viewer(str(movie))
+    (c0, r0), (c1, r1), (c2, r2) = truth(0, 0), truth(0, 1), truth(0, 2)
+    v.apertures = [Aperture.centered_at('ref1', c1, r1, role='reference'),
+                   Aperture.centered_at('ap7', c0, r0, role=''),
+                   Aperture.centered_at('ref2', c2, r2, role='reference')]
+    for a in v.apertures:
+        a.color = 'red'
+    assert v._target_and_refs()[0] == 'ap7'
+    assert v.ensure_target() == 'ap7' and v.apertures[1].role == 'target'
+    assert 'WARNING no aperture had the target role: ap7' in capsys.readouterr().out
+    v.apertures[1].role = 'check'                        # no aperture left without a role
+    assert v._target_and_refs()[0] is None
+    assert v.ensure_target() is None and 'no target' in v.status.get_text()
+    v.run()
+    assert v._job is None                                # nothing started

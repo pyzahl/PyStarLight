@@ -106,6 +106,17 @@ def test_time_source_default():
     assert fields(iotaes.report_text(record()))['ExtraComments'].count('assumed') == 0
 
 
+def test_the_main_event_is_reported():
+    rec = record()
+    fit = rec['step_fit']
+    fit['transitions'] = [{'kind': 'D', 'sigma_s': 0.5}, {'kind': 'R', 'sigma_s': 0.1}] + fit['transitions']
+    cloud = {'D': 0, 'R': 1, 'D_utc': '2026-09-19T18:56:01.0Z', 'R_utc': '2026-09-19T18:56:05.0Z',
+             'duration_s': 4.0, 'drop_fraction': 0.04, 'dnr': 1.2}          # a shallow dip first
+    fit['events'] = [cloud, {**fit['events'][0], 'D': 2, 'R': 3}]
+    f = fields(iotaes.report_text(rec))
+    assert f['D'] == 'D18:56:17.654' and f['Acc_D'] == '1.130' and 'the deepest' in f['ExtraComments']
+
+
 def test_write(tmp_path):
     p = iotaes.write_report(iotaes.report_path(tmp_path / 'clip.adv'), record())
     assert p.name == 'clip.report.txt' and p.read_text(encoding='utf-8').count('\n#') > 90

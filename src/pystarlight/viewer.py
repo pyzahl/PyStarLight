@@ -2120,8 +2120,35 @@ class Viewer:
 
     # ---------------------------------------------------------------- analysis
 
+    def ensure_target(self) -> Optional[str]:
+        """The target aperture's name. When none has the target role (an aperture file of PyMovie,
+        or one saved by PyStarLight 0.1, which lost it), the first red / green aperture without a
+        role, else the only aperture without one, gets it, with a WARNING; an aperture with another
+        role (reference, check, sky) never does. None (nothing to analyse) when no such aperture."""
+        t = next((a for a in self.apertures if a.role == 'target'), None)
+        if t is not None:
+            return t.name
+        free = [a for a in self.apertures if not a.role]
+        pick = (next((a for a in free if a.color in ('red', 'green')), None)
+                or (free[0] if len(free) == 1 else None))
+        if pick is None:
+            self.say('no target: none of the apertures has the target role; t over the occulted star, '
+                     'then run again')
+            return None
+        pick.role = 'target'
+        star = self.ap_stars.get(pick.name)
+        msg = (f'WARNING no aperture had the target role: {pick.name}'
+               + (f' ({star.name})' if star is not None and star.name else '')
+               + ' taken as the target (the first red / green aperture without a role); t over another '
+               'star changes it')
+        print(msg, flush=True)
+        self.say_job(msg)
+        return pick.name
+
     def run(self):
         if self._job is not None or not self.apertures:
+            return
+        if self.ensure_target() is None:
             return
         self.drop_doubles()                         # one star, two apertures: never analysed so
         aps = [Aperture(**{k: getattr(a, k) for k in AP_FIELDS}) for a in self.apertures]
@@ -2495,6 +2522,10 @@ class Viewer:
         and its saved files."""
         lc = self._lc
         target, refs = self._target_and_refs()
+        if target is None:
+            self.say('no target: none of the apertures has the target role; t over the occulted star, '
+                     'then run again')
+            return False
         gone = [n for n in [target, *refs] if n not in lc.columns]
         if gone:
             self.say(f'not in the last run: {", ".join(gone)} (Run again to include them)')
@@ -2993,8 +3024,9 @@ class Viewer:
         target = next((a.name for a in self.apertures if a.role == 'target'), None)
         refs = [a.name for a in self.apertures if a.role in norm]
         if target is None:          # PyMovie colours: first red/green is the target, yellows are refs
-            reds = [a.name for a in self.apertures if a.color in ('red', 'green')]
-            target = reds[0] if reds else self.apertures[0].name
+            free = [a for a in self.apertures if not a.role]      # never a reference / check / sky star
+            reds = [a.name for a in free if a.color in ('red', 'green')]
+            target = reds[0] if reds else (free[0].name if len(free) == 1 else None)
             refs = refs or [a.name for a in self.apertures if a.color == 'yellow']
         return target, refs
 

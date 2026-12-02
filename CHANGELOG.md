@@ -25,6 +25,19 @@ uses [Semantic Versioning](https://semver.org/).
   log, plots). A PySyzygos without that route (404 / 405), or not running: the `event.json` as
   before (analysis route, inbox, queue).
 
+### Fixed
+- **The step fit lost an occultation under clouds** ((617) Menoetius 2026-01-04, a 94 % drop at 66
+  sigma): the clear stretch before D sat above the typical flux and above both neighbours (a cloud
+  level and the bottom), and the flash rule (`dips_only`) joined it away, and with it the D. A flash
+  now has to return to where it came from: its neighbours must differ less than it rises above them.
+- **The reports and the prediction check take the main event** (the deepest, `steps.main_event`),
+  not the first: under clouds a shallow dip can come before the occultation. The JSON report lists
+  it first.
+- **An aperture file without a target role** (PyMovie, or saved by PyStarLight 0.1) no longer makes
+  a reference the target: the first red / green aperture without a role gets the role, with a
+  WARNING; none such: nothing is analysed (`--batch` exits with 1). Before, (301796) 2010 OW41 was
+  measured on `ref1`.
+
 ### Changed
 - The `event.json` note on an empty `step_fit.events` reads "when the step fit finds no event, ..."
   (it read like a statement about the run).

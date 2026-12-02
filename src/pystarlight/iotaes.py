@@ -124,7 +124,8 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95,
         d = t or date
         return f'{d.day} {MONTHS[d.month - 1]} {d.year}' + (f', {d:%H:%M:%S}' if t else '')
 
-    ev = events[0] if events else None
+    from .steps import main_event
+    ev = events[main_event(events)] if events else None
 
     def sigma(i):
         return trans[i].get('sigma_s') if isinstance(i, int) and 0 <= i < len(trans) else None
@@ -190,7 +191,8 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95,
                          + levels_text
                          + f", DNR {_num(ev.get('dnr'), 1)}.")
         if len(events) > 1:
-            extra.append(f'{len(events) - 1} more D/R event(s) in the step fit: see event.json.')
+            extra.append(f'{len(events) - 1} more D/R event(s) in the step fit (this one: the deepest): '
+                         'see event.json.')
     if assumed:
         extra.append(f'Time source {t_source}: assumed, not in the recording.')
     delay = tm.get('camera_delay_s')

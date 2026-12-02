@@ -191,8 +191,8 @@ def lookup(cfg: dict | None, asteroid: str, stars, first: datetime, last: dateti
 
 
 def compare(pred: dict, report: dict) -> dict:
-    """Observed (steps.event_report: its first D/R event) against the prediction: mid time O-C,
-    duration, mag drop (in mag and %) and the baseline magnitude vs the combined magnitude
+    """Observed (steps.event_report: its main D/R event, steps.main_event) against the prediction:
+    mid time O-C, duration, mag drop (in mag and %) and the baseline magnitude vs the combined magnitude
     (only meaningful when report['band'] is a catalogue band)."""
     out = {'prediction': {k: pred.get(k) for k in (
         'key', 'source', 'matched_by', 'asteroid', 'star', 'utc', 'duration_s', 'max_duration_s',
@@ -203,7 +203,8 @@ def compare(pred: dict, report: dict) -> dict:
         out['observed'] = None
         out['outcome'] = 'no event found by the step fit (miss?)'
         return out
-    ev = events[0]
+    from .steps import main_event
+    ev = events[main_event(events)]
     obs = {k: ev.get(k) for k in ('mid_utc', 'duration_s', 'duration_sigma_s', 'drop_fraction', 'delta_mag',
                                   'delta_mag_error', 'baseline_mag', 'baseline_mag_error', 'bottom_mag',
                                   'depth_is_limit', 'dnr')}

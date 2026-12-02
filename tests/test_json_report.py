@@ -103,6 +103,18 @@ def test_delay_gps_negative_and_parts():
                                                   'framesTo': None, 'comparisonStars': 3}
 
 
+def test_main_event_first():
+    ev = copy.deepcopy(EVENT)
+    fit = ev['step_fit']
+    fit['transitions'] = [{'kind': 'D', 'sigma_s': 0.5}, {'kind': 'R', 'sigma_s': 0.1}] + fit['transitions']
+    cloud = {'D': 0, 'R': 1, 'D_utc': '2026-09-19T18:56:01.0Z', 'R_utc': '2026-09-19T18:56:05.0Z',
+             'drop_fraction': 0.04, 'dnr': 1.2}
+    fit['events'] = [cloud, {**fit['events'][0], 'D': 2, 'R': 3}]
+    rd = jr.build(ev, INFO)['reportData']
+    assert [e['d']['timeUtc'][11:19] for e in rd['events']] == ['18:56:17', '18:56:01']
+    assert rd['events'][0]['d']['errorSeconds'] == 0.577 and rd['events'][1]['d']['errorSeconds'] == 0.5
+
+
 def test_names():
     assert jr.parse_asteroid('1999 CO5 occ. TYC 1-2-3') == {'number': None, 'name': '1999 CO5'}
     assert jr.parse_asteroid('(15094) Polymele') == {'number': 15094, 'name': 'Polymele'}

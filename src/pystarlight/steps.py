@@ -405,6 +405,21 @@ def depth(fit: StepFit, d: int, r: int, m0: float = 0.0) -> dict:
             'dnr': (base - bottom.value) / base_scatter if base_scatter > 0 else float('nan')}
 
 
+def main_event(events: list) -> int:
+    """Index of the main event among event_report's events (dicts): the deepest drop, then the
+    larger DNR; -1 for none. Not simply the first: under clouds a shallow dip of the
+    normalisation can come before the occultation (Menoetius 2026-01-04: 37 % at DNR 1.5 before
+    the 94 % event)."""
+    if not events:
+        return -1
+
+    def key(i):
+        e = events[i]
+        return (e.get('drop_fraction') if e.get('drop_fraction') is not None else -1.0,
+                e.get('dnr') if e.get('dnr') is not None else -1.0)
+    return max(range(len(events)), key=key)
+
+
 def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') -> dict:
     """The step fit as plain data (JSON): levels with flux and magnitude on m0 - 2.5 log10(flux)
     (band, e.g. 'G'), transitions with UTC (fit times are seconds since midnight of `date`,
