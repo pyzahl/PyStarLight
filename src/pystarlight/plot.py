@@ -89,13 +89,17 @@ def seconds(lc) -> np.ndarray:
 
 
 def _time_axis(ax, lc, t):
-    """Times relative to the first valid one; the absolute start goes in the label."""
+    """Times relative to the first valid one; the absolute start goes in the label, named
+    'Mid-exposure time' when the viewer set the time base (lc.time_shift_s, also 0 for stamps that
+    already sit mid-exposure), else 'Time' (the recorded stamps)."""
     t0 = np.nanmin(t)
     if np.isfinite(t0):
         hh, rem = divmod(t0 % 86400, 3600)
         mm, ss = divmod(rem, 60)
         date = next((d for d in lc.date if d), '')
-        ax.set_xlabel(f'Time from {date} {int(hh):02d}:{int(mm):02d}:{ss:06.3f} UTC in s'.replace('  ', ' '))
+        what = 'Mid-exposure time' if getattr(lc, 'time_shift_s', None) is not None else 'Time'
+        start = f'{int(hh):02d}:{int(mm):02d}:{ss:06.3f}'
+        ax.set_xlabel(f'{what} from {date} {start} UTC in s'.replace('  ', ' '))
         return t - t0
     ax.set_xlabel('Frame')
     return lc.columns[lc.names[0]]['frame']
@@ -203,13 +207,15 @@ def hms(s: float) -> str:
     return f'{int(hh):02d}:{int(mm):02d}:{ss:06.3f}'
 
 
-def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', prediction=None):
+def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', prediction=None,
+              event_box: bool = True):
     """A steps.StepFit (fitted in flux on seconds(lc)) over a magnitude curve: the levels as
     m0 - 2.5 log10(flux) with their 1 sigma band; a level within 3 sigma of zero flux as the
     3 sigma limit (dotted, 'fainter than'); each transition with its 1 sigma time bar. Boxes at
     the bottom: left the levels' magnitudes +- error of the mean, right the UTC times with the
     change in % and mag and the new level's magnitude (band: 'G', 'V'; '' = relative to the
-    references). prediction: lines (prediction.describe) in a box at the top."""
+    references). prediction: lines (prediction.describe) in a box at the top. event_box=False
+    leaves the UTC box out (summary puts event_lines under the figure instead)."""
     from .steps import to_mag
     t0 = np.nanmin(seconds(lc))
     lev = fit.levels
@@ -241,8 +247,8 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
         ax.text(0.01, 0.03, text,
                 transform=ax.transAxes, ha='left', va='bottom', fontsize=7, zorder=6,
                 bbox=dict(boxstyle='square,pad=0.3', fc='white', ec='0.6'))
-    if fit.transitions:
-        ax.text(0.99, 0.03, '\n'.join(_event_text(fit, i, m0, band) for i in range(len(fit.transitions))),
+    if fit.transitions and event_box:
+        ax.text(0.99, 0.03, '\n'.join(event_lines(fit, m0, band)),
                 transform=ax.transAxes, ha='right', va='bottom', fontsize=7, zorder=6,
                 bbox=dict(boxstyle='square,pad=0.3', fc='white', ec='0.6'))
     if prediction:                      # room above the brightest points for the box
@@ -252,6 +258,11 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
                 fontsize=7, zorder=6, color='#7a1fa2',
                 bbox=dict(boxstyle='square,pad=0.3', fc='white', ec='#7a1fa2', alpha=0.9))
     return ax
+
+
+def event_lines(fit, m0: float = 0.0, band: str = '') -> list:
+    """One _event_text line per transition of a steps.StepFit."""
+    return [_event_text(fit, i, m0, band) for i in range(len(fit.transitions))]
 
 
 def _level_text(lv, m0, a, b) -> str:
@@ -541,11 +552,12 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
     (stepmodel, with band and prediction), with a row of close-ups of its transitions (stepzoom)."""
     events = steps[0].transitions[:6] if steps is not None and mags is not None else []
     if fig is None:
-        size = (figsize[0], figsize[1] + 1.6) if events else figsize
+        size = (figsize[0], figsize[1] + 1.6 + 0.18 * min(len(events), 6)) if events else figsize
         fig = plt.figure(figsize=size, constrained_layout=True)
     else:
         fig.clear()
-    heights = [1.3, 1, 0.6] + ([0.9] if events else [])
+    lines = event_lines(steps[0], steps[1], band) if events else []
+    heights = [1.3, 1, 0.6] + ([0.9] if events else []) + ([0.06 + 0.055 * len(lines)] if lines else [])
     gs = fig.add_gridspec(len(heights), 2, height_ratios=heights, width_ratios=[1, 1.3])
     ax_img = fig.add_subplot(gs[0, 0])
     frame(ax_img, image, apertures)
@@ -566,7 +578,7 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
     if mags is not None:
         magcurve(ax_lc, lc, mags[target], target, bin_size=bin_size, color=TARGET_COLOR, ylabel=mag_label)
         if steps is not None and steps[0].levels:
-            stepmodel(ax_lc, lc, *steps, band=band, prediction=prediction)
+            stepmodel(ax_lc, lc, *steps, band=band, prediction=prediction, event_box=not lines)
     else:
         lightcurve(ax_lc, lc, target, references, window=window, bin_size=bin_size, color=TARGET_COLOR)
     _legend(ax_lc)
@@ -577,6 +589,11 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
         sub = gs[3, :].subgridspec(1, len(events))
         for k in range(len(events)):
             stepzoom(fig.add_subplot(sub[0, k]), lc, steps[0], k)
+    if lines:                   # the step fit's events in full, under the figure (out of the curve)
+        ax_ev = fig.add_subplot(gs[len(heights) - 1, :])
+        ax_ev.axis('off')
+        ax_ev.text(0.0, 0.5, 'Step fit (mid-exposure):\n' + '\n'.join(lines), transform=ax_ev.transAxes,
+                   ha='left', va='center', fontsize=8, family='monospace')
     if title:
         fig.suptitle(title)
     return fig

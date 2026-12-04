@@ -57,6 +57,10 @@ uses [Semantic Versioning](https://semver.org/).
   measured on `ref1`.
 
 ### Changed
+- **Figures name their time base:** the time axes read "Mid-exposure time from … UTC" when the
+  viewer shifted the stamps (the CSVs keep the recorded stamps). In `-summary-mag` the D / R box with
+  the full UTC times moved out of the curve into a step-fit summary under the figure; the levels
+  box (seconds) stays.
 - The `event.json` note on an empty `step_fit.events` reads "when the step fit finds no event, ..."
   (it read like a statement about the run).
 

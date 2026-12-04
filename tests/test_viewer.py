@@ -173,10 +173,19 @@ def test_plot_panels(movie):
     with plot.style():
         fig = plot.summary(lc, img, aps, 't', ['r'], mags=mags, mag_label='G', steps=(fit, 10.0))
     curve = fig.axes[2]
-    assert len(fig.axes) == 6                                       # + a close-up per transition
+    assert len(fig.axes) == 7                       # + a close-up per transition + the summary below
     assert fig.axes[4].get_title().startswith('D ') and fig.axes[5].get_title().startswith('R ')
     assert 'step fit' in [ln.get_label() for ln in curve.get_lines()]
-    assert any(t.get_text().startswith('D ') for t in curve.texts)
+    assert not any('UTC' in t.get_text() for t in curve.texts)      # full D / R lines out of the curve
+    below = fig.axes[6].texts[0].get_text().splitlines()
+    assert below[0].startswith('Step fit (mid-exposure)')
+    assert below[1].startswith('D ') and below[2].startswith('R ')
+    assert fig.axes[2].get_xlabel().startswith('Time from')           # no viewer time base: the stamps
+    lc.time_shift_s = 0.5
+    with plot.style():
+        fig = plot.summary(lc, img, aps, 't', ['r'], mags=mags, mag_label='G', steps=(fit, 10.0))
+    assert fig.axes[2].get_xlabel().startswith('Mid-exposure time from')
+    del lc.time_shift_s
     with plot.style():
         fig = plot.mag_histograms(lc, {**mags, 't': 10.0 - 2.5 * np.log10(np.clip(flux, 1e-3, None))},
                                   't', ['r'], fit, mag_label='G')
