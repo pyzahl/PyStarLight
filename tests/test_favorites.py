@@ -122,3 +122,24 @@ def test_recording_window_from_the_config(tmp_path, monkeypatch):
     assert fv.recording_plan(FAVS[0], lead_s=10, trail_s=10)["duration_s"] == 20     # explicit
     p.write_text("[camera]\nrecord_before_s = -5\n")
     assert fv.window() == (30.0, 30.0)                                              # nonsense: default
+
+
+def test_a_favorite_gives_the_mount_its_target_before_any_solve(monkeypatch):
+    """Favorites -> Mount panel From target / Goto: the prediction's ICRS position is the target's
+    position at once (no plate solve, no network); typing another target forgets it."""
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from unittest import mock
+
+    from pystarlight.capture.gui import MainWindow
+    win = mock.MagicMock()
+    win.now_utc.return_value = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)
+    win.dur_spin.value.return_value = 60.0
+    f = fav("709", "2026-12-05T20:30:00.417Z", "(709) Fringilla", "UCAC4 644-038283", 944967984227916160)
+    f["star"].update(ra_icrs=99.3620, dec_icrs=38.6994)
+    MainWindow.apply_favorite(win, f)
+    assert win.target_radec == (99.3620, 38.6994)
+    assert win.target_found == ("UCAC4 644-038283", "UCAC4 644-038283")
+    win.target_edit.text.return_value = "UCAC4 442-124351"            # another target typed
+    MainWindow.on_target(win)
+    assert win.target_radec is None and win.target_found is None

@@ -1,0 +1,174 @@
+\chapter{Analyzing a recording}
+\label{ch:analyze}
+
+\begin{lstlisting}
+uv run pystarlight analyze RECORDING      # or: uv run pystarlight RECORDING; no file: a file dialog
+\end{lstlisting}
+Windows: \menu{Start menu} \then \menu{PyStarLight} \then \gui{Analyze}, or \emph{Open with} on the file.
+\gui{Open} (\key{ctrl+o}) loads another recording in a new window.
+
+\shot{psl_open}{The analysis window right after opening the Fringilla recording. Top bar: the \gui{star} field
+(filled from the recording), \gui{Set target}, \gui{Auto ap}, \gui{T-solve}; at the right the run options \gui{phot},
+\gui{tgt phot}, \gui{1-event}, \gui{diffr}. Below it the frame number and UTC. On the image: the compass and the named
+brightest stars of the plate solution, the target marked \textbf{T}. Right: the key list, the aperture box size,
+\gui{Center all}, \gui{Fit frame}, and the two zoom views. Bottom: display levels, gamma, the frame slider and the
+buttons; the status and job lines.}{fig:pslopen}
+
+\section{Plate solution and target}
+\begin{itemize}
+  \item \textbf{Plate solve.} With an offline solver the field is solved as soon as the recording opens, from a
+    median stack of the first frames (seconds, with the plate scale and the recording's position as hints). Without
+    one, \key{p} uploads it to nova.astrometry.net (private). The solution is cached as \file{<movie>.wcs.fit}.
+    Once solved, the cursor shows RA/Dec, a compass is drawn, and the brightest stars are named.
+  \item \textbf{The star field} at the top holds the target. When it is empty, the target the recording names is
+    filled in: \texttt{TARGET-STAR} (PyStarLight's camera), or the star of \texttt{OBJNAME}
+    ``(709) Fringilla occ.\ UCAC4 644-038283'' as DVTI and OccuRec write it. Once the field is solved, the star is
+    marked \textbf{T}, even when it is too faint to see.
+  \item \textbf{Typing a target:} a Gaia DR3 id, \cmd{UCAC4 644-038283}, \cmd{TYC 3574-1718-1}, \cmd{HIP ...}, RA Dec,
+    any SIMBAD name, or the \textbf{asteroid}: \cmd{(709) Fringilla}. For an asteroid its path during the recording
+    comes from JPL Horizons, and the target is the catalogue star within 15$''$ of it. Enter; lookups run in the
+    background. An empty field removes the marker.
+  \item \textbf{T-solve}: when the solvers fail (a small, sparse field), this solves from the named target and a few
+    stars around it: it needs the target in the star field (filled from the recording when empty). A failure keeps the
+    old solution.
+\end{itemize}
+
+\section{Full auto}\label{sec:auto}
+There are three levels of automatic, from ``place them for me'' to ``no window at all''.
+
+\subsection{In the window: Auto ap, check, Run}
+\begin{enumerate}
+  \item Make sure the star field holds the target (it usually fills itself).
+  \item \gui{Auto ap} (key \key{A}). The target aperture goes where the plate solution puts the star, faint or not,
+    and five reference stars are picked across the field (Figure~\ref{fig:pslauto}).
+  \item Check each aperture on its star (the zoom views help), fix what you do not like (next section).
+  \item Go to the first frame (\key{Home}) and \gui{Run} (key \key{a}).
+\end{enumerate}
+
+\shot{psl_auto}{After \gui{Auto ap}: the target (red) on the marked star and five references (yellow) spread over the
+field, each labeled with its catalogue name, G magnitude and its magnitude measured on this frame (\texttt{m=}). The
+zoom views show the target and the first reference.}{fig:pslauto}
+
+How the references are picked (\key{[auto]} in the config): stars of the frame shown, brightest first, then always the
+one farthest from those chosen. Left out, and counted in the status line: \textbf{saturated} stars (brightest pixel
+$\geq$ 0.8 of full scale), \textbf{faint} ones (peak below 20 $\times$ the sky noise), stars that are \textbf{not
+star-shaped} (doubles, galaxies, hot pixels), stars at the \textbf{edge} (also by the end of the drift), with a
+\textbf{neighbor} in the box, or next to the target.
+
+\subsection{From the command line}
+\begin{lstlisting}
+uv run pystarlight analyze --auto RECORDING                      # target from the recording
+uv run pystarlight analyze --auto --target "UCAC4 644-038283" RECORDING
+uv run pystarlight analyze --auto --batch RECORDING              # no window: results, then exit
+\end{lstlisting}
+\begin{itemize}
+  \item \cmd{--auto} plate-solves (with an upload to nova.astrometry.net when there is no offline solver:
+    \cmd{--auto} is the request for it), places the apertures and runs.
+  \item The target: \cmd{--target}, else the star field's last entry (\file{<movie>.target.json}), else the recording's
+    \texttt{TARGET-STAR} / \texttt{TARGET-RA} / \texttt{TARGET-DEC}, else the star of \texttt{OBJNAME}, else a target
+    aperture already placed.
+  \item \cmd{--batch} writes everything a \gui{Run} writes and exits, with exit code 1 when no target or no
+    references were found: for a folder of recordings in a script.
+\end{itemize}
+
+\begin{tip}[A recording from PyStarLight's camera]
+  It names its target with its position, so \cmd{--auto --batch} needs nothing else: the whole analysis, the step fit
+  and the reports come out without a click. Look at the figures afterwards all the same.
+\end{tip}
+
+\section{Placing and tweaking apertures by hand}\label{sec:manual}
+Left-click a star to add an aperture; it snaps onto the star. The \textbf{first} aperture becomes the target, every
+later one a reference (\texttt{ref1}, \texttt{ref2}, \ldots). Right-click (or \key{Del} with the mouse over it)
+removes one. With the mouse over an aperture, a key changes it:
+
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+key & what it does to the aperture under the mouse \\
+\midrule
+\key{t} & make it the \textbf{target} (only one; pressing \key{t} elsewhere moves it) \\
+\key{r} & a \textbf{reference}: the target is divided by the references' smoothed sum. Use several, unsaturated, as
+  bright as the target or brighter \\
+\key{c} & a \textbf{check} star: measured and tracked like a reference, not used for normalizing; it checks the
+  references \\
+\key{k} & a \textbf{sky} patch, star-free: the background when \key{[analysis] background = "sky"} \\
+\key{u} & center it on the star's fitted peak (\gui{Center all}: every aperture) \\
+\key{1} / \key{2} & show it in zoom view 1 / 2, with its peak fit (FWHM, SNR, fitted center, the photometry circle) \\
+\key{n} & rename it: a text box at the top, \key{Enter} applies, \key{Esc} cancels \\
+\key{Y} \key{G} \key{W} / \key{R} & its curve color in the result plot: yellow, green, grey / back to automatic \\
+\bottomrule
+\end{tabularx}
+\caption{Aperture keys. The role keys and colors can be changed in the config (\key{[apertures.roles]}).}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Set target} puts the target aperture exactly where the star field's star is (\key{u} then centers it on
+    the peak) and names it after the star.
+  \item \textbf{box} \gui{-} / \gui{+}: the aperture box size (default 51\,px), the search window and the area of the
+    local background. Smaller for a crowded field, larger for bad seeing or fast drift.
+  \item \textbf{Fit frame}: a peak fit and photometry on every aperture in the frame shown, without moving them: their
+    FWHM, SNR and signal in the zoom views and the status line. A quick check of the references' quality.
+  \item \textbf{SAT}: an aperture over a saturated star (brightest pixel $\geq$ 90\,\% of full scale) is labeled SAT.
+    After a run, references and checks saturated in more than 1\,\% of the frames are left out of the normalization.
+  \item \key{s} / \key{l} save / load the apertures (\file{<movie>.apertures.json}); a run saves them too, and they are
+    loaded the next time the recording opens.
+  \item \key{i} identifies the stars in the apertures again (local catalogue, else SIMBAD); \key{N} or \gui{Names}
+    shows or hides the names on the image.
+\end{itemize}
+
+\begin{weadvise}[Choosing references]
+  Three to five references spread over the field, about as bright as the target or brighter, none saturated, none
+  with a close neighbor. A check star or two (\key{c}) of the target's brightness show what the noise of an unocculted
+  star looks like (Section~\ref{sec:hist}).
+\end{weadvise}
+
+\section{Run, and the run modes}\label{sec:runmodes}
+\gui{Run} (key \key{a}) analyzes \textbf{from the frame shown to the end}: go to the first frame (\key{Home}) unless
+you want to skip the beginning. The status line says what happens; the zoom views update live.
+
+All star apertures track together: each star is located by a 2-D Gaussian peak fit, and one shift plus rotation for
+the whole field is fitted to them, weighted by how well each is measured. Wind-shake, drift and field rotation are
+followed by every aperture. When the target fades during the event it is left out of the tracking, and its aperture
+follows the field, interpolated across the event.
+
+The buttons at the top right set how the next run measures and fits; their defaults are in the config.
+
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}>{\sffamily\bfseries\color{accent}}lL@{}}
+\toprule
+\normalfont button & what it chooses \\
+\midrule
+phot: auto / circle / optimal & the photometry. \textbf{auto} (default) measures every star both ways in one pass and
+  keeps the one whose \emph{reference stars} scatter less against each other (the target is never looked at, so the
+  event cannot sway the choice). \textbf{circle}: a circular aperture, 1.5 FWHM, with sub-pixel weights; better for
+  bright stars and short exposures. \textbf{optimal}: Naylor's optimal extraction, pixels weighted by the seeing
+  profile; better for faint, sky-limited stars \\
+tgt phot: off / auto & \textit{experimental}: the target gets its own photometry: circles of 0.6--1.5 $\times$ the
+  seeing and the optimal extraction, the one with the lowest frame-to-frame noise kept when it beats the run's, its
+  flux corrected to the references' scale. For faint targets \\
+1-event: off / on & \textit{experimental}: when the step fit finds no event, the strongest dip is compared with
+  simulated noise of the same kind and kept as one D/R event when noise rarely reaches it (false-alarm probability
+  below 1\,\%). For short events in long recordings. Applies at once \\
+diffr: off / auto / on & the diffraction-aware fit after the step fit: Fresnel diffraction at the shadow edges, the
+  star's size, a double star, the camera's band. \textbf{auto} runs it when it matters: a double star, or Fresnel
+  scale plus star diameter taking 10\,\% of a frame or more. Needs the asteroid's distance and speed (JPL Horizons) \\
+\bottomrule
+\end{tabularx}
+\caption{The run options at the top right of the window.}
+\end{table}
+
+\begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
+  \item[Global mode and PyMovie mode] \key{[analysis] mode = "global"} (default) is the tracking and photometry
+    above. \key{mode = "pymovie"} reproduces PyMovie 4.2.8 bit for bit instead (its masks, its tracking with up to two
+    yellow apertures; the shift keys \key{Y} \key{R} \key{G} \key{W} then set PyMovie's aperture colors). Use it to
+    compare with a PyMovie analysis; global mode is usually several times less noisy on faint stars.
+  \item[Shallow false steps] \key{[analysis] step\_min\_drop\_mag}: a step must change the target by at least this many
+    magnitudes (default 0: any significant step). It stops scintillation steps; keep it below the shallowest real step
+    you expect. With a PySyzygos prediction, a step must also reach half the predicted drop.
+\end{description}
+
+\section{Dark and flat}\label{sec:calib}
+Set \key{[calibration] dark} and \key{flat} (and \key{flat\_dark} when the flat's exposure differs) to clip files,
+recorded with the gain and exposure of the observation. Each clip is averaged into a master frame (cached, made again
+only when the clip changes) and applied to every aperture box. For an occultation the dark matters most on faint
+targets and warm sensors.

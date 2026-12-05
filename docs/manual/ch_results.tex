@@ -1,0 +1,122 @@
+\chapter{The results}
+\label{ch:results}
+
+When a run ends, the status line lists the files written and the D and R times, and the result figures open. All
+times in the figures, the fits and the reports refer to \textbf{mid-exposure}: the program knows where each format
+puts its time stamps (RAVF and ADV as read: the exposure start; a recording can also say so itself) and shifts them by
+half the exposure. The CSV files keep the time stamps as recorded, for PyOTE.
+
+\shot{psl_result}{After \gui{Run}, at frame 400, inside the event: the target has faded in zoom view 1, its aperture
+still on its position. The status line lists the files; the job line gives the frame's magnitude zero point.}{fig:pslresult}
+
+\section{The figures}
+\begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
+  \item[\file{<movie>-summary-mag.png}] the main one (Figure~\ref{fig:pslsummag}): the field with the apertures,
+    every star's light curve in catalogue magnitudes (G scale of the references, so clouds drop out), the target with
+    the \textbf{step fit}, the target's drift, a close-up of every D and R, and under the figure the step fit's
+    times in full: UTC, 1$\sigma$, the drop or rise in \% and magnitudes, the new level, and the DNR (drop-to-noise
+    ratio). With a PySyzygos prediction for the recording, a box compares it (time O$-$C, duration, drop).
+  \item[\file{<movie>-summary.png}] the same layout in flux: raw signals and the normalized light curve.
+  \item[\file{<movie>-mag-hist.png}] histograms of the target's magnitudes in each level of the step fit, and below,
+    for comparison, the check stars (Section~\ref{sec:hist}).
+  \item[\file{<movie>-diffraction.png}] the diffraction-aware fit against the step fit, when it ran
+    (Figure~\ref{fig:psldiffr}).
+  \item[\file{<movie>-stack.png}] all analyzed frames registered and averaged, with apertures, names, compass and
+    scale bar (also FITS with the plate solution, SVG, PDF).
+\end{description}
+
+\shot{psl_summary_mag}{\file{<movie>-summary-mag.png} of the Fringilla recording. Two steps down and two up: a double
+star, both components covered. The time axes are mid-exposure times from the first frame; under the figure the four
+transitions in full.}{fig:pslsummag}
+
+\section{Reading the step fit}
+The step fit finds, without an event window to mark, how many levels the target's light curve has, where they
+change, and each D and R time to a fraction of a frame:
+\begin{itemize}
+  \item It fits the target's flux divided by the references' ensemble, so transparency changes drop out.
+  \item A step is kept only when it is clearly above the noise of the curve, including slow, correlated noise; on
+    noise alone it finds no step.
+  \item A frame that the step falls into sees part of each level; the fit uses that, which is how it times the step
+    inside the frame.
+  \item \textbf{The error is 1$\sigma$}: the larger of the $\chi^2+1$ interval and the scatter of the time fitted to
+    300 simulated curves. The second counts the chance of the step landing a frame off.
+  \item D and R pair up from the inside out, like brackets: for D1 D2 R1 R2, D2--R1 is the inner event and D1--R2 the
+    outer. The \textbf{main event}, the one the reports lead with, is the deepest.
+\end{itemize}
+The model is a sharp step: Fresnel diffraction, the star's diameter and gradual events are left to the diffraction
+fit. For Fringilla the step fit and PyOTE (on PyMovie's light curve, as submitted) agree within 8\,ms, well inside
+1$\sigma$:
+
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & step fit (1$\sigma$) & PyOTE (submitted) \\
+\midrule
+D1 & 17:54:59.760 $\pm$ 0.018\,s & 17:54:59.752 \\
+D2 & 17:55:03.386 $\pm$ 0.021\,s & 17:55:03.386 \\
+R1 & 17:55:06.157 $\pm$ 0.025\,s & 17:55:06.149 \\
+R2 & 17:55:09.906 $\pm$ 0.023\,s & 17:55:09.900 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{The diffraction fit}
+\shot{psl_diffraction}{\file{<movie>-diffraction.png}: the step fit (dashed) against the diffraction fit (blue), a
+close-up of each edge, and the table: the two components' light shares (48 and 52\,\%) and their chords, with the
+pairing marked ambiguous.}{fig:psldiffr}
+
+The diffraction fit models the shadow's edges as they are: Fresnel diffraction, the star's limb-darkened disk, a double
+star with its own D and R per component, the camera's band and the exposure. Distance and shadow speed come from JPL
+Horizons for the recording's asteroid. With \gui{diffr: auto} it runs only when it matters. For a double star of nearly
+equal components, one chord cannot tell which D belongs to which R: here either 87 and 89\,km, or 138 and 38\,km. Other
+stations' chords decide.
+
+\section{Is it real? The check stars}\label{sec:hist}
+\shot{psl_mag_hist}{\file{<movie>-mag-hist.png}: the target's magnitudes in each level of the step fit (top), and the
+references closest to the target's magnitude for comparison (bottom; check stars when there are), each with a fitted
+Gaussian.}{fig:pslhist}
+
+A drop that only the target shows, and that is much larger than the scatter of a comparable star, is an event. A drop
+that a check star shows as well is the sky, the tracking or the references. Give one or two stars of the target's
+brightness the role check (\key{c}) to have them here.
+
+\section{Trying other choices}
+After a run, the result figure stays linked to the window. Changing a role (\key{t} \key{r} \key{c} \key{k}) or a
+curve color over an aperture redraws it at once from the data already measured: make another star the target, drop a
+doubtful reference (give it \key{c}), and the step fit follows. The figures are saved again each time; the CSV files
+keep what \gui{Run} wrote (run again for those). The run options \gui{phot} and \gui{tgt phot} need a new \gui{Run};
+\gui{1-event} applies at once.
+
+\section{The files}
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+file & contents \\
+\midrule
+\file{<movie>.csv} & the light curves in PyMovie's CSV layout: open it in PyOTE \\
+\file{<movie>.pystarlight.csv} & every column: fit positions, FWHM, peak SNR, tracking \\
+\file{<movie>.event.json} & the whole event: target and references, every level and every D/R with all errors,
+  the time base, the station, the recording's metadata \\
+\file{<movie>.report.json} & the report in Tangra's JSON format (what IOTA Hub takes) \\
+\file{<movie>.report.txt} & a draft IOTA-ES report form (2.04) \\
+\file{<movie>.analysis-log.txt} & this analysis' log: time base, timing check, stars, photometry, every level and
+  transition, how the reported times were made \\
+\file{<movie>.apertures.json}, \file{.wcs.fit}, \file{.stars.json}, \file{.target.json} & apertures, plate solution,
+  star names and the star field, loaded again next time \\
+\file{<movie>.astrometry.json} & the Gaia reduction of the frame (with the local catalogue) \\
+\bottomrule
+\end{tabularx}
+\caption{Written next to the recording by every run. Optional (\key{[output]}): a Tangra 3 \file{.lc} file and a
+compressed movie copy with the target marked and its light curve below.}
+\end{table}
+
+\section{Send the report}
+\gui{Send} (key \key{e}) hands \file{<movie>.report.json} with the light curve, the analysis log and the plots to
+PySyzygos' Observation Manager, which opens the report of the matching favorite, completes it (observers, site,
+conditions, prediction) and sends it on to IOTA Hub or as an IOTA-ES form. The PySyzygos manual, chapter ``After the
+night'', continues from here. \key{[pysyzygos\_observations] auto\_send = true} sends after every run.
+
+\section{Cross-check in PyOTE}
+Load \file{<movie>.csv} in PyOTE like any PyMovie file. The target is the first light curve, the references follow.
+The header carries the recording's date and metadata for PyOTE's report form. In PyOTE give the time stamps' position
+in the exposure as usual: the CSV holds them as recorded (for ADV and RAVF: the exposure start).

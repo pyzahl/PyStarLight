@@ -388,7 +388,8 @@ class MountDock(QtWidgets.QDockWidget):
         elif self.main.target_radec:
             self.set_target(*self.main.target_radec)
         else:
-            self.error = "no target looked up yet (Recording panel: Target, then Find)"
+            self.error = ("no position for the target yet: Favorites, a plate solve that finds it, or "
+                          "type RA Dec here")
 
     def on_from_solve(self):
         sol = self.main.solution

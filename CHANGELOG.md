@@ -7,6 +7,11 @@ uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **User manual** (`docs/manual`, LuaLaTeX in the PySyzygos manual's style; `make` there builds
+  `pystarlight_manual.pdf`): a night from set-up to report: install, config, the camera (mount, focus,
+  polar alignment, plate solve, pointing from PySyzygos favorites, star lock, recording), the player,
+  the analysis (full auto, apertures by hand, run modes) and the results, with screenshots (simulated
+  camera on INDI's simulators; the Fringilla recording).
 - **IOTA-ES report form after each run:** `<movie>.report.txt` (form 2.04, the DVTI+CAM template's
   layout), rewritten with every `event.json`: the step fit's D / R (mid-exposure) and duration,
   Acc_D / Acc_R at 95 % confidence (`[output] iotaes_acc_ci`; 0.68 = 1 sigma), recording and station
@@ -57,6 +62,9 @@ uses [Semantic Versioning](https://semver.org/).
   measured on `ref1`.
 
 ### Changed
+- **Camera: a favorite gives the Mount panel its target at once.** Favorites set the star's predicted
+  position (PySyzygos' `ra_icrs` / `dec_icrs`), so **From target** and **Goto** work before any plate
+  solve (before, only a solve that found the star gave it a position); typing another target forgets it.
 - **Figures name their time base:** the time axes read "Mid-exposure time from … UTC" when the
   viewer shifted the stamps (the CSVs keep the recorded stamps). In `-summary-mag` the D / R box with
   the full UTC times moved out of the curve into a step-fit summary under the figure; the levels

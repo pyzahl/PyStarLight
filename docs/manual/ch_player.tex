@@ -1,0 +1,59 @@
+\chapter{Checking a recording: the player}
+\label{ch:player}
+
+The player is a video player that knows about time. Next to each frame it shows the frame's UTC, its GPS status and
+the step to the previous frame, and it marks dropped, duplicated and irregular frames. It reads every format the
+analysis reads.
+
+\begin{lstlisting}
+uv run pystarlight player FILE          # or without FILE: a file dialog
+\end{lstlisting}
+Or \gui{Play last clip} in the camera, a double-click on the file (Windows), or drag a recording onto the window.
+
+\shot{player_timing}{The player on a free-running recording (simulated camera, stamped with the computer's clock):
+the \textbf{timing track} below the slider shows each frame's step to the one before. The steps scatter around the
+typical 100\,ms (dashed), and the red ticks mark problem frames: \gui{File} says ``6 frames (1 with dropped frames)''.
+A GPS-triggered recording draws a flat line on the dashed one.}{fig:playertiming}
+
+\section{What it shows}
+\begin{itemize}
+  \item \textbf{Frame}: number, UTC, step to the previous frame against the typical step, the problem at this frame,
+    and the frame's header (RAVF: sequence number, exposure, GPS satellites, fix, leap-second status; ADV: its status).
+  \item \textbf{File}: size, depth, frames, duration, typical step and frame rate, the number of problems, the whole
+    header.
+  \item \textbf{Timing track}, below the time slider: for every frame its step from the frame before, over the whole
+    file. How to read it:
+    \begin{itemize}
+      \item a flat line on the dashed one: steady timing (GPS-triggered);
+      \item a spike up to about twice the step: a dropped frame;
+      \item spikes towards zero: bunched or duplicated stamps (e.g.\ MJPG from a USB grabber);
+      \item a fuzzy band: jittery stamps (computer clock).
+    \end{itemize}
+    Red ticks mark problem frames; \key{n} / \key{b} jump to the next / previous one. Click or drag in the track to
+    jump.
+  \item \textbf{Light-curve track}, once the recording has been analyzed (Figure~\ref{fig:playerlc}): the target's
+    flux relative to its median, the step fit's levels (green) and the D and R times (magenta, with their UTC). A
+    dropped frame next to a D or R is then easy to see.
+  \item \textbf{Target crosshair}: after an analysis, an open cross marks the target on every frame at its tracked
+    position, with its catalogue name (\gui{Target} box in the play bar).
+\end{itemize}
+
+\shot{player_lightcurve}{The player on the analyzed Fringilla recording at frame 400, inside the event: the target
+crosshair with its name, the flat timing track (75.000\,ms every frame, GPS-inserted times), and the light-curve track
+with the step fit and the four D and R times.}{fig:playerlc}
+
+\section{Stack \& plate solve a frame range}
+For a recording without a plate solution, or to solve a different part of it:
+\begin{enumerate}
+  \item \key{[} and \key{]} set the range from / to at the current frame; \key{s} (\gui{Stack \& solve}) stacks it,
+    aligned on the stars, and plate-solves the stack.
+  \item The result shows center, field, altitude and azimuth, and the named stars circled on the stack.
+  \item \gui{Save as the movie's plate solution} writes \file{<movie>.wcs.fit} the way the analysis caches it, so the
+    analysis uses that solution.
+\end{enumerate}
+Focal length and pixel size come from the recording, else from \key{[fallback\_equipment]}, or type them.
+
+\section{Keys}
+\key{Space} play / pause, \key{Left} / \key{Right} one frame, \key{PgUp} / \key{PgDn} ten, \key{Home} / \key{End},
+\key{n} / \key{b} next / previous problem, \key{[} / \key{]} stack range, \key{s} stack \& solve, \key{a} auto levels,
+\key{d} / \key{D} gamma, \key{c} or \key{Esc} back to the frames, \key{q} quit.

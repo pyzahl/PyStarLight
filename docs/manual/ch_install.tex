@@ -1,0 +1,83 @@
+\chapter{Installing PyStarLight}
+\label{ch:install}
+
+\section{Windows}
+Download \file{PyStarLight-Setup.cmd} from the latest release on
+\href{https://github.com/pyzahl/PyStarLight/releases/latest}{GitHub} and double-click it. Windows asks once whether to
+run a downloaded file: click \gui{Run}.
+
+\begin{itemize}
+  \item It installs for your user only: no administrator rights, no Python, no git. It brings its own Python and the
+    package versions PyStarLight was tested with, into\\
+    \file{\%LOCALAPPDATA\%\textbackslash PyStarLight}.
+  \item \menu{Start menu} \then \menu{PyStarLight}: \gui{Analyze}, \gui{Player}, \gui{Camera}, \gui{Settings},
+    \gui{Check installation}, \gui{Logs}, \gui{Update PyStarLight}, \gui{Install ASTAP (plate solver)},
+    \gui{Uninstall PyStarLight}. Desktop icons for Analyze, Player and Camera.
+  \item Recordings (\file{.ravf .ser .adv .aav}) open in the player on a double-click when no other program owns
+    them; the player and the analysis are offered under \emph{Open with}.
+  \item The programs open no console window; their output goes to the \gui{Logs} folder.
+  \item \textbf{Update:} run the file again, or \gui{Update PyStarLight}. Your settings stay.
+\end{itemize}
+
+The setup offers to install \textbf{ASTAP} with its \textbf{D80} star database (1.2\,GB, from hnsky.org) for plate
+solving offline. Without it, plate solves go online to nova.astrometry.net and need a free API key
+(Section~\ref{sec:config}).
+
+\section{Linux, macOS and the Raspberry Pi}
+\begin{enumerate}
+  \item \textbf{Prerequisites.} git, Python 3.10 or newer and Tk (the analysis window needs it):
+\begin{lstlisting}
+sudo apt install git python3 python3-venv python3-tk     # Debian, Ubuntu, Raspberry Pi OS
+\end{lstlisting}
+    macOS: Python from python.org includes Tk; git comes with \cmd{xcode-select --install}.
+  \item \textbf{uv}, which builds the environment and runs the programs:
+\begin{lstlisting}
+curl -LsSf https://astral.sh/uv/install.sh | sh          # then open a new terminal
+\end{lstlisting}
+  \item \textbf{PyStarLight:}
+\begin{lstlisting}
+git clone https://github.com/pyzahl/PyStarLight.git
+cd PyStarLight
+./install.sh                         # first time: extras all + camera
+./install.sh all camera aravis       # on the Raspberry Pi (camera, GenICam cameras)
+\end{lstlisting}
+    The installer remembers the extras you chose. To update later, run \cmd{./install.sh} again: a bare
+    \cmd{git pull} does not install new dependencies.
+  \item \textbf{Start} the programs in the PyStarLight folder: \cmd{uv run pystarlight} (analyze, with a file dialog),
+    \cmd{uv run pystarlight player}, \cmd{uv run pystarlight camera}. On Linux, \cmd{./install.sh --launcher} adds menu
+    entries and desktop icons.
+\end{enumerate}
+
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+extra & for \\
+\midrule
+\cmd{all} & the analysis: matplotlib, the RAVF and ADV readers, star names from SIMBAD and the VO \\
+\cmd{camera} & the player and the camera program (Qt, the GPS's serial port) \\
+\cmd{aravis} & GenICam (USB3 / GigE) cameras in the camera program; Linux and the Pi only \\
+\cmd{dslr} & a DSLR or mirrorless camera beside the video camera (gphoto2) \\
+\cmd{desktop} & a desktop computer: analysis, player and camera (what the Windows setup installs) \\
+\bottomrule
+\end{tabularx}
+\caption{The extras of \cmd{./install.sh}.}
+\end{table}
+
+\section{Check the installation}
+\cmd{uv run pystarlight doctor} (Windows: \gui{Check installation}) lists every part: Python, Tk, Qt, the movie
+readers, the cameras' libraries, the plate solvers, the Pi's clock helper and the config. Anything your extras need
+but is missing is marked \texttt{MISSING}, with a \texttt{fix:} line saying what to install.
+
+\section{Optional: offline plate solving and star names}
+\begin{itemize}
+  \item \textbf{ASTAP} (Windows, Linux, the Pi, macOS) with its \textbf{D80} database solves every occultation field
+    in seconds when the position is roughly known, which it nearly always is (the recording's target, the mount).
+  \item \textbf{astrometry.net} (\cmd{solve-field}, Linux and macOS) is the stronger blind solver. Install the index
+    files for your field: quads of about a quarter to the full field width. A 16\,$'$ field needs
+    \cmd{astrometry-data-2mass-02} to \cmd{-05}; a 50\,$'$ field \cmd{-05} to \cmd{-08-19}.
+  \item \textbf{Star names offline:} with PySyzygos' local Gaia DR3 catalogue on the machine (with its \cmd{xref}
+    part), stars get their UCAC4 or Tycho-2 name, as Occult and OccultWatcher show them, in a millisecond and
+    without network. PyStarLight finds it through \key{pysyzygos\_sites} (next chapter).
+\end{itemize}
+With both solvers installed, \key{[astrometry] solver = "auto"} takes ASTAP first when the position is known and
+astrometry.net for a blind solve; nova.astrometry.net only when neither can.

@@ -67,6 +67,9 @@ Bob Anderson. There are two analysis modes:
   gives about a quarter of PyMovie's normalised scatter (23.5 % → 6.4 % on a 94 s ASTRID
   recording).
 
+**User manual:** [docs/manual](docs/manual) (LaTeX; `make` there builds `pystarlight_manual.pdf`):
+a night from setting up the telescope to the report, with screenshots.
+
 The methods step by step (alignment, astrometry, G scale, Naylor extraction, step fit), as
 slides with the formulas the code uses: [docs/math](docs/math) (LaTeX source; `make` there
 builds `pystarlight_math.pdf`). The PDF is attached to each

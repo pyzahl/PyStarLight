@@ -1,0 +1,79 @@
+\chapter{Introduction}
+\label{ch:intro}
+
+An asteroid occultation lasts seconds, often less. To time it you need a recording whose every frame carries a
+trustworthy UTC time, a light curve of the occulted star measured against its neighbors, and a fit of the moments
+it disappears (D) and reappears (R). PyStarLight does all three, with one command and three programs behind it:
+
+\begin{itemize}
+  \item \textbf{\cmd{pystarlight camera}} (camera \cameraversion, experimental) runs at the telescope, on a Raspberry
+    Pi~5. It records GPS-triggered frames stamped in UTC (RAVF or SER), drives the mount and focuser through INDI,
+    helps with polar alignment, plate-solves and centers the target, holds the field with a star lock, and takes
+    tonight's events from a PySyzygos favorites server.
+  \item \textbf{\cmd{pystarlight player}} (player \playerversion) plays a recording with its time: every frame's
+    UTC and GPS status, dropped or irregular frames, and, after the analysis, the light curve and the D/R times.
+  \item \textbf{\cmd{pystarlight analyze}} (PyStarLight \pyversion) measures the light curve and times the event.
+    Name the target and it can run on its own: plate solve, reference stars, tracking, photometry, the step fit with
+    the D and R times and their errors. Or place every aperture yourself.
+\end{itemize}
+
+The analysis reads any common recording: RAVF (ASTRID, the PyStarLight camera), SER, ADV/AAV (DVTI, OccuRec),
+AVI/MOV and FITS folders. The camera is one way to make a recording, not a requirement.
+
+\section{A night with PyStarLight}
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=5mm and 5mm,
+  box/.style={rectangle,rounded corners=3pt,draw=accent,line width=0.9pt,fill=accentlight,
+    minimum width=25mm,minimum height=13mm,align=center,font=\sffamily\small},
+  ext/.style={rectangle,rounded corners=3pt,draw=rule!80!ink,line width=0.7pt,fill=guibg,
+    minimum width=25mm,minimum height=13mm,align=center,font=\sffamily\small},
+  arr/.style={-{Stealth[length=2.2mm]},line width=0.9pt,color=accent}]
+  \node[ext] (pys) {\textbf{PySyzygos}\\[-1pt]\footnotesize favorites};
+  \node[box,right=of pys] (cam) {\textbf{camera}\\[-1pt]\footnotesize set up, point,\\[-2pt]\footnotesize record};
+  \node[box,right=of cam] (play) {\textbf{player}\\[-1pt]\footnotesize check the\\[-2pt]\footnotesize timing};
+  \node[box,right=of play] (ana) {\textbf{analyze}\\[-1pt]\footnotesize light curve,\\[-2pt]\footnotesize D and R};
+  \node[ext,below=8mm of ana] (om) {\textbf{Observation}\\[-1pt]\textbf{Manager}\\[-1pt]\footnotesize report};
+  \draw[arr] (pys) -- (cam);
+  \draw[arr] (cam) -- (play);
+  \draw[arr] (play) -- (ana);
+  \draw[arr] (ana) -- node[right,font=\sffamily\scriptsize,color=ink]{Send} (om);
+\end{tikzpicture}
+\end{center}
+
+\begin{enumerate}
+  \item \textbf{Before the night}, PySyzygos lists your favorite events: asteroid, star, time, the star's altitude.
+  \item \textbf{At the telescope} (Chapters~\ref{ch:camera}--\ref{ch:record}), the camera program connects the mount
+    and focuser, you focus and polar-align, \gui{Favorites} fills in tonight's event, the mount goes to the star and
+    the plate solve centers it. Recording starts and stops by itself around the predicted time.
+  \item \textbf{Right after it}, \gui{Play last clip} opens the recording in the player
+    (Chapter~\ref{ch:player}): were all frames there, and evenly spaced?
+  \item \textbf{The analysis} (Chapters~\ref{ch:analyze}--\ref{ch:results}) finds the target the recording names,
+    picks reference stars, measures, and fits D and R.
+  \item \textbf{Send} hands the report, light curve, log and plots to PySyzygos' Observation Manager, which completes
+    the report for IOTA (described in the PySyzygos manual).
+\end{enumerate}
+
+\section{What is tested, and what is not yet}
+
+\begin{caution}[Experimental parts]
+  \begin{itemize}
+    \item \textbf{The camera program} is experimental. The GPS timing has been measured on the owner's VEYE IMX178
+      and checked on the IMX265; the INDI mount panel is tested against INDI's simulator and a ZWO AM5 on USB.
+    \item \textbf{Not yet tried on the sky:} the polar alignment window, the star lock's guiding and the focus curve.
+      They work on simulated fields.
+    \item \textbf{In the analysis,} the target's own photometry (\gui{tgt phot}) and the single-event search
+      (\gui{1-event}) are experimental options, off by default.
+  \end{itemize}
+  Check results before you submit them, and please report problems.
+\end{caution}
+
+\section{How this manual writes things}
+\begin{itemize}
+  \item \gui{Run}, \gui{Auto ap}: a button or label as the program shows it; \menu{INDI Telescope Controls}
+    \then \menu{Mount panel}: a menu path.
+  \item \key{a}, \key{Shift+M}: a key to press; \key{[analysis] photometry}: a setting in the config file.
+  \item \cmd{uv run pystarlight analyze FILE}: something to type; \file{<movie>.event.json}: a file, where
+    \file{<movie>} is the recording's name without its extension.
+\end{itemize}

@@ -1,0 +1,97 @@
+\chapter{Configuration}
+\label{ch:config}
+\label{sec:config}
+
+All settings live in one private file, readable only by you and never part of the repository.
+
+\begin{itemize}
+  \item \textbf{Create it:} \cmd{uv run pystarlight config init --here} writes \file{pystarlight.toml} in the
+    PyStarLight folder. Windows: \menu{Start menu} \then \menu{PyStarLight} \then \gui{Settings} opens it in Notepad:\\
+    \file{\%APPDATA\%\textbackslash pystarlight\textbackslash config.toml}.
+  \item \textbf{Show it:} \cmd{uv run pystarlight config show} prints it with the secrets masked;
+    \cmd{pystarlight config path} says which file is used.
+  \item Every key you leave out keeps its default from the template, which has a comment on every
+    key:\\ \file{src/pystarlight/config\_template.toml}.
+\end{itemize}
+
+\section{What to set once}
+
+\begin{lstlisting}
+pysyzygos_sites = "/home/me/PySyzygos/sites.py"   # PySyzygos' sites: defaults + Gaia catalogue
+
+[observer]                     # station and equipment: written into every recording
+name = "A. Observer"
+station = "Example station"
+telescope = "APO 107 mm"
+telescope_type = "Refractor"
+aperture_mm = 107.0
+focal_length_mm = 343.0        # EFFECTIVE, with the reducer (e.g. 750 x 0.5 = 375)
+mount = "ZWO AM5"
+
+[fallback_equipment]           # for other people's recordings that carry no optics
+focal_length_mm = 343.0
+pixel_um = 3.45
+
+[astrometry]
+api_key = ""                   # nova.astrometry.net, only without an offline solver
+\end{lstlisting}
+
+\begin{itemize}
+  \item \key{[observer]}: on the Pi, set it in the camera's \gui{Station \& equipment} dialog
+    (Section~\ref{sec:station}); it saves into this file. Every recording then carries the station, and the effective
+    focal length gives the plate solve its scale hint.
+  \item \key{[fallback\_equipment]}: recordings from other programs (DVTI, older ASTRID files) often carry no optics.
+    Their plate scale then comes from here, with a warning each time; never for a recording made more than 20\,km
+    from your station.
+  \item \key{pysyzygos\_sites}: PySyzygos' \file{sites.py}, read as data, never run. It gives the station dialog its
+    first values and the folder of PySyzygos' local Gaia catalogue for offline star names.
+\end{itemize}
+
+\section{The links to PySyzygos}
+Two links, both optional:
+\begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
+  \item[Favorites to the camera] The camera's \gui{Favorites} button asks a PySyzygos server for tonight's events.
+    On the computer with PySyzygos, start it as a server and make a token for PyStarLight:
+\begin{lstlisting}
+pysyzygos gui --set-password                  # once: login for the browser GUI
+pysyzygos gui --host 0.0.0.0 --port 8080      # reachable from the Pi
+pysyzygos gui --new-token PyStarLight         # shown once: copy it
+\end{lstlisting}
+    and put address and token into the Pi's config:
+\begin{lstlisting}
+[pysyzygos_server]
+url = "http://home.local:8080/"
+token = "..."
+\end{lstlisting}
+    The token can only read; it cannot open the GUI or change favorites. A PySyzygos on the Pi itself
+    (\cmd{http://127.0.0.1:8080}) needs no token.
+  \item[Reports from the analysis] \gui{Send} in the analysis hands the result to PySyzygos' Observation Manager.
+    On the same computer nothing needs setting: the Manager writes a connection file at every start, and when it is
+    not running, the file waits in its inbox. Only for a PySyzygos on another computer set
+    \key{[pysyzygos\_observations] url} and \key{token}.
+\end{description}
+
+\section{Other settings worth knowing}
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+key & what \\
+\midrule
+\key{[paths] data\_root} & where the camera files its data: one folder per night, one per target
+  (default \file{\textasciitilde/PyStarLightData}) \\
+\key{[camera] record\_before\_s}, \key{record\_after\_s} & the recording window around a favorite's event time
+  (30\,s each) \\
+\key{[indi]} & mount and focuser drivers, set by the Mount panel's \gui{INDI settings} \\
+\key{[calibration] dark}, \key{flat} & dark and flat clips for the analysis (Section~\ref{sec:calib}) \\
+\key{[analysis]} & the analysis: mode, photometry, step fit (Section~\ref{sec:runmodes}) \\
+\key{[auto]} & automatic apertures: how many references, which stars to leave out \\
+\key{[diffraction] mode} & the diffraction-aware fit: off, auto, on \\
+\key{[output]} & which files a run writes: reports, Tangra \file{.lc}, a movie copy \\
+\bottomrule
+\end{tabularx}
+\caption{Further sections of the config.}
+\end{table}
+
+\begin{caution}[Keep it private]
+  The file holds your API key and personal data. Do not copy it into shared folders or send it along with recordings.
+\end{caution}

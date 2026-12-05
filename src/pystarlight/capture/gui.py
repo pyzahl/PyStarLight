@@ -986,6 +986,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.target_edit.setText(plan["target"])
         self.verify_edit.setText(plan["verify"])
         self.on_target()
+        star = fav.get("star") or {}
+        if star.get("ra_icrs") is not None and star.get("dec_icrs") is not None:
+            # the prediction's position (ICRS = J2000, proper motion to the event): the Mount
+            # panel's From target / Goto work before any plate solve; a solve's look-up replaces it
+            self.target_radec = (float(star["ra_icrs"]), float(star["dec_icrs"]))
+            self.target_found = (plan["target"], plan["target"])
         start = plan["start"].replace(microsecond=0)            # the start field has whole seconds
         end = plan["event"] + timedelta(seconds=plan["trail_s"])
         now = self.now_utc()
@@ -1000,7 +1006,6 @@ class MainWindow(QtWidgets.QMainWindow):
             dur = (end - start).total_seconds()
         self.dur_check.setChecked(True)
         self.dur_spin.setValue(max(1.0, round(dur, 1)))
-        star = fav.get("star") or {}
         alt = (f", star alt {star['alt']:.0f} az {star['az']:.0f}"
                if star.get("alt") is not None and star.get("az") is not None else "")
         past = " (over: test recording from now)" if plan["event"] + timedelta(
@@ -1977,7 +1982,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- markers: target and brightest stars with catalogue names ----
     def on_target(self):
-        self.settings.setValue("target", self.target_edit.text().strip())
+        text = self.target_edit.text().strip()
+        if self.target_found and self.target_found[0] != text:
+            self.target_radec = self.target_found = None    # another target: not the old position
+        self.settings.setValue("target", text)
         self.note_target_name()
         if not self.update_body(force=True):
             self.update_star_name()

@@ -1,0 +1,81 @@
+\chapter{Reference}
+\label{ch:reference}
+
+\section{Analysis keys}
+\begin{longtable}{@{}p{0.27\linewidth}p{0.67\linewidth}@{}}
+\toprule
+key / control & action \\
+\midrule
+\endhead
+click / right click, \key{Del} & add an aperture (snaps onto the star) / remove the one under the mouse \\
+\key{t} \key{r} \key{c} \key{k} & role of the aperture under the mouse: target, reference, check, sky \\
+\key{u}, \gui{Center all} & center the aperture under the mouse / all on their fitted peaks \\
+\key{1} / \key{2} & the aperture under the mouse in zoom view 1 / 2 \\
+\key{n} & rename the aperture under the mouse \\
+\key{Y} \key{G} \key{W} / \key{R} & curve color: yellow, green, grey / automatic \\
+\key{A}, \gui{Auto ap} & automatic apertures: the target from the star field, references picked over the field \\
+\key{a}, \gui{Run} & analyze from the frame shown to the end \\
+\key{e}, \gui{Send} & send the report to PySyzygos' Observation Manager \\
+\key{s} / \key{l} & save / load the apertures \\
+\key{p} & plate-solve again \\
+\key{i} & identify the stars in the apertures \\
+\key{N}, \gui{Names} & star names on the image on / off \\
+\gui{star}, \gui{Set target} & the target (any name, RA Dec, or the asteroid); put the target aperture there \\
+\gui{T-solve} & plate solve from the named target, when the solvers fail \\
+\gui{phot}, \gui{tgt phot}, \gui{1-event}, \gui{diffr} & run options (Section~\ref{sec:runmodes}) \\
+\gui{box} \gui{-} \gui{+}, \gui{Fit frame} & aperture box size; peak fit and photometry on the frame shown \\
+\key{Left} / \key{Right}, \key{PgUp} / \key{PgDn} & one frame, 25 frames \\
+\key{Home} / \key{End}, \gui{|<} \gui{>|} & first / last frame \\
+\gui{-10 s} / \gui{+10 s}, \gui{Play} & jump 10\,s; play \\
+\key{Esc} & stop a plate solve or star identification \\
+\key{ctrl+o}, \gui{Open} & open another recording \\
+\key{f}, \key{o} & full screen; zoom rectangle (house icon resets) \\
+\gui{levels}, \gui{gamma}, \gui{Auto}, \gui{per frame} & display only \\
+\bottomrule
+\end{longtable}
+
+\section{Camera keys}
+\key{e}/\key{E} exposure, \key{g}/\key{G} gain, \key{d}/\key{D} gamma, \key{a} auto levels, \key{r} record / stop,
+\key{t} software trigger (\cmd{--trigger sw}), \key{s} stack, \key{c} or \key{Esc} continue the live view, \key{m}
+markers, \key{q} quit, \key{F9} night mode, \key{F11} full screen, \key{Shift+M} Mount panel, \key{Shift+F} Focuser
+window, \key{Shift+P} Polar alignment window, \key{Shift+L} Star lock panel, \key{Shift+C} DSLR window.
+
+\section{Player keys}
+\key{Space} play / pause, \key{Left} / \key{Right}, \key{PgUp} / \key{PgDn} (10), \key{Home} / \key{End}, \key{n} /
+\key{b} next / previous problem, \key{[} / \key{]} stack range, \key{s} stack \& solve, \key{a} auto levels, \key{d} /
+\key{D} gamma, \key{c} or \key{Esc} back to the frames, \key{q} quit.
+
+\section{Command line}
+\begin{longtable}{@{}p{0.45\linewidth}p{0.49\linewidth}@{}}
+\toprule
+command & what \\
+\midrule
+\endhead
+\cmd{pystarlight analyze FILE} & the analysis window \\
+\quad \cmd{--auto [--target STAR]} & plate-solve, place the apertures, run \\
+\quad \cmd{--batch} & without a window; exit code 1 without target or references \\
+\cmd{pystarlight player [FILE]} & the player \\
+\cmd{pystarlight camera} & the camera program \\
+\quad \cmd{--camera ID}, \cmd{--list} & pick a camera; list them \\
+\quad \cmd{--trigger gps --gps-rate 10} & GPS-triggered at 10\,fps (or a period: \cmd{250ms}) \\
+\quad \cmd{--exposure MS}, \cmd{--gain DB} & exposure in milliseconds, gain \\
+\quad \cmd{--roi x,y,w,h} & sensor region \\
+\quad \cmd{--record-start 23:40:00 --record-duration 60} & armed from the command line \\
+\quad \cmd{--record-format ser} & SER instead of RAVF \\
+\quad \cmd{--repair FILE} & finish a recording cut short \\
+\quad \cmd{--camera sim:mount} & the simulated camera, following the mount (try-outs indoors) \\
+\cmd{pystarlight movie FILE} & a compressed copy: H.264 MP4 to look at, or \cmd{--lossless} \\
+\cmd{pystarlight config init | show | path} & the private config \\
+\cmd{pystarlight doctor} & check the installation \\
+\bottomrule
+\end{longtable}
+
+\section{Further reading}
+\begin{itemize}
+  \item \file{README.md}: every analysis setting and output in detail.
+  \item \file{CAPTURE.md}: the camera program, wiring, the timing measurements, INDI, polar alignment, star lock, DSLR.
+  \item \file{docs/math}: the methods as slides with the formulas the code uses (alignment, astrometry, G scale,
+    Naylor extraction, step fit).
+  \item \file{docs/diffraction.md}: diffraction, the star's size and double stars.
+  \item The PySyzygos manual: predictions, favorites, and the Observation Manager's report.
+\end{itemize}

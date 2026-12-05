@@ -1,0 +1,78 @@
+\chapter{Recording the occultation}
+\label{ch:record}
+
+\section{Frame rate and exposure}
+The \gui{Trigger} panel sets how the frames are timed.
+\begin{itemize}
+  \item \textbf{GPS trigger} on: every frame starts on a GPS timepulse. \textbf{GPS frame rate}: pick 30, 20, 15, 10,
+    8, 6, 5, 4, 3, 2, 1.5, 1 or 0.5\,fps, or type a rate or a period (\cmd{250 ms}) and press Enter.
+  \item \textbf{Exposure: longest for the rate} (on by default) sets the longest exposure with which the camera still
+    takes every pulse, whenever the rate or the region changes. For an occultation that is what you want: the most
+    light per frame without gaps.
+  \item Choose the rate from the event: the predicted duration should span several frames, and the star must stay
+    well above the noise. A smaller \gui{Sensor region} allows higher rates.
+  \item The panel warns when the exposure is longer than the pulse period, the rate is too high for the camera, pulses
+    are missed, or the GPS has no fix.
+\end{itemize}
+
+\begin{note}[How the time is made]
+  The GPS sends its pulses on the UTC grid only while it has a fix. Before it stamps, the program \emph{anchors}: for a
+  few seconds at 1\,Hz it ties the pulses to the GPS's UTC seconds, and only UTC that the GPS marks valid (leap
+  seconds known) is used. After a cold start that can take up to 12.5 minutes; the GPS box says ``UTC not valid
+  yet''. From then on the program runs on GPS UTC, without NTP, and also sets the Pi's system clock from it
+  (\file{CAPTURE.md}: ``System clock from the GPS'').
+  Each frame's stamp is the exact grid time of its pulse: the exposure start, on a global-shutter sensor for all
+  rows, on a rolling-shutter sensor for the first row.
+\end{note}
+
+\section{Arm the recording}
+With the event from \gui{Favorites} (Section~\ref{sec:point}), the Recording panel already holds the asteroid, the
+star and the window. Otherwise type them and set the start:
+\begin{itemize}
+  \item \gui{Now}, or \gui{At UTC} with the start time (\gui{next min} for the next whole minute);
+  \item \gui{Stop after} a number of seconds and/or frames;
+  \item \gui{Format}: \textbf{RAVF} (default, as ASTRID writes) or \textbf{SER}.
+\end{itemize}
+Then \gui{Record} (key \key{r}, or the \gui{REC} button on the image).
+\begin{itemize}
+  \item In GPS mode every recording \textbf{re-anchors} first (about 5\,s), for a set start 20\,s before it. The
+    button is orange while anchoring and armed (it then reads \gui{Cancel}), red while recording (\gui{Stop}).
+  \item Start and stop refer to the trigger pulse: a recording armed for 23:40:00 begins with the frame of exactly that
+    pulse; ``stop after 10\,s'' at 2\,fps gives exactly 20 frames.
+  \item Without a GPS fix, \gui{Record} waits for one: the recording's position is the fix at its first frame.
+  \item Trigger, region and depth are locked while a recording is armed or running.
+\end{itemize}
+
+\shotw{cam_recording_done}{0.55}{After the recording: ``Saved 119 frames'' with the file name (camera, asteroid,
+star, UTC start), and \gui{Play last clip}.}{fig:camrecdone}
+
+\section{After the recording}
+\begin{itemize}
+  \item \gui{Play last clip} opens the file just recorded in the player (next chapter): check the timing right away,
+    while you can still record again.
+  \item The file is finished and made read-only. A recording cut short by a crash or a power loss is not lost:
+    \cmd{uv run pystarlight camera --repair FILE} finishes it; the player and the analysis also read it unfinished.
+  \item The header carries what the analysis and the report need: station and equipment, the GPS position, the
+    camera, the time source (\texttt{GPS trigger pulse, GPS UTC}), where in the exposure the stamps sit, the asteroid
+    (\texttt{OBJNAME}) and the target star with its position (\texttt{TARGET-STAR}, \texttt{TARGET-RA},
+    \texttt{TARGET-DEC}). With these, \cmd{pystarlight analyze --auto} finds the target by itself.
+\end{itemize}
+
+\begin{weadvise}[A checklist for the event]
+  \begin{enumerate}
+    \item An hour before: mount connected, focused, polar-aligned; GPS with a fix and anchored (GPS box: time base
+      ``GPS UTC since \ldots'').
+    \item \gui{Favorites}, \gui{From target}, \gui{Goto}, \gui{Center}; check the \textbf{T} marker and SAME STAR.
+    \item Rate and exposure set, \gui{Exposure: longest for the rate} on; a test recording of a few seconds, checked
+      in the player.
+    \item Arm the recording (\gui{At UTC} from Favorites) well before the start; optionally \gui{Lock}.
+    \item Do not touch the mount, the region or the rate during the recording.
+  \end{enumerate}
+\end{weadvise}
+
+\begin{caution}[Cameras without a GPS trigger]
+  ZWO ASI cameras and video devices (\file{/dev/video}, e.g.\ an analog grabber) run free. Their frames are stamped
+  with the computer's clock when they arrive, minus the exposure: the transfer time is not known exactly, and the
+  stamps jitter. Use a video time inserter (VTI) or GPS LED flashes in the image for timing you can report, and check
+  the stamps in the player.
+\end{caution}

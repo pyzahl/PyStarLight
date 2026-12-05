@@ -1,0 +1,99 @@
+\chapter{The camera at the telescope}
+\label{ch:camera}
+
+The camera program records the occultation. Its point is the time: with a GPS wired to the camera's trigger input,
+every frame starts on a GPS pulse and carries that pulse's UTC time, to about 0.1\,ms on a calibrated sensor. Around
+that it has what a night at the telescope needs: live view, stacking and plate solving, the mount, the focuser, polar
+alignment and a star lock.
+
+\section{The hardware}
+\begin{itemize}
+  \item \textbf{A Raspberry Pi~5} (Raspberry Pi OS). The tested setup; the program also runs on a Linux PC.
+  \item \textbf{A camera}: a VEYE MV-MIPI camera on the Pi's camera port (IMX178, IMX265 tested), any GenICam camera
+    through Aravis (USB3, GigE), a ZWO ASI camera, or any video device such as an analog grabber.
+    \textbf{Only the VEYE and GenICam cameras can be GPS-triggered}; ZWO and video devices run free with the computer's
+    time stamps, which are far less exact (the player shows it, Chapter~\ref{ch:player}).
+  \item \textbf{A u-blox GPS} (e.g.\ NEO-M8N) on the Pi's serial port, with its \textbf{timepulse wired to the
+    camera's trigger input}. The program sets the pulse rate to the frame rate you choose. Check the levels: the
+    NEO-M8N's pulse is 3.3\,V.
+  \item Optional: a mount and a focuser that INDI drives (e.g.\ a ZWO AM5 and a ZWO EAF), a DSLR for photos.
+\end{itemize}
+Wiring, the timing measurements and the remote screen in the field (VNC, hotspot switch) are in \file{CAPTURE.md}.
+
+\section{Starting it}
+\begin{lstlisting}
+uv run pystarlight camera                                  # free run, full frame
+uv run pystarlight camera --trigger gps --gps-rate 10      # GPS-triggered, 10 fps
+uv run pystarlight camera --list                           # the cameras found
+\end{lstlisting}
+With several cameras, \cmd{--camera} picks one. \cmd{--exposure} is in milliseconds. Everything else can be set in the
+window, which remembers it.
+
+\shot{cam_main}{The camera window. Left: the live view with the clock, \gui{PHOTO} and \gui{REC} always in view;
+here after a plate solve, with the target (\textbf{T}, pink) and the brightest stars marked and the N/E arrows. Middle:
+the side panel (Camera, Display, Sensor region, Trigger, GPS, Recording, Stack \& plate solve). Right: the Mount
+panel. (Simulated camera, no GPS.)}{fig:cammain}
+
+\section{The window}
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}>{\sffamily\bfseries\color{accent}}lL@{}}
+\toprule
+\normalfont panel & what it holds \\
+\midrule
+Camera & exposure (slider and box), gain, frame rate and interval as measured, \gui{Depth} 12/10/8 bit \\
+Display & black and white point, \gui{Auto} (key \key{a}), \gui{Full}, \gui{per frame}, gamma, \gui{Crosshair}.
+  Display only: the recording is never touched \\
+Sensor region (ROI) & a smaller region: \gui{Select}, drag a rectangle, \gui{Apply}; \gui{Full sensor} \\
+Trigger & \gui{GPS trigger}, \gui{GPS frame rate}, \gui{Exposure: longest for the rate}, \gui{Trigger delay},
+  warnings \\
+GPS & UTC, fix, satellites, position, the \textbf{time base} (GPS UTC since when), the Pi clock \\
+Recording & folder, format (RAVF or SER), \gui{Station \& equipment}, \gui{Asteroid}, \gui{Favorites}, start
+  \gui{Now} or \gui{At UTC}, stop after seconds or frames, \gui{Record}, \gui{Play last clip} \\
+Stack \& plate solve & stack frames aligned on the stars, solve, \gui{Target} and \gui{Verify}, markers,
+  \gui{Photo} \\
+\bottomrule
+\end{tabularx}
+\caption{The side panel, top to bottom. Each section folds away.}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{The image:} the mouse wheel zooms around the cursor, a left drag pans, a double-click fits it again.
+  \item \textbf{Keys:} \key{e}/\key{E} exposure, \key{g}/\key{G} gain, \key{d}/\key{D} gamma, \key{a} auto levels,
+    \key{r} record or stop, \key{s} stack, \key{c} or \key{Esc} back to the live view, \key{m} markers on/off,
+    \key{q} quit.
+  \item \textbf{Night mode:} \menu{View} \then \menu{Night mode (red)} (\key{F9}) turns the whole window dark with
+    dim red text; \key{F11} full screen.
+  \item \textbf{Menus:} \menu{INDI Telescope Controls} (Mount panel \key{Shift+M}, Focuser window \key{Shift+F},
+    Polar alignment window \key{Shift+P}, Star lock panel \key{Shift+L}, INDI settings) and \menu{DSLR}
+    (\key{Shift+C}).
+\end{itemize}
+
+\section{Station \& equipment}\label{sec:station}
+Before the first recording the program asks for your station (Figure~\ref{fig:camstation}); the
+\gui{Recording} panel's summary line stays red while anything required is missing, and \gui{Record} opens the dialog.
+
+\shotw{cam_station}{0.48}{\gui{Station \& equipment}: observers, station, telescope, aperture, effective focal
+length, mount, observing method, the camera delay if one is known, and the fallback site for recordings without a GPS
+fix. \gui{Save} writes them into the config's \key{[observer]}.}{fig:camstation}
+
+\begin{itemize}
+  \item The first time, it fills in what it can from your PySyzygos default site; check, then \gui{Save}.
+  \item Every recording then carries the station and equipment in its header, the GPS position (with a fix; else the
+    fallback site, marked so), the camera, the time source, and the target. The analysis and the reports read them
+    from there, so nothing has to be typed again.
+  \item Finished recordings are made read-only, and a checksum of the station data (\texttt{STATION-DIGEST}) lets the
+    analysis tell whether they were changed afterwards.
+\end{itemize}
+
+\section{Where the files go}
+Everything the camera writes goes under \key{[paths] data\_root} (default \file{\textasciitilde/PyStarLightData}):
+\begin{lstlisting}
+~/PyStarLightData/
+  2025-01-16/                          the night (UTC date of its sunset)
+    session.log                        what happened: targets, gotos, syncs, recordings
+    tmp/                               stacks made only for plate solves
+    709_Fringilla_UCAC4_644-038283/    one folder per target: recordings, stacks, photos
+\end{lstlisting}
+A new target folder starts when you type a new target, or when a goto lands two degrees or more from the current one.
+File names carry camera, asteroid, star and the UTC start, e.g.\\
+\file{MV-MIPI-IMX265M\_709-Fringilla\_UCAC4-644-038283\_20250116T175404Z.ravf}.

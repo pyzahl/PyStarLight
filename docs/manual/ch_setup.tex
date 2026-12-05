@@ -1,0 +1,149 @@
+\chapter{Setting up the telescope}
+\label{ch:setup}
+
+The order of a typical evening: connect the mount and focuser, focus, polar-align, then take tonight's event from
+PySyzygos and let the mount and the plate solve bring the star to the middle. Each tool is a panel or a window of the
+camera program, under \menu{INDI Telescope Controls}.
+
+\section{Connect the mount and the focuser}
+The \textbf{Mount panel} (\key{Shift+M}, Figure~\ref{fig:cammount}) drives a mount through
+\href{https://www.indilib.org}{INDI}. The drivers come from INDI (Debian, Raspberry Pi OS:
+\cmd{sudo apt install indi-bin indi-asi}); PyStarLight runs \cmd{indiserver} with them itself.
+
+\begin{enumerate}
+  \item \menu{INDI Telescope Controls} \then \menu{INDI settings…}: pick the \textbf{mount driver} (e.g.\ ZWO AM5,
+    \cmd{indi\_lx200am5}) and the \textbf{focuser driver} (ZWO EAF: ASI EAF, \cmd{indi\_asi\_focuser}), and the
+    connection. \textbf{The AM5 driver defaults to Wi-Fi}: choose USB for a cable (your user must be in the
+    \cmd{dialout} group).
+  \item \gui{Connect}. The mount gets the site (GPS fix, else your station) and the time.
+\end{enumerate}
+
+\shotw{cam_mount}{0.32}{The Mount panel after centering on the target: where the mount points (J2000, altitude and
+azimuth), the target, \gui{Goto}, \gui{Center}, \gui{Solve \& sync}, the jog buttons around the speed list (green
+background: tracking), \gui{Park} and \gui{Home}. The last line: ``centred: 0.0$'$ off after 2 round(s)''.}{fig:cammount}
+
+\begin{itemize}
+  \item \textbf{Jog:} hold N, S, W or E; the speed list holds the driver's rates. Release stops the motion.
+  \item \textbf{Goto} slews and tracks; \textbf{Goto, still} switches tracking off once there (for a mount that should
+    stand still during the event). \textbf{Abort} stops any motion and any running Center or Solve \& sync.
+  \item \textbf{Tracking}, \textbf{Park}/\textbf{Unpark}, \textbf{Home} (asks first).
+  \item Positions are J2000 throughout; the mount gets the current epoch.
+\end{itemize}
+
+\section{Focus}
+The \textbf{Focuser window} (\key{Shift+F}, Figure~\ref{fig:camfocus}) moves the focuser on the same INDI connection
+and draws a focus curve from the live frames.
+
+\shotw{cam_focuser}{0.5}{The Focuser window: position, step size, in/out, \gui{Go to}, \gui{Mark focus} and
+\gui{Back to mark}; below, the focus curve (empty until a star is measured).}{fig:camfocus}
+
+\begin{enumerate}
+  \item \gui{Centre star} measures the brightest unsaturated star near the image center, or \gui{Pick star} the one
+    you click next. Its size is the \textbf{half-flux diameter} (HFD), which stays meaningful far from focus where a
+    star becomes a ring.
+  \item Step the focuser out of focus on one side, then through focus to the other side in equal steps. Each position
+    collects the frames taken once the focuser has stood still for a second.
+  \item HFD$^2$ is a parabola in the position: \gui{Go to best} goes to its lowest point. For a focuser with backlash,
+    end the move in the same direction as the curve.
+  \item \gui{Mark focus} remembers the position; \gui{Back to mark} returns to it, e.g.\ after a filter change.
+\end{enumerate}
+
+\begin{caution}[Power the EAF properly]
+  Power a ZWO EAF from 12\,V or a powered USB hub, not from the Pi's USB alone. The Pi~5 cuts \emph{all} its USB ports
+  at once when the current is exceeded: the mount and focuser drop off and come back on other ports. After that,
+  \gui{Disconnect} and \gui{Connect}.
+\end{caution}
+
+\section{Polar alignment}
+The \textbf{Polar alignment window} (\key{Shift+P}, Figure~\ref{fig:campolar}) tells how far to turn the mount's
+altitude and azimuth knobs, and shows on the live image where a star must go while you turn them. It needs the
+mount connected; any field with stars works, so a horizon that hides the pole is fine.
+
+\shotw{cam_polar}{0.5}{The Polar alignment window before a measurement: start field, 2 or 3 points, RA step,
+direction, minimum altitude, \gui{Measure}.}{fig:campolar}
+
+\begin{enumerate}
+  \item \textbf{Measure:} a stack is plate-solved and the mount synced; the RA axis turns by the \gui{RA step}
+    (default 30$^\circ$, larger is more accurate); a second solve (a third with \gui{3 points}). The solved field
+    centers lie on a circle around the mount's real RA axis.
+  \item The window gives the turns: \textbf{Alt: raise/lower}, \textbf{Az: move east/west}, and the total error.
+  \item \textbf{Adjust:} the mount keeps tracking. A star near the center is followed on the live frames; an arrow
+    leads from it along the yellow azimuth leg, then the blue altitude leg, to a green ring. Turn either knob; the
+    numbers follow. Below 2$'$ it says \textbf{aligned}.
+  \item \gui{Refresh} (knobs at rest) solves again and re-bases the model; \gui{Measure} starts afresh.
+\end{enumerate}
+The turn never crosses the meridian (a German mount would flip) and keeps the field above \gui{Min. altitude}.
+
+\section{Plate solve: where am I?}
+The \gui{Stack \& plate solve} panel (key \key{s}, Figure~\ref{fig:camstack}) averages frames aligned on the stars
+and plate-solves the stack, offline with ASTAP or astrometry.net when installed.
+
+\shotw{cam_stack}{0.55}{The \gui{Stack \& plate solve} panel after a solve: center, field, plate scale, north, the
+pointing in altitude and azimuth, the five brightest stars named, and the target: ``T UCAC4 644-038283 =
+Gaia DR3 944967984227916160 \ldots{} detected in the stack: 7 sigma, 0.4 px (0.7$''$) from the catalogue
+position'', confirmed by the \gui{Verify} id: SAME STAR.}{fig:camstack}
+
+\begin{itemize}
+  \item \textbf{Focal length} gives the plate scale with the sensor's pixel size: with it a solve takes seconds,
+    without it minutes. It comes from your station's effective focal length.
+  \item \textbf{Target} and \textbf{Verify}: the target star (UCAC4, TYC, Gaia DR3, RA Dec, a proper name, the Moon or a
+    planet) and a second id of it, e.g.\ the prediction's Gaia DR3 number. After a solve both are looked up and marked;
+    within 1.5$''$ and without conflicting ids they are the SAME STAR. The panel also says whether a star is
+    detected at the target's position.
+  \item \textbf{Markers} (key \key{m}): ticks around the target (pink) and the brightest stars (blue) with their
+    catalogue names, as the predictions name them. They follow the field's drift on the live frames.
+  \item While the stack is shown, a banner says so; \gui{Continue live view} (\key{c}) returns to the live frames.
+\end{itemize}
+
+\section{Point at tonight's target}\label{sec:point}
+\begin{enumerate}
+  \item \textbf{Favorites} (Recording panel): asks your PySyzygos server for the events of the next 12 hours. With
+    several, a list shows each (Figure~\ref{fig:camfav}); pick one.
+  \item The event fills \gui{Asteroid}, \gui{Target} (the star's UCAC4 / TYC / Gaia name), \gui{Verify} (its Gaia DR3
+    id) and the recording window: start \gui{At UTC} 30\,s before the event, stop after 60\,s
+    (Figure~\ref{fig:camrec}). The line under \gui{Favorites} gives the event time and the star's altitude and azimuth.
+  \item Mount panel: \gui{From target} takes the star's predicted position, then \gui{Goto}.
+  \item \gui{Center}: a stack, plate-solved, the mount synced, goto again, until the target is within 1$'$ of the
+    middle (at most 4 rounds). Figure~\ref{fig:cammain} shows the result: the target marked \textbf{T} in the middle,
+    ``centred: 0.0$'$ off after 2 round(s)''.
+\end{enumerate}
+
+\shotw{cam_favorites}{0.75}{\gui{Favorites} with two events: time, asteroid, star and its G magnitude, magnitude drop,
+duration, the star's altitude, the chance, the site. (An example list; your server answers with your favorites.)}{fig:camfav}
+
+\shotw{cam_recording}{0.55}{The Recording panel after picking the Fringilla event: the station line, asteroid, the
+event line, start \gui{At UTC} 30\,s before the event, \gui{Stop after} 60\,s.}{fig:camrec}
+
+Other ways to point:
+\begin{itemize}
+  \item \textbf{Solve \& sync}: a new stack, plate-solved, and the mount synced to it. Do it once near the target;
+    gotos are then exact.
+  \item \textbf{Click \& center}: click any star or point on the image; it becomes the target and \gui{Center}
+    brings it to the middle. Needs a plate solve of this field.
+  \item \textbf{Type RA Dec} into the Mount panel's target field (\cmd{06:37:26.9 +38:41:58}), or a proper name
+    (\cmd{Polaris}, \cmd{alf Lyr}), the Moon or a planet.
+\end{itemize}
+
+\begin{tip}[Faint targets]
+  The target is often too faint to see in a single frame. The marker comes from the plate solution, not from the star
+  itself, so it is right even when the star is invisible; \gui{Verify} and the ``detected in the stack'' line tell you
+  it is there.
+\end{tip}
+
+\section{Hold the field: the star lock}
+The \textbf{Star lock panel} (\key{Shift+L}, Figure~\ref{fig:camlock}) keeps two or three reference stars where they
+were with small guide pulses to the mount, and plots the target's flux live as a quick look during the event.
+
+\shotw{cam_lock}{0.32}{The Star lock panel: \gui{Lock} on three stars, the error in pixels, and the live flux
+plot.}{fig:camlock}
+
+\begin{enumerate}
+  \item Show the target's marker first (a plate solve with the target), so the lock never uses the target and knows
+    whose flux to plot.
+  \item Tick \gui{Lock}: 2--3 bright, unsaturated, star-shaped stars are boxed (green locked, orange hold, red lost).
+  \item \gui{Guide the mount} calibrates (about 20\,s) and then corrects once per 1.5\,s window.
+  \item A window counts only when the lock stars agree; under a cloud it holds instead of chasing noise, and a lost
+    pattern is searched for again, never another star.
+\end{enumerate}
+The lock is independent of recording, and it never touches the frames' time stamps. Each window is a row of a
+\file{\_lock.csv} next to the recordings.
