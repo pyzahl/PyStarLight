@@ -354,6 +354,12 @@ def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None
              + ', '.join(f'{k} {_fmt(v, 4)}' for k, v in (tp.get('noise') or {}).items())] if tp else []),
           f"saturation: level {sat.get('level', '?')} ({sat.get('level_from', '?')}); excluded references "
           f"{sat.get('excluded_references') or 'none'}"]
+    cc = phot.get('cloud_correction')
+    if cc:
+        L.append(f"cloud correction from the sky aperture {cc.get('sky_aperture', '?')}: "
+                 f"{'applied' if cc.get('applied') else 'not applied'}, {cc.get('why', '')}"
+                 + (f"; flux x exp(-{_fmt(cc.get('beta'), 5)} x background change in ADU)"
+                    if cc.get('applied') else ''))
     L += ['', f"STEP FIT (band {fit.get('band') or '?'}, m0 {_fmt(fit.get('m0'), 4)}, noise "
               f"{_fmt(fit.get('noise_flux'), 5)} per row, {fit.get('rows_fitted', '?')} rows, searched "
               f"{fit.get('searched_start_utc', '?')} .. {fit.get('searched_end_utc', '?')})"]
@@ -378,6 +384,11 @@ def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None
         L.append(f"found by the single-event search (EXPERIMENTAL): z {_fmt(one.get('z'), 2)}, false-alarm "
                  f"probability {_fmt(one.get('fap'), 4)} ({one.get('simulations')} AR(1) simulations), "
                  f"{one.get('width')} rows, fitted on rows {one.get('window_rows')}")
+    for r in fit.get('rejected_steps') or []:
+        L.append(f"left out (looks like clouds): {r.get('kind')}  {r.get('utc')}  change "
+                 f"{_fmt(100 * (_num(r.get('change_fraction')) or 0), 1)} %  DNR {_fmt(r.get('dnr'), 1)}  "
+                 f"ramp {_fmt(r.get('ramp_s'), 1)} s  transmission {_fmt(r.get('transmission'), 2)}: "
+                 + '; '.join(r.get('reasons') or []))
     if not fit.get('events'):
         L.append('no event found by the step fit')
     L += ['', 'REPORTED (report.json)', f"result: {rd['result']}",

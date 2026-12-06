@@ -6,6 +6,25 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Steps that look like clouds are left out** (`[analysis] step_cloud_check`, on; `clouds.py`).
+  Patchy clouds dim each star at its own time and leave waves the ensemble cannot remove; the step
+  fit took their edges for D/R (Menoetius 2026-01-04: three false steps of 24-34 %). Every step is
+  tested for sharpness (`steps.ramp`: a ramp longer than `step_max_ramp_s` that fits clearly better;
+  staircases judged together), against the steps the clouds make in the references (each over the
+  others, within `step_cloud_window_s`), and under clouds (references below `step_cloudy_below`)
+  for `step_cloudy_min_drop` or `step_cloudy_min_dnr`. Left-out steps: grey in the figure, listed
+  under it with the reason, `event.json` `step_fit.rejected_steps`, the log; not in the reports.
+- **Cloud correction from sky apertures** (`[analysis] cloud_correction = "auto"`): with a sky
+  aperture (`k`) the background traces the cloud; the flux-background relation fitted on the
+  references corrects each star with the background beside it, the target with the nearest sky
+  aperture's, only when the sky fluctuates clearly, the references correlate and their scatter
+  against each other drops (`cloud_min_r`, `cloud_min_gain`, `cloud_smooth_s`).
+
+### Changed
+- README: the astrometry.net index download is a plain loop over index-4208 ... 4219 (the
+  `[08-19]` range read like a placeholder).
+
 ## [1.3.0] - 2026-12-05
 
 ### Added

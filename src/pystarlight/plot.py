@@ -242,6 +242,9 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
         ax.plot([x, x], [m1, m2], '-', color=color, lw=1.6, zorder=4)
         ax.errorbar(x, (m1 + m2) / 2, xerr=tr.sigma, fmt='o', ms=3, color=color, ecolor=color,
                     elinewidth=1.4, capsize=4, capthick=1.4, zorder=5)
+    for k, r in enumerate(getattr(fit, 'rejected', None) or []):   # steps left out as clouds
+        ax.axvline(r['time'] - t0, color='0.55', ls='--', lw=1.0, zorder=2,
+                   label='left out (clouds?)' if k == 0 else None)
     if len(lev) > 1:
         text = '\n'.join(_level_text(lv, m0, a, b) for lv, a, b in zip(lev, edges[:-1], edges[1:]))
         ax.text(0.01, 0.03, text,
@@ -263,6 +266,12 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
 def event_lines(fit, m0: float = 0.0, band: str = '') -> list:
     """One _event_text line per transition of a steps.StepFit."""
     return [_event_text(fit, i, m0, band) for i in range(len(fit.transitions))]
+
+
+def rejected_lines(fit) -> list:
+    """One line per step left out as a cloud (clouds.check_steps): time, change, DNR, first reason."""
+    return [f"{r['kind']} {hms(r['time'])} UTC, change {100 * r['change_fraction']:.0f} %, "
+            f"DNR {r['dnr']:.1f}: {r['reasons'][0]}" for r in getattr(fit, 'rejected', None) or []]
 
 
 def _level_text(lv, m0, a, b) -> str:
@@ -551,12 +560,16 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
     steps: (steps.StepFit of the target's flux, m0) drawn over the target's magnitude curve
     (stepmodel, with band and prediction), with a row of close-ups of its transitions (stepzoom)."""
     events = steps[0].transitions[:6] if steps is not None and mags is not None else []
+    lines = event_lines(steps[0], steps[1], band) if events else []
+    gone = rejected_lines(steps[0])[:6] if steps is not None and mags is not None else []
+    if gone:
+        lines = ([*lines, ''] if lines else []) + ['Left out (look like clouds):', *gone]
     if fig is None:
-        size = (figsize[0], figsize[1] + 1.6 + 0.18 * min(len(events), 6)) if events else figsize
+        size = (figsize[0], figsize[1] + (1.6 if events else 0) + 0.18 * min(len(lines), 12)) \
+            if lines else figsize
         fig = plt.figure(figsize=size, constrained_layout=True)
     else:
         fig.clear()
-    lines = event_lines(steps[0], steps[1], band) if events else []
     heights = [1.3, 1, 0.6] + ([0.9] if events else []) + ([0.06 + 0.055 * len(lines)] if lines else [])
     gs = fig.add_gridspec(len(heights), 2, height_ratios=heights, width_ratios=[1, 1.3])
     ax_img = fig.add_subplot(gs[0, 0])
@@ -592,7 +605,8 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
     if lines:                   # the step fit's events in full, under the figure (out of the curve)
         ax_ev = fig.add_subplot(gs[len(heights) - 1, :])
         ax_ev.axis('off')
-        ax_ev.text(0.0, 0.5, 'Step fit (mid-exposure):\n' + '\n'.join(lines), transform=ax_ev.transAxes,
+        head = 'Step fit (mid-exposure):\n' if events else ''
+        ax_ev.text(0.0, 0.5, head + '\n'.join(lines), transform=ax_ev.transAxes,
                    ha='left', va='center', fontsize=8, family='monospace')
     if title:
         fig.suptitle(title)

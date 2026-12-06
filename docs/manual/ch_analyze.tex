@@ -165,6 +165,17 @@ diffr: off / auto / on & the diffraction-aware fit after the step fit: Fresnel d
   \item[Shallow false steps] \key{[analysis] step\_min\_drop\_mag}: a step must change the target by at least this many
     magnitudes (default 0: any significant step). It stops scintillation steps; keep it below the shallowest real step
     you expect. With a PySyzygos prediction, a step must also reach half the predicted drop.
+  \item[Steps that look like clouds] Thin clouds drifting over the field dim each star at its own time; the
+    references cannot remove that, and the target's curve shows slow waves. \key{[analysis] step\_cloud\_check}
+    (on) tests every step: a real D or R is \textbf{sharp} (within a frame; a ramp of seconds is a cloud's edge,
+    \key{step\_max\_ramp\_s}), \textbf{larger than the steps the clouds make in the references} (each divided by
+    the others), and \textbf{under clouds} at least 50\,\% deep or with a DNR of 2.5. A step that fails is left out,
+    drawn as a grey dashed line, and listed under the figure with the reason.
+  \item[Cloud correction from a sky aperture] Put a sky aperture (\key{k}) on an empty patch close to the target.
+    Under clouds the sky background changes with the cloud; with \key{cloud\_correction = "auto"} the program
+    fits how the references' flux follows the background beside them and corrects every star with its own,
+    the target with the sky aperture's. It is used only when it lowers the references' scatter against each
+    other; the status line says whether it was applied and why.
 \end{description}
 
 \section{Dark and flat}\label{sec:calib}

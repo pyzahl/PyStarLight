@@ -197,6 +197,29 @@ step_min_drop_predicted = 0.5   # with a PySyzygos prediction: at least this fra
                            # flux drop (0.5 x 99.9 % = 50 %; in flux, not mag: 13 mag predicted would
                            # ask more than a noise-limited bottom shows); 0 = off; the larger of the
                            # two counts; the result is refitted when the prediction arrives
+# Steps that look like clouds (patchy clouds dim each star at its own time; the ensemble cannot remove
+# that): a step of the target's fit is left out (drawn grey, listed under the figure, in event.json and
+# the log, not in the reports) when it is a ramp of seconds rather than sharp (longer than
+# step_max_ramp_s and clearly better fitted so), no larger than the steps the clouds make in the
+# references (each over the others) within step_cloud_window_s, or under clouds (the references below
+# step_cloudy_below of their clear level) with a DNR below step_cloudy_min_dnr and a change below
+# step_cloudy_min_drop (a fraction: 0.5 = 50 %).
+step_cloud_check = true
+step_max_ramp_s = 1.0      # raise it for slow, gradual events (large star, slow shadow)
+step_cloud_window_s = 60.0
+step_cloudy_below = 0.8
+step_cloudy_min_dnr = 2.5
+step_cloudy_min_drop = 0.5
+# Cloud correction from sky apertures (key k): the sky background traces the cloud where it is. With
+# "auto" and at least one sky aperture, the stars' flux against the background beside them is fitted
+# on the references and every star corrected with its own background, the target with the nearest
+# sky aperture's (place one close to the target, star-free); used only when that sky aperture
+# fluctuates clearly, the references correlate (cloud_min_r) and their scatter against each other
+# drops by cloud_min_gain. Smoothed over cloud_smooth_s. "off": never. The CSVs keep the raw signals.
+cloud_correction = "auto"
+cloud_smooth_s = 5.0
+cloud_min_r = 0.5
+cloud_min_gain = 0.1
 
 [prediction]
 # After the result plot: the PySyzygos prediction of the recording (prediction.py), its favorite of

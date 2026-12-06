@@ -458,7 +458,10 @@ The steps for astrometry.net:
    ```bash
    brew install astrometry-net
    mkdir -p ~/astrometry-index && cd ~/astrometry-index
-   curl -O "http://data.astrometry.net/4200/index-42[08-19].fits"     # 30' and wider quads
+   # 30' and wider quads: index-4208.fits ... index-4219.fits, one file each
+   for n in 08 09 10 11 12 13 14 15 16 17 18 19; do
+     curl -O "http://data.astrometry.net/4200/index-42$n.fits"
+   done
    echo "add_path $HOME/astrometry-index" >> "$(brew --prefix)/etc/astrometry.cfg"
    ```
 3. **Give the scale.** It comes from the recording's own optics (focal length and sensor, as
@@ -673,6 +676,25 @@ checks) track together:
   compared with simulated noise of the same scatter, frame-to-frame correlation, length and search;
   kept as one D/R event (fitted on a window around it) when noise reaches it less often than
   `step_single_fap` (0.01). Status line, `event.json` (`step_fit.single_event`) and the log say so.
+- **steps that look like clouds** (`[analysis] step_cloud_check`, on). Thin clouds drifting over
+  the field dim each star at its own time, which the references' ensemble cannot remove: the
+  target's curve shows waves, and the step fit may take their edges for D and R (Menoetius
+  2026-01-04: three false steps of 24-34 % in the first minute). Each step is tested: **sharp?** (a
+  ramp longer than `step_max_ramp_s`, 1 s, that fits clearly better is a cloud's edge; raise it
+  for slow, gradual events), **larger than the clouds' steps in the references?** (each reference
+  over the others through the same fit, within `step_cloud_window_s`, 60 s), and **under clouds**
+  (the references below `step_cloudy_below`, 0.8, of their clear level) at least
+  `step_cloudy_min_drop` (50 %) or a DNR of `step_cloudy_min_dnr` (2.5). A step failing a test is
+  left out and the fit redone; it is drawn as a grey dashed line, listed under the figure with the
+  reason, and kept in `event.json` (`step_fit.rejected_steps`) and the log, never in the reports.
+- **cloud correction from sky apertures** (`[analysis] cloud_correction = "auto"`): with an
+  aperture of role **sky** (key `k`, star-free, best close to the target) the sky background traces
+  the cloud where it is. How each reference's flux follows the background beside it is fitted on
+  the references (against each other) and every star corrected with its own background, the target
+  with the nearest sky aperture's. Used only when that sky aperture fluctuates clearly over its
+  noise, the references correlate (`cloud_min_r`, 0.5) and their scatter against each other drops
+  by `cloud_min_gain` (10 %, each corrected with a fit of the others); status line, `event.json`
+  (`photometry.cloud_correction`) and the log say whether and why. The CSVs keep the raw signals.
 
 Written next to the movie:
 

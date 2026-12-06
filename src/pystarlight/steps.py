@@ -92,6 +92,9 @@ class StepFit:
     levels: list[Level] = field(default_factory=list)
     transitions: list[Transition] = field(default_factory=list)
     single: Optional[dict] = None   # single_event's search when it found the event (z, fap, width, rows)
+    rows: Optional[np.ndarray] = None   # the caller's row number of each fitted row (t, y)
+    params: dict = field(default_factory=dict)     # fit_steps' settings, for refit_without
+    rejected: list = field(default_factory=list)   # steps left out afterwards (clouds.check_steps): dicts
 
     def model(self, t: np.ndarray | None = None) -> np.ndarray:
         """Flux of the step model at the times t (default: the fitted rows), steps sharp."""
@@ -278,6 +281,21 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
         return fit
     threshold = penalty * math.log(max(tt.size, 3))
     cps = _change_points(yy, sigma, threshold, min_len, max_steps)
+    fit.rows = rows
+    fit.params = {'min_len': min_len, 'min_significance': min_significance, 'min_drop': min_drop,
+                  'dips_only': dips_only}
+    return _finish(fit, cps)
+
+
+def _finish(fit: StepFit, cps: list) -> StepFit:
+    """Levels, pruning (flashes, partial frames, min_drop, min_significance) and the transitions'
+    timing for the change points cps (indices into fit.t / fit.y)."""
+    tt, yy, sigma, rows = fit.t, fit.y, fit.noise, fit.rows
+    min_len = fit.params.get('min_len', 2)
+    min_significance = fit.params.get('min_significance', 5.0)
+    min_drop = fit.params.get('min_drop', 0.0)
+    dips_only = fit.params.get('dips_only', True)
+    cps = sorted(cps)
     # correlated noise (scintillation): the level errors widen by the AR(1) factor, and a short level's
     # own scatter (inside one slow wander) is no measure of the noise: at least the overall scatter
     phi, wander = _lag1(yy)
@@ -323,9 +341,10 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
         if not z or min(z) >= min_significance:
             break
         cps.pop(int(np.argmin(z)))
+    fit.transitions = []
     for i, k in enumerate(cps):
         a, b = levels[i], levels[i + 1]
-        tau, lo, hi, mc = _timing(tt, yy, dt, a, b, k, a.scatter, b.scatter)
+        tau, lo, hi, mc = _timing(tt, yy, fit.dt, a, b, k, a.scatter, b.scatter)
         fit.transitions.append(Transition(int(rows[k]), tau, max((hi - lo) / 2, mc), lo, hi,
                                           a.value, b.value, z[i], mc))
     for lev in levels:                  # back to the caller's row numbers
@@ -333,6 +352,62 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
         lev.stop = int(rows[lev.stop - 1]) + 1
     fit.levels = levels
     return fit
+
+
+def refit_without(fit: StepFit, drop) -> StepFit:
+    """The fit again without the transitions numbered in `drop` (their levels joined, then pruned
+    and timed as fit_steps does): steps found but judged not to be the star's (clouds.check_steps).
+    Needs a fit from fit_steps (rows, params)."""
+    if fit.rows is None:
+        raise ValueError('refit_without needs a fit from fit_steps')
+    keep = [int(np.searchsorted(fit.rows, tr.index)) for i, tr in enumerate(fit.transitions) if i not in drop]
+    new = StepFit(t=fit.t, y=fit.y, dt=fit.dt, noise=fit.noise, rows=fit.rows, params=dict(fit.params),
+                  rejected=list(fit.rejected))
+    return _finish(new, keep)
+
+
+def ramp(fit: StepFit, i: int, allowed_s: float = 0.0, window: int = 80) -> tuple[float, float]:
+    """(best ramp width in s, delta chi^2) of transition i: the rows around it fitted with a linear
+    ramp from one level to the other (both free) of each width in RAMP_WIDTHS frames, centre free near
+    the step; delta chi^2 = best fit with a width <= max(allowed_s, 1 frame) minus best of all, in
+    units of the point-to-point noise. Neighbouring transitions of the same kind (a staircase: the
+    step fit cuts a slow ramp into several steps) are judged together. An occultation is sharp (a
+    frame, or the Fresnel scale plus the star's size); a cloud's edge takes seconds (Menoetius
+    2026-01-04: 5-8 s ramps, delta chi^2 up to 19; the occultation's D and R: 1 frame, 0)."""
+    trs = fit.transitions
+    j0 = j1 = i
+    while j0 > 0 and trs[j0 - 1].kind == trs[i].kind:
+        j0 -= 1
+    while j1 < len(trs) - 1 and trs[j1 + 1].kind == trs[i].kind:
+        j1 += 1
+
+    def pos(row):                       # caller's row -> index into fit.t / fit.y
+        return int(np.searchsorted(fit.rows, row)) if fit.rows is not None else int(row)
+    k0, k1 = pos(trs[j0].index), pos(trs[j1].index)
+    a = max(pos(fit.levels[j0].start), k0 - window)
+    b = min(pos(fit.levels[j1 + 1].stop - 1) + 1, k1 + window)
+    y = fit.y[a:b]
+    mid = (k0 + k1) / 2
+    x = np.arange(a, b) - mid + 0.5
+    if y.size < 6:
+        return float('nan'), 0.0
+    allowed = max(1.0, allowed_s / fit.dt)
+    span = (k1 - k0) / 2
+    best_all, best_ok, best_w = np.inf, np.inf, 1.0
+    for w in RAMP_WIDTHS:
+        for c in np.arange(-span - w // 2 - 3, span + w // 2 + 4):
+            m = np.clip((x - c) / w + 0.5, 0.0, 1.0)
+            A = np.column_stack([1 - m, m])
+            p, *_ = np.linalg.lstsq(A, y, rcond=None)
+            r = float(np.sum((A @ p - y) ** 2))
+            if r < best_all:
+                best_all, best_w = r, w
+            if w <= allowed and r < best_ok:
+                best_ok = r
+    return float(best_w * fit.dt), float((best_ok - best_all) / fit.noise ** 2)
+
+
+RAMP_WIDTHS = (1, 2, 3, 5, 8, 12, 20, 30, 50, 80)
 
 
 SINGLE_WIDTHS = (2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 50, 64, 80, 100, 128, 160, 200, 256, 320,
@@ -410,7 +485,7 @@ def single_event(t, y, fap: float = 0.01, n_sim: int = 200, min_width: int = 2,
     d_row, r_row = (a0 + tr.index for tr in win.transitions)   # window rows -> rows of tt / yy
     for tr in win.transitions:
         tr.index = int(rows[a0 + tr.index])                     # -> the caller's row numbers
-    fit = StepFit(t=tt, y=yy, dt=win.dt, noise=sigma)
+    fit = StepFit(t=tt, y=yy, dt=win.dt, noise=sigma, rows=rows, params=dict(win.params))
     bounds = [0, d_row, r_row, n]
     fit.levels = [_level(yy, bounds[k], bounds[k + 1]) for k in range(3)]
     for lev in fit.levels:
@@ -574,4 +649,14 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
             'noise_flux': num(fit.noise), 'rows_fitted': int(fit.t.size),
             'searched_start_utc': utc(edges[0]), 'searched_end_utc': utc(edges[-1]),
             'levels': levels, 'transitions': transitions, 'events': sorted(pairs, key=lambda p: p['D']),
-            **({'single_event': fit.single} if getattr(fit, 'single', None) else {})}
+            **({'single_event': fit.single} if getattr(fit, 'single', None) else {}),
+            **({'rejected_steps': [{
+                'kind': r['kind'], 'utc': utc(r['time']), 'seconds_of_day': num(r['time'], 4),
+                'sigma_s': num(r['sigma'], 4), 'change_fraction': num(r['change_fraction'], 4),
+                'dnr': num(r['dnr'], 1), 'reasons': list(r['reasons']), 'ramp_s': num(r['ramp_s'], 2),
+                'ramp_delta_chi2': num(r['ramp_delta_chi2'], 1), 'transmission': num(r['transmission'], 3),
+                'reference_step': ({'ref': r['reference_step']['ref'],
+                                    'utc': utc(r['reference_step']['time']),
+                                    'change_fraction': num(r['reference_step']['drop'], 4)}
+                                   if r.get('reference_step') else None)}
+                for r in fit.rejected]} if getattr(fit, 'rejected', None) else {})}

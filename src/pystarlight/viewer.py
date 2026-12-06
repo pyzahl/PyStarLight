@@ -348,6 +348,7 @@ class Viewer:
         self._hist_fig = None         # magnitude histograms of the target's levels and references
         self._mag_band = ''           # catalogue band of the magnitude plots ('G', 'V' or '')
         self.step_fit = None          # steps.StepFit of the target in the last result plot
+        self._cloud = None            # clouds.sky_correction's outcome of the last result (no factors)
         self._diffraction = None      # (step fit, DiffractionFit, compare rows, geometry) when enabled
         self._diffraction_fig = None  # step fit vs diffraction fit figure
         self._prediction = None       # the PySyzygos favorite of this recording (prediction.lookup)
@@ -2944,7 +2945,8 @@ class Viewer:
                                          'ensemble of the references',
                            'band': self._mag_band,
                            **({'choice': self._lc.photometry} if getattr(self._lc, 'photometry', None)
-                              else {})},
+                              else {}),
+                           **({'cloud_correction': self._cloud} if getattr(self, '_cloud', None) else {})},
             'step_fit': report,
             **({'prediction': self.prediction_report()} if self._prediction else {}),
             **({'diffraction_fit': self._diffraction_report(date)}
@@ -3061,21 +3063,69 @@ class Viewer:
         ref_mags, band = (g, 'G') if g else ((v, 'V') if v else ({}, ''))
         self._mag_band = band
         signals = {n: lc[n]['signal'] for n in [target, *refs, *others]}
+        a = self.cfg['analysis']
+        t = plot.seconds(lc)
+        signals = self._cloud_corrected(lc, signals, target, refs, t)
         mags, calibrated = nz.magnitudes(signals, refs, ref_mags, window=window)
         ens, m0, _ = nz.ensemble(signals, refs, ref_mags, window=window)
-        t, flux = plot.seconds(lc), np.asarray(signals[target], dtype=float) / ens
+        flux = np.asarray(signals[target], dtype=float) / ens
         fit = st.fit_steps(t, flux, min_drop=self.step_min_drop())
-        a = self.cfg['analysis']
+        fit = self._check_steps(fit, t, signals, refs, window)
         if not fit.transitions and a.get('step_single_event', False):      # experimental
             one = st.single_event(t, flux, fap=float(a.get('step_single_fap', 0.01)),
                                   min_drop=self.step_min_drop())
             if one is not None:
+                one.rejected = fit.rejected + one.rejected
+                one = self._check_steps(one, t, signals, refs, window)
+            if one is not None and one.transitions:
                 fit = one
                 s = one.single
                 print(f"single-event search: z {s['z']:.1f}, false-alarm probability {s['fap']:.3f} "
                       f"({s['simulations']} AR(1) simulations), {s['width']} rows")
         label = f'{band} in mag' if calibrated else '\u0394mag to the references in mag'
         return mags, label, (fit, m0)
+
+    def _cloud_corrected(self, lc, signals: dict, target, refs, t) -> dict:
+        """[analysis] cloud_correction = "auto" with sky apertures (k): the signals divided by each
+        star's transmission traced by the background beside it (clouds.sky_correction), when the sky
+        aperture's signal is fit for it; else unchanged. The outcome in self._cloud (event.json, log)."""
+        a = self.cfg['analysis']
+        self._cloud = None
+        sky = [ap.name for ap in self.apertures if ap.role == 'sky' and ap.name in lc.columns]
+        if not sky or str(a.get('cloud_correction', 'auto')).lower() == 'off':
+            return signals
+        from . import clouds
+        dt = float(np.nanmedian(np.diff(t))) if len(t) > 1 else 1.0
+        res = clouds.sky_correction(lc, list(signals), refs, sky, target, dt,
+                                    smooth_s=float(a.get('cloud_smooth_s', 5.0)),
+                                    min_r=float(a.get('cloud_min_r', 0.5)),
+                                    min_gain=float(a.get('cloud_min_gain', 0.1)))
+        factors = res.pop('factors', None)
+        self._cloud = res
+        msg = f"cloud correction from the sky aperture: {'applied' if res['applied'] else 'not applied'}, " \
+              f"{res['why']}"
+        print(msg)
+        self.say_job(msg)
+        if not factors:
+            return signals
+        return {n: np.asarray(v, dtype=float) / factors[n] for n, v in signals.items()}
+
+    def _check_steps(self, fit, t, signals, refs, window):
+        """[analysis] step_cloud_check: the steps that look like clouds left out (clouds.check_steps)."""
+        a = self.cfg['analysis']
+        if not a.get('step_cloud_check', True) or not fit.transitions:
+            return fit
+        from . import clouds
+        fit = clouds.check_steps(fit, t, signals, refs, window=window,
+                                 max_ramp_s=float(a.get('step_max_ramp_s', 1.0)),
+                                 cloud_window_s=float(a.get('step_cloud_window_s', 60.0)),
+                                 cloudy_below=float(a.get('step_cloudy_below', 0.8)),
+                                 cloudy_min_dnr=float(a.get('step_cloudy_min_dnr', 2.5)),
+                                 cloudy_min_drop=float(a.get('step_cloudy_min_drop', 0.5)))
+        for r in fit.rejected:
+            print(f"step left out: {r['kind']} {plot.hms(r['time'])} UTC, change "
+                  f"{100 * r['change_fraction']:.0f} %, DNR {r['dnr']:.1f}: {'; '.join(r['reasons'])}")
+        return fit
 
     @staticmethod
     def photometry_summary(lc) -> str:
@@ -3104,13 +3154,17 @@ class Viewer:
         if fit is None:
             return ''
         if not fit.transitions:
-            return 'step fit: no event'
+            return 'step fit: no event' + (f' ({len(fit.rejected)} step(s) left out as clouds)'
+                                           if fit.rejected else '')
         m0 = self._event_args[4][1] if self._event_args and self._event_args[4][0] is fit else 0.0
         one = getattr(fit, 'single', None)
         how = (f"single-event search (experimental, false-alarm {one['fap']:.3f}, z {one['z']:.1f}): "
                if one else 'step fit: ')
-        return how + '; '.join(plot._event_text(fit, i, m0, self._mag_band)
-                               for i in range(len(fit.transitions)))
+        out = how + '; '.join(plot._event_text(fit, i, m0, self._mag_band)
+                              for i in range(len(fit.transitions)))
+        if fit.rejected:
+            out += f'; left out {len(fit.rejected)} step(s) that look like clouds (see the figure)'
+        return out
 
     def _target_and_refs(self):
         norm = {n for n, r in self.roles.items() if r['normalize']}
