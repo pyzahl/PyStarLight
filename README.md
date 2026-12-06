@@ -10,7 +10,7 @@ classic, more hands-on analysis.
 PyStarLight is a Python library with one command on top of it, `pystarlight`, and three
 programs behind it:
 
-- **`pystarlight analyze`, the analysis** (PyStarLight 1.2.1). It opens a recording in any
+- **`pystarlight analyze`, the analysis** (PyStarLight 1.3.0). It opens a recording in any
   common format and plate-solves the field (online or offline). It finds the target by name
   (Gaia DR3, UCAC4, TYC, SIMBAD) or as the star on an asteroid's path (JPL Horizons, e.g.
   `(476) Hedwig`), even when the star is too faint to see. **Auto ap** (or `--auto`, also
@@ -34,7 +34,7 @@ programs behind it:
     opens it without the video and can re-measure the light curve; and a compressed copy of the
     movie (`[output] movie`: H.264 `.mp4` to look at, with the target marked and its light curve
     running below, or lossless 16-bit FFV1 `.mkv`).
-- **`pystarlight camera`, capture on a Raspberry Pi 5 (experimental)** (camera 1.5.0). It
+- **`pystarlight camera`, capture on a Raspberry Pi 5 (experimental)** (camera 1.5.1). It
   records frames GPS-triggered and stamped in UTC (VEYE MIPI and Aravis cameras, u-blox GPS)
   to RAVF or SER; ZWO ASI cameras and any `/dev/video` device (e.g. an analog grabber)
   free-run with the computer's time stamps. It has a live stack and plate solve, a mount

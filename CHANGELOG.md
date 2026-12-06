@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-05
+
 ### Added
 - **User manual** (`docs/manual`, LuaLaTeX in the PySyzygos manual's style; `make` there builds
   `pystarlight_manual.pdf`): a night from set-up to report: install, config, the camera (mount, focus,
