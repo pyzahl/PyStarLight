@@ -137,8 +137,8 @@ click **Run**.
   program owns them. The player and the analyzer are also offered under *Open with* (`.avi` too).
 - **No console windows:** the programs keep their output in `%LOCALAPPDATA%\PyStarLight\logs`.
   If one cannot start, a message box says why.
-- **Settings:** Start menu → *Settings* opens `%APPDATA%\pystarlight\config.toml` in Notepad
-  (created from the template the first time).
+- **Settings:** Start menu → *Settings* opens `%APPDATA%\pystarlight\config.toml` in the
+  settings editor (`pystarlight settings`): every key with its help text, defaults from the template.
 - **Update:** run the file again, or *Update PyStarLight*. Between releases *Update from GitHub
   (main)* (or `PyStarLight-Setup.cmd -Version main`, also a branch or a commit id) installs the
   current source from GitHub, built on the machine. **Uninstall:** *Uninstall PyStarLight*.
@@ -345,6 +345,7 @@ The Windows setup installs all of them; start them from the Start menu, or in a 
 | `pystarlight camera` | capture on the Raspberry Pi 5: live view, GPS-timed RAVF / SER recording, live stack + plate solve, mount panel and focuser window with focus curve (INDI) | `uv sync --extra all --extra camera --extra aravis`<br>`uv run pystarlight camera` |
 | `pystarlight movie FILE` | compressed copy of a recording: H.264 MP4 (asinh stretch, binned 2×2, frame number and UTC burnt in; lossy, to look at) or `--lossless` FFV1 MKV (the recorded 16-bit pixels, ~¼ of raw); `--start/--stop`, `--bin 1` full size; after an analysis `--target` marks the target (open cross + name) and `--curve` adds its light curve below the frame with a time cursor, step fit and D/R, as the player shows them | needs `ffmpeg`<br>`uv run pystarlight movie FILE` |
 | `pystarlight config` | the private config: `init`, `path`, `show`, `sites` | `uv run pystarlight config path` |
+| `pystarlight settings [FILE]` | the private config in a form editor (Qt): sections on the left, each key with its help (the template's comments), drop-downs, file / folder buttons, changed keys marked, reset to the default, search, the raw text in a second tab; comments and layout kept, `<file>.bak` on the first save; no config yet: Save writes only the keys you changed. Works for any TOML or Python settings file: `python -m pystarlight.confedit FILE [--template DEFAULTS]` | extra `desktop` or `camera`<br>`uv run pystarlight settings` |
 
 `FILE` is any supported recording (`.ravf .ser .adv .aav .avi .mov` or a FITS folder).
 
@@ -372,7 +373,8 @@ uv run pystarlight config init --here    # private config: ./pystarlight.toml (g
 On Windows (setup): Start menu → PyStarLight → **Settings** creates and opens
 `%APPDATA%\pystarlight\config.toml`.
 
-Edit the config. The file is only readable by you and is never part of the repository.
+Edit the config, as text or in the form editor (`pystarlight settings`). The file is only readable
+by you and is never part of the repository.
 
 - **`[observer]`**: your name, email, station and equipment (aperture and focal length in mm).
   On the Pi these are best set in the camera's **Station & equipment** dialog; every recording

@@ -6,7 +6,7 @@ console window, their output in a log file, and a message box when a program can
     pystarlight-analyze-gui [FILE]     the analyzer
     pystarlight-player-gui [FILE]      the player
     pystarlight-camera-gui             the capture program
-    pystarlight-settings-gui           the private config in Notepad (created from the template)
+    pystarlight-settings-gui           the private config in the settings editor (Notepad without Qt)
 
 Logs: %LOCALAPPDATA%\\PyStarLight\\logs\\<tool>.log (elsewhere ~/.cache/pystarlight/logs), the last
 run of each tool appended, cut to its last 2 MB.
@@ -107,8 +107,12 @@ def camera() -> int:
 
 
 def settings() -> int:
-    """The private config in a text editor (Notepad on Windows), created from the template first."""
+    """The private config in the settings editor (pystarlight settings); without Qt / tomlkit in a
+    text editor (Notepad on Windows), created from the template first."""
     from . import config
+    from . import settings as settings_gui
+    if settings_gui.gui_available():
+        return run('settings', sys.argv[1:])
     p = config.find_config()
     if p is None:
         p = config.init()

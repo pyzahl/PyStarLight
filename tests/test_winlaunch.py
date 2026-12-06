@@ -62,8 +62,18 @@ def test_run_keeps_the_log_short(logs, monkeypatch):
     assert (log_dir / 'camera.log').stat().st_size < winlaunch.LOG_KEEP
 
 
+def test_settings_opens_the_editor_when_qt_is_there(monkeypatch):
+    from pystarlight import settings as settings_gui
+    monkeypatch.setattr(settings_gui, 'gui_available', lambda: True)
+    started = []
+    monkeypatch.setattr(winlaunch, 'run', lambda name, argv: started.append(name) or 0)
+    assert winlaunch.settings() == 0 and started == ['settings']
+
+
 def test_settings_creates_the_config_and_opens_it(tmp_path, monkeypatch):
     from pystarlight import config
+    from pystarlight import settings as settings_gui
+    monkeypatch.setattr(settings_gui, 'gui_available', lambda: False)
     monkeypatch.delenv('PYSTARLIGHT_CONFIG', raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(config, 'project_root', lambda: None)

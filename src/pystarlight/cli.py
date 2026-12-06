@@ -5,6 +5,7 @@
     pystarlight camera          record on the Raspberry Pi 5 (GPS-timed frames)
     pystarlight movie FILE      compressed copy: H.264 MP4 (to look at) or --lossless FFV1 MKV
     pystarlight config ...      the private config: init, path, show, sites
+    pystarlight settings        the private config in a form editor (Qt)
     pystarlight doctor          check the installation: what is missing and how to fix it
     pystarlight FILE            = pystarlight analyze FILE
     pystarlight                 = pystarlight analyze (a file dialog)
@@ -27,13 +28,14 @@ TOOLS = {
     "movie": ("compressed copy of a recording: H.264 MP4 to look at, or --lossless FFV1 MKV",
               "pystarlight.tangra"),
     "config": ("the private config: init, path, show, sites", "pystarlight.config"),
+    "settings": ("the private config in a form editor: every key with its help", "pystarlight.settings"),
     "doctor": ("check the installation: what is missing and how to fix it", "pystarlight.doctor"),
     # TEMPORARY (VEYE IMX265 word slips; remove with slip_repair.py)
     "slip-repair": ("repair IMX265 recordings hit by the camera's word slip (temporary)",
                     "pystarlight.slip_repair"),
 }
 ALIASES = {"analyse": "analyze", "view": "analyze", "viewer": "analyze", "review": "player",
-           "play": "player", "capture": "camera", "check": "doctor"}
+           "play": "player", "capture": "camera", "check": "doctor", "preferences": "settings"}
 
 
 def usage() -> str:
@@ -68,7 +70,7 @@ def main(argv=None) -> int:
     try:
         module = importlib.import_module(TOOLS[name][1])
     except ImportError as e:            # no Qt for the player / camera: say what to install
-        if "PySide6 or PyQt5" not in str(e):
+        if "PySide6" not in str(e):
             raise
         print(f"pystarlight {name}: {e}", file=sys.stderr)
         return 1
