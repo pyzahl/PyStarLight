@@ -5,14 +5,53 @@
 All settings live in one private file, readable only by you and never part of the repository.
 
 \begin{itemize}
-  \item \textbf{Create it:} \cmd{uv run pystarlight config init --here} writes \file{pystarlight.toml} in the
-    PyStarLight folder. Windows: \menu{Start menu} \then \menu{PyStarLight} \then \gui{Settings} opens it in Notepad:\\
-    \file{\%APPDATA\%\textbackslash pystarlight\textbackslash config.toml}.
+  \item \textbf{Edit it:} \cmd{uv run pystarlight settings} opens it in the settings editor
+    (Section~\ref{sec:settings}). Windows: \menu{Start menu} \then \menu{PyStarLight} \then \gui{Settings}:\\
+    \file{\%APPDATA\%\textbackslash pystarlight\textbackslash config.toml}. Without Qt, \gui{Settings} opens it in Notepad.
+  \item \textbf{Create it:} the editor makes the file at the first \gui{Save}, holding only what you changed.
+    \cmd{uv run pystarlight config init --here} instead writes a full copy of the template as
+    \file{pystarlight.toml} in the PyStarLight folder.
   \item \textbf{Show it:} \cmd{uv run pystarlight config show} prints it with the secrets masked;
     \cmd{pystarlight config path} says which file is used.
   \item Every key you leave out keeps its default from the template, which has a comment on every
     key:\\ \file{src/pystarlight/config\_template.toml}.
 \end{itemize}
+
+\section{The settings editor}
+\label{sec:settings}
+
+\shot{settings_editor.jpg}{The settings editor (\cmd{pystarlight settings}): sections on the left; every key with its
+  help text. Keys set to something else than the default are marked \sym{\textbullet}, with the default below and
+  \gui{\symbolfont ↺} to go back to it.}{fig:settings}
+
+\begin{itemize}
+  \item \textbf{Sections} on the left, as in the file. A section whose keys you changed is bold, with the number of
+    changes. \gui{All settings} lists every key.
+  \item \textbf{Each key} gets a field that suits it: a check box, a number, text, a drop-down where the template names
+    the choices (you may still type another value), \gui{…} to browse for a file or folder. Lists such as
+    \key{[display] levels} are written as in the file: \cmd{"auto"} or \cmd{[3700, 4600]}. A number that is not one is
+    framed red and not taken.
+  \item \textbf{The help text} under each key is the template's comment for it, so it always matches the version you
+    run. \gui{Help text} hides it for a compact list.
+  \item \textbf{Defaults:} a key you never set shows the template's value. Change it and it is written into your file,
+    marked \sym{\textbullet} with the default below; \gui{\symbolfont ↺} takes it out of the file again, back to the
+    default. \gui{Changed only} lists just your changes.
+  \item \textbf{Search} (\key{Ctrl+F}) looks through the names and the help texts of all sections.
+  \item \textbf{Secrets} such as \key{api\_key} and \key{token} show as dots until \gui{Show}.
+  \item \textbf{The \tab{Text} tab} is the file itself, for anything the form does not cover. Text that is not valid
+    TOML is refused when you leave the tab or save.
+  \item \textbf{Save} (\key{Ctrl+S}) keeps your comments and the order of the file, and its permissions. The first
+    save of a session keeps the file as it was in \file{pystarlight.toml.bak} (git-ignored, as private as the file
+    itself). Has another program changed the file meanwhile (the camera's \gui{Station \& equipment} dialog), the
+    editor asks before overwriting it. \gui{Reload} reads the file again. A * in the window title means changes not saved yet; closing then asks first.
+\end{itemize}
+
+\begin{note}[Other settings files]
+  \cmd{pystarlight settings FILE} edits another config. The editor itself is general:
+  \mbox{\cmd{python -m pystarlight.confedit}} \cmd{FILE [-{}-template DEFAULTS]} opens any TOML file, and also a Python settings file
+  such as PySyzygos' \file{pysyzygos\_config.py}. Such a file is read, never run: its plain values
+  (\cmd{days = 20}) can be edited, values it computes are shown read-only (\gui{Computed}).
+\end{note}
 
 \section{What to set once}
 
@@ -94,4 +133,5 @@ key & what \\
 
 \begin{caution}[Keep it private]
   The file holds your API key and personal data. Do not copy it into shared folders or send it along with recordings.
+  The same goes for its backup \file{pystarlight.toml.bak}.
 \end{caution}

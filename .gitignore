@@ -32,6 +32,9 @@ OTEVideo
 
 # Private, active config (template: src/pystarlight/config_template.toml)
 pystarlight.toml
+# the settings editor's backup and temp file (pystarlight.toml.bak holds the API key)
+*.toml.bak
+*.toml.tmp
 
 # Local observation data sets
 CZ-Data

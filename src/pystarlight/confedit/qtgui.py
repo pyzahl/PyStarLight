@@ -378,7 +378,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
         changed = {}
         for r in self.rows:
             if r.changed:
-                for n in range(len(r.section) + 1):
+                for n in range(min(1, len(r.section)), len(r.section) + 1):   # () only its own
                     changed[r.section[:n]] = changed.get(r.section[:n], 0) + 1
         for path, it in self.tree_items.items():
             f = it.font(0)
