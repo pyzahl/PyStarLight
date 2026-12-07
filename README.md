@@ -678,7 +678,7 @@ checks) track together:
   compared with simulated noise of the same scatter, frame-to-frame correlation, length and search;
   kept as one D/R event (fitted on a window around it) when noise reaches it less often than
   `step_single_fap` (0.01). Status line, `event.json` (`step_fit.single_event`) and the log say so.
-- **steps that look like clouds** (`[analysis] step_cloud_check`, on). Thin clouds drifting over
+- **steps that look like clouds** (`[analysis] step_cloud_check`, off by default: turn it on for a night with patchy clouds). Thin clouds drifting over
   the field dim each star at its own time, which the references' ensemble cannot remove: the
   target's curve shows waves, and the step fit may take their edges for D and R (Menoetius
   2026-01-04: three false steps of 24-34 % in the first minute). Each step is tested: **sharp?** (a

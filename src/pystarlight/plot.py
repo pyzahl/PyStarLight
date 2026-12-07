@@ -27,6 +27,7 @@ APERTURE_COLORS = {'red': '#d62728', 'green': '#2ca02c', 'yellow': '#e6b800', 'w
 ROLE_COLORS = {'target': 'red', 'reference': 'yellow', 'check': 'green', 'sky': 'cyan'}
 
 
+STAR_COLORS = ('#1f4e9e', '#c4560c', '#2e7d32')     # star 1, 2, 3 labels (doublestar)
 TARGET_COLOR = APERTURE_COLORS['red']
 # references etc. in plots: matplotlib's cycle without its red (red is the target's)
 OTHER_COLORS = [c for c in plt.rcParams['axes.prop_cycle'].by_key()['color'] if c != '#d62728']
@@ -242,6 +243,11 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
         ax.plot([x, x], [m1, m2], '-', color=color, lw=1.6, zorder=4)
         ax.errorbar(x, (m1 + m2) / 2, xerr=tr.sigma, fmt='o', ms=3, color=color, ecolor=color,
                     elinewidth=1.4, capsize=4, capthick=1.4, zorder=5)
+        if fit.stars is not None:       # D1 / R2 ... beside the step, star 2 in another colour
+            ax.annotate(fit.label(i), (x, (m1 + m2) / 2), xytext=(-4 if tr.kind == 'D' else 4, 0),
+                        textcoords='offset points', ha='right' if tr.kind == 'D' else 'left', va='center',
+                        fontsize=8, fontweight='bold', zorder=6,
+                        color=STAR_COLORS[(fit.stars.star[i] - 1) % len(STAR_COLORS)])
     for k, r in enumerate(getattr(fit, 'rejected', None) or []):   # steps left out as clouds
         ax.axvline(r['time'] - t0, color='0.55', ls='--', lw=1.0, zorder=2,
                    label='left out (clouds?)' if k == 0 else None)
@@ -264,8 +270,22 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
 
 
 def event_lines(fit, m0: float = 0.0, band: str = '') -> list:
-    """One _event_text line per transition of a steps.StepFit."""
-    return [_event_text(fit, i, m0, band) for i in range(len(fit.transitions))]
+    """One _event_text line per transition of a steps.StepFit, and with a star labelling
+    (doublestar) a line on it."""
+    lines = [_event_text(fit, i, m0, band) for i in range(len(fit.transitions))]
+    if fit.stars is not None:
+        lines.append(star_line(fit.stars))
+    return lines
+
+
+def star_line(lab) -> str:
+    """'stars: D1 D2 R1 R2 (auto, 97 %), star 1 62 % / star 2 38 % of the light; ambiguous ...'."""
+    tot = lab.baseline if lab.baseline > 0 else 1.0
+    shares = ' / '.join(f'star {k + 1} {100 * s / tot:.0f} %' for k, s in enumerate(lab.shares))
+    prob = '' if lab.source == 'user' else f', {100 * lab.probability:.0f} %'
+    alt = f"; or {lab.alternatives[0]['order']} {100 * lab.alternatives[0]['probability']:.0f} %" \
+        if lab.ambiguous and lab.alternatives else ''
+    return f'stars: {lab.order} ({lab.source}{prob}), {shares} of the light{alt}'
 
 
 def rejected_lines(fit) -> list:
@@ -285,7 +305,8 @@ def _event_text(fit, i, m0: float = 0.0, band: str = '') -> str:
     level at zero flux as its 3 sigma limit ('drop ≥98 % = ≥4.21 mag to G >15.53')."""
     tr = fit.transitions[i]
     drop, dm, level = _change_cells(fit, i, m0, band)
-    return (f"{tr.kind} {hms(tr.time)} UTC \u00b1 {tr.sigma:.3f} s, {'drop' if tr.kind == 'D' else 'rise'} "
+    change = 'drop' if tr.kind == 'D' else 'rise'
+    return (f"{fit.label(i)} {hms(tr.time)} UTC \u00b1 {tr.sigma:.3f} s, {change} "
             f'{drop} = {dm} mag to {level}, DNR {_dnr(fit, i)}')
 
 
@@ -323,7 +344,7 @@ def stepzoom(ax, lc, fit, k: int, color: str = 'k', data_color: str = TARGET_COL
     ax.errorbar(xm, (tr.before + tr.after) / 2 / top, xerr=tr.sigma, fmt='o', ms=3, color=color,
                 elinewidth=1.4, capsize=4, capthick=1.4, zorder=5)
     ax.set_xlim(xm - half, xm + half)
-    ax.set_title(f'{tr.kind} {hms(tr.time)} UTC\n\u00b1 {tr.sigma:.3f} s', fontsize=8)
+    ax.set_title(f'{fit.label(k)} {hms(tr.time)} UTC\n\u00b1 {tr.sigma:.3f} s', fontsize=8)
     ax.set_xlabel('Time in s')
     if k == 0:
         ax.set_ylabel('Relative flux')
@@ -361,7 +382,7 @@ def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, fram
     ax.plot(tf - t0, dfit.curve(tf) / top, '-', color=DIFFRACTION_COLOR, lw=1.3, label='diffraction fit')
     ax.set_xlim(first - pad - t0, last + pad - t0)
     ax.set_ylabel('Relative flux')
-    ax.set_xlabel('Time in s')
+    _time_axis(ax, lc, seconds(lc))     # 'Mid-exposure time from <date> <start> UTC in s', as the summary
     _legend(ax, fontsize=7)
     if title:
         ax.set_title(title, fontsize=9)

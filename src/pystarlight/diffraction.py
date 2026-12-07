@@ -455,8 +455,9 @@ def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | Non
     """The diffraction fit of the main event of a steps.StepFit (first D to last R), on its data
     (stepfit.t, .y) within pad_frames of the event, started from its levels and times.
     exposure: default the frame interval (as the step fit assumes). double: True / False / 'auto'
-    (two D and two R steps). For a double star the steps are paired into components by the light
-    each one takes away / brings back."""
+    (two D and two R steps, or two stars in stepfit.stars). For a double star the steps are paired
+    into components as stepfit.stars (doublestar.label) says, else by the light each one takes away
+    / brings back (first two D, last two R). Component 1 = star 1, the first to disappear."""
     tr = stepfit.transitions
     ds = [x for x in tr if x.kind == 'D']
     rs = [x for x in tr if x.kind == 'R']
@@ -469,9 +470,17 @@ def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | Non
     t, y = t[sel], y[sel]
     base = max(ds[0].before, rs[-1].after)
     bottom = min(min(x.after for x in ds), min(x.before for x in rs))
+    lab = getattr(stepfit, 'stars', None)       # doublestar.Labelling: the steps' stars known
     if double == 'auto':
-        double = len(ds) >= 2 and len(rs) >= 2
-    if double:
+        double = lab.n_stars >= 2 if lab is not None else len(ds) >= 2 and len(rs) >= 2
+    if double and lab is not None and lab.n_stars >= 2:
+        first = {}
+        for d, r, star in lab.events():         # each star's first occultation
+            first.setdefault(star, (tr[d].time, tr[r].time))
+        events = [first[1], first[2]]
+        f0 = lab.shares[0] / (lab.shares[0] + lab.shares[1])
+        initial = (base, bottom, events, min(max(f0, 0.05), 0.95))
+    elif double:
         d1, d2, r1, r2 = ds[0], ds[1], rs[-2], rs[-1]
         span = (base - bottom) or 1.0
         f_d1 = (d1.before - d1.after) / span           # light lost at the first D

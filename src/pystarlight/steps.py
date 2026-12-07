@@ -25,7 +25,7 @@ problem) with a piecewise-constant model:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import numpy as np
@@ -95,6 +95,7 @@ class StepFit:
     rows: Optional[np.ndarray] = None   # the caller's row number of each fitted row (t, y)
     params: dict = field(default_factory=dict)     # fit_steps' settings, for refit_without
     rejected: list = field(default_factory=list)   # steps left out afterwards (clouds.check_steps): dicts
+    stars: Optional[object] = None  # doublestar.Labelling: which star each transition belongs to (D1, R2 ...)
 
     def model(self, t: np.ndarray | None = None) -> np.ndarray:
         """Flux of the step model at the times t (default: the fitted rows), steps sharp."""
@@ -104,15 +105,20 @@ class StepFit:
             y[t >= tr.time] = lev.value
         return y
 
+    def label(self, i: int) -> str:
+        """Transition i's name: 'D' / 'R', or 'D1', 'R2' ... with a star labelling (doublestar)."""
+        lab = self.stars
+        return lab.labels[i] if lab is not None and i < len(lab.labels) else self.transitions[i].kind
+
     def describe(self, t0: float = 0.0, fmt=None) -> str:
         """'D at 12.345 +- 0.021 s (drop 98 %, 25 sigma); R at ...' or 'no transition'.
         t0 is added to the times; fmt(t) formats them (e.g. as UTC)."""
         if not self.transitions:
             return 'no transition'
         fmt = fmt or (lambda s: f'{s:.3f} s')
-        return '; '.join(f'{tr.kind} at {fmt(tr.time + t0)} ± {tr.sigma:.3f} s '
+        return '; '.join(f'{self.label(i)} at {fmt(tr.time + t0)} ± {tr.sigma:.3f} s '
                          f'(change {100 * tr.drop:.0f} %, {tr.significance:.0f} sigma)'
-                         for tr in self.transitions)
+                         for i, tr in enumerate(self.transitions))
 
 
 def _noise(y: np.ndarray) -> float:
@@ -287,6 +293,29 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
     return _finish(fit, cps)
 
 
+def _core(yy: np.ndarray, lev: Level, start: bool, stop: bool) -> tuple[float, float, int]:
+    """(mean, robust scatter (NaN under 3 rows), rows) of a level without its first row (start: a step
+    before it) and last row (stop: a step after it), which a step may fall in; the whole level when
+    fewer than 2 rows would remain."""
+    a, b = lev.start + int(start), lev.stop - int(stop)
+    if b - a < 2:
+        a, b = lev.start, lev.stop
+    s = yy[a:b]
+    scatter = MAD * float(np.median(np.abs(s - np.median(s)))) if s.size > 2 else float('nan')
+    return float(s.mean()), scatter, int(s.size)
+
+
+def _plateau(yy: np.ndarray, lev: Level, a: float, b: float, sigma: float) -> bool:
+    """A short level between its neighbours a and b is a level of its own (a double star's second
+    step a few frames after the first) and no partial frame: one sharp step leaves at most one frame
+    in between, here at least two frames lie more than 3 sigma from both neighbours, and they are
+    flat (spread under half the step from a to b; a slow ramp spreads over it)."""
+    lo, hi = min(a, b), max(a, b)
+    seg = yy[lev.start:lev.stop]
+    between = seg[(seg > lo + 3 * sigma) & (seg < hi - 3 * sigma)]
+    return between.size >= 2 and float(np.ptp(between)) < 0.5 * (hi - lo)
+
+
 def _finish(fit: StepFit, cps: list) -> StepFit:
     """Levels, pruning (flashes, partial frames, min_drop, min_significance) and the transitions'
     timing for the change points cps (indices into fit.t / fit.y)."""
@@ -310,6 +339,12 @@ def _finish(fit: StepFit, cps: list) -> StepFit:
             lev.error = lev.scatter * math.sqrt(_ar1_factor(phi, lev.n) / lev.n)
         # significance only: a short level's own scatter (inside one wander) is no noise measure
         zerr = [max(lev.scatter, floor) * math.sqrt(_ar1_factor(phi, lev.n) / lev.n) for lev in levels]
+        # the steps' significance from the levels' cores: a frame a step falls in (part of both levels)
+        # lifts a short level's scatter, so a double star's second step 3-4 frames on was dropped
+        cores = [_core(yy, lev, i > 0, i < len(levels) - 1) for i, lev in enumerate(levels)]
+        cval = [c[0] for c in cores]
+        cerr = [max(c[1] if np.isfinite(c[1]) else floor, floor) * math.sqrt(_ar1_factor(phi, c[2]) / c[2])
+                for c in cores]
         if dips_only:
             # a flash returns to where it came from: its neighbours differ less than it rises above
             # them. A clear stretch between a cloud level and an occultation's bottom is no flash
@@ -323,11 +358,11 @@ def _finish(fit: StepFit, cps: list) -> StepFit:
                 i = max(bump, key=lambda j: levels[j].value)
                 del cps[i - 1:i + 1]
                 continue
-        z = [abs(levels[i].value - levels[i + 1].value) / math.hypot(zerr[i], zerr[i + 1])
-             for i in range(len(cps))]
+        z = [abs(cval[i] - cval[i + 1]) / math.hypot(cerr[i], cerr[i + 1]) for i in range(len(cps))]
         mid = [i for i in range(1, len(levels) - 1) if levels[i].n <= 2 * min_len
                and min(levels[i - 1].value, levels[i + 1].value) < levels[i].value
-               < max(levels[i - 1].value, levels[i + 1].value)]
+               < max(levels[i - 1].value, levels[i + 1].value)
+               and not _plateau(yy, levels[i], levels[i - 1].value, levels[i + 1].value, sigma)]
         if mid:                         # a frame or two part way through a step: not a level of its own
             i = mid[0]                  # join it to the nearer neighbour; _timing models the partial frames
             near = abs(levels[i].value - levels[i - 1].value) < abs(levels[i].value - levels[i + 1].value)
@@ -343,7 +378,9 @@ def _finish(fit: StepFit, cps: list) -> StepFit:
         cps.pop(int(np.argmin(z)))
     fit.transitions = []
     for i, k in enumerate(cps):
-        a, b = levels[i], levels[i + 1]
+        # timed between the levels' cores: in a level of a few frames the rows a step falls in
+        # pull the mean towards the neighbour, and the step would be timed to that shallower level
+        a, b = (replace(levels[j], value=cval[j]) for j in (i, i + 1))
         tau, lo, hi, mc = _timing(tt, yy, fit.dt, a, b, k, a.scatter, b.scatter)
         fit.transitions.append(Transition(int(rows[k]), tau, max((hi - lo) / 2, mc), lo, hi,
                                           a.value, b.value, z[i], mc))
@@ -371,7 +408,8 @@ def ramp(fit: StepFit, i: int, allowed_s: float = 0.0, window: int = 80) -> tupl
     ramp from one level to the other (both free) of each width in RAMP_WIDTHS frames, centre free near
     the step; delta chi^2 = best fit with a width <= max(allowed_s, 1 frame) minus best of all, in
     units of the point-to-point noise. Neighbouring transitions of the same kind (a staircase: the
-    step fit cuts a slow ramp into several steps) are judged together. An occultation is sharp (a
+    step fit cuts a slow ramp into several steps) are judged together, against the ramp and against
+    the staircase of their own sharp steps (a double star: D1, a plateau, D2). An occultation is sharp (a
     frame, or the Fresnel scale plus the star's size); a cloud's edge takes seconds (Menoetius
     2026-01-04: 5-8 s ramps, delta chi^2 up to 19; the occultation's D and R: 1 frame, 0)."""
     trs = fit.transitions
@@ -404,7 +442,22 @@ def ramp(fit: StepFit, i: int, allowed_s: float = 0.0, window: int = 80) -> tupl
                 best_all, best_w = r, w
             if w <= allowed and r < best_ok:
                 best_ok = r
+    if j1 > j0:                         # a staircase: its own sharp steps (a double star) count as sharp
+        best_ok = min(best_ok, _staircase_rss(fit, a, b, [trs[j].time for j in range(j0, j1 + 1)]))
+        best_all = min(best_all, best_ok)
     return float(best_w * fit.dt), float((best_ok - best_all) / fit.noise ** 2)
+
+
+def _staircase_rss(fit: StepFit, a: int, b: int, times: list) -> float:
+    """Residual sum of squares of rows a..b-1 fitted with sharp steps at `times` and free levels,
+    each row the exposure-weighted mix of the levels it spans (partial frames)."""
+    t = fit.t[a:b]
+    edges = [-np.inf, *times, np.inf]
+    lo, hi = t - fit.dt / 2, t + fit.dt / 2
+    A = np.column_stack([np.clip(np.minimum(hi, e1) - np.maximum(lo, e0), 0, None) / fit.dt
+                         for e0, e1 in zip(edges[:-1], edges[1:])])
+    p, *_ = np.linalg.lstsq(A, fit.y[a:b], rcond=None)
+    return float(np.sum((A @ p - fit.y[a:b]) ** 2))
 
 
 RAMP_WIDTHS = (1, 2, 3, 5, 8, 12, 20, 30, 50, 80)
@@ -574,22 +627,26 @@ def main_event(events: list) -> int:
     """Index of the main event among event_report's events (dicts): the deepest drop, then the
     larger DNR; -1 for none. Not simply the first: under clouds a shallow dip of the
     normalisation can come before the occultation (Menoetius 2026-01-04: 37 % at DNR 1.5 before
-    the 94 % event)."""
+    the 94 % event). With star labels (doublestar) among the brightest star's events only."""
     if not events:
         return -1
+    stars = [e.get('star') for e in events if e.get('star') is not None]
+    pool = [i for i, e in enumerate(events) if not stars or e.get('star') == min(stars)]
 
     def key(i):
         e = events[i]
         return (e.get('drop_fraction') if e.get('drop_fraction') is not None else -1.0,
                 e.get('dnr') if e.get('dnr') is not None else -1.0)
-    return max(range(len(events)), key=key)
+    return max(pool, key=key)
 
 
 def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') -> dict:
     """The step fit as plain data (JSON): levels with flux and magnitude on m0 - 2.5 log10(flux)
     (band, e.g. 'G'), transitions with UTC (fit times are seconds since midnight of `date`,
     YYYY-MM-DD), errors, and the D/R pairs nested from the inside out (D2 R1 inner, D1 R2
-    outer) with their durations."""
+    outer) with their durations. With a star labelling (fit.stars, doublestar.label) the pairs are
+    each star's own D and R instead ('star', 'D_label', 'R_label', the star's share of the baseline),
+    every transition carries its 'label' and 'star_labels' the labelling."""
     from datetime import datetime, timedelta
 
     def utc(s):
@@ -619,7 +676,7 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
     for i, tr in enumerate(fit.transitions):
         a, b, dm, frac, limit = change_mag(fit, i, m0)
         transitions.append({
-            'kind': tr.kind, 'utc': utc(tr.time), 'seconds_of_day': num(tr.time, 4),
+            'kind': tr.kind, 'label': fit.label(i), 'utc': utc(tr.time), 'seconds_of_day': num(tr.time, 4),
             'sigma_s': num(tr.sigma, 4), 'sigma_mc_s': num(tr.sigma_mc, 4),
             'chi2_plus_1_interval_s': [num(tr.lo - tr.time, 4), num(tr.hi - tr.time, 4)],
             'first_row_after': tr.index, 'flux_before': num(tr.before), 'flux_after': num(tr.after),
@@ -627,28 +684,41 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
             'dnr': num(dnr(fit, i), 1),
             'mag_before': num(a, 4), 'mag_after': num(b, 4),
             'significance_sigma': num(tr.significance, 1)})
-    pairs, open_d = [], []
-    for k, tr in enumerate(fit.transitions):
-        if tr.kind == 'D':
-            open_d.append(k)
-        elif open_d:
-            d = open_d.pop()
-            dd, rr = fit.transitions[d], tr
-            dp = depth(fit, d, k, m0)
-            pairs.append({'D': d, 'R': k, 'D_utc': utc(dd.time), 'R_utc': utc(rr.time),
-                          'mid_utc': utc((dd.time + rr.time) / 2),
-                          'duration_s': num(rr.time - dd.time, 4),
-                          'duration_sigma_s': num(math.hypot(dd.sigma, rr.sigma), 4),
-                          'drop_fraction': num(dp['drop_fraction'], 4), 'delta_mag': num(dp['delta_mag'], 3),
-                          'delta_mag_error': num(dp['delta_mag_error'], 3),
-                          'baseline_mag': num(dp['baseline_mag'], 3),
-                          'baseline_mag_error': num(dp['baseline_mag_error'], 3),
-                          'bottom_mag': num(dp['bottom_mag'], 3), 'depth_is_limit': dp['limit'],
-                          'dnr': num(dp['dnr'], 1)})
+    lab = fit.stars
+    if lab is not None:
+        matched = lab.events()
+    else:
+        matched, open_d = [], []
+        for k, tr in enumerate(fit.transitions):
+            if tr.kind == 'D':
+                open_d.append(k)
+            elif open_d:
+                matched.append((open_d.pop(), k, None))
+    pairs = []
+    for d, k, star in matched:
+        dd, rr = fit.transitions[d], fit.transitions[k]
+        dp = depth(fit, d, k, m0)
+        pairs.append({'D': d, 'R': k, 'D_utc': utc(dd.time), 'R_utc': utc(rr.time),
+                      'mid_utc': utc((dd.time + rr.time) / 2),
+                      'duration_s': num(rr.time - dd.time, 4),
+                      'duration_sigma_s': num(math.hypot(dd.sigma, rr.sigma), 4),
+                      'drop_fraction': num(dp['drop_fraction'], 4), 'delta_mag': num(dp['delta_mag'], 3),
+                      'delta_mag_error': num(dp['delta_mag_error'], 3),
+                      'baseline_mag': num(dp['baseline_mag'], 3),
+                      'baseline_mag_error': num(dp['baseline_mag_error'], 3),
+                      'bottom_mag': num(dp['bottom_mag'], 3), 'depth_is_limit': dp['limit'],
+                      'dnr': num(dp['dnr'], 1)})
+        if star is not None:
+            share = lab.shares[star - 1] / lab.baseline if lab.baseline > 0 else float('nan')
+            pairs[-1].update({'star': star, 'D_label': lab.labels[d], 'R_label': lab.labels[k],
+                              'star_share_of_baseline': num(share, 4),
+                              'star_delta_mag': num(-2.5 * math.log10(1 - share), 3)
+                              if 0 < share < 1 else None})
     return {'band': band, 'm0': num(m0, 4), 'frame_interval_s': num(fit.dt, 6),
             'noise_flux': num(fit.noise), 'rows_fitted': int(fit.t.size),
             'searched_start_utc': utc(edges[0]), 'searched_end_utc': utc(edges[-1]),
             'levels': levels, 'transitions': transitions, 'events': sorted(pairs, key=lambda p: p['D']),
+            **({'star_labels': lab.as_dict()} if lab is not None else {}),
             **({'single_event': fit.single} if getattr(fit, 'single', None) else {}),
             **({'rejected_steps': [{
                 'kind': r['kind'], 'utc': utc(r['time']), 'seconds_of_day': num(r['time'], 4),

@@ -3082,6 +3082,7 @@ class Viewer:
                 s = one.single
                 print(f"single-event search: z {s['z']:.1f}, false-alarm probability {s['fap']:.3f} "
                       f"({s['simulations']} AR(1) simulations), {s['width']} rows")
+        self._label_stars(fit)
         label = f'{band} in mag' if calibrated else '\u0394mag to the references in mag'
         return mags, label, (fit, m0)
 
@@ -3110,10 +3111,44 @@ class Viewer:
             return signals
         return {n: np.asarray(v, dtype=float) / factors[n] for n, v in signals.items()}
 
+    @property
+    def double_file(self) -> Path:
+        """<movie>.double.json: hints on a double star and the D / R order by hand (doublestar)."""
+        return self.path.with_name(self.path.stem + '.double.json')
+
+    def _label_stars(self, fit):
+        """Which star each step belongs to (doublestar.label -> fit.stars, D1 / R2 ... in figures,
+        event.json, the JSON report's secondStar): when the fit has more than one D or R, or
+        <movie>.double.json gives hints or the order by hand. A plain D and R stays D / R."""
+        from . import doublestar
+        kinds = [tr.kind for tr in fit.transitions]
+        hints = None
+        try:
+            hints = doublestar.load_hints(self.double_file)
+        except (OSError, ValueError) as e:
+            self.say_job(f'{self.double_file.name}: {e}')
+        if hints is None and kinds.count('D') < 2 and kinds.count('R') < 2:
+            return
+        try:
+            fit.stars = doublestar.label(fit, hints)
+        except ValueError as e:                 # an order by hand that does not fit the steps
+            self.say_job(f'{self.double_file.name}: {e}')
+            fit.stars = doublestar.label(fit, None) if len(kinds) > 2 else None
+        lab = fit.stars
+        if lab is not None and not lab.consistent and lab.source != 'user':
+            fit.stars = None                    # plain D / R as before, the reason said
+            msg = 'stars: ' + '; '.join(lab.notes)
+            print(msg)
+            self.say_job(msg)
+        elif lab is not None:
+            msg = plot.star_line(lab) + ''.join(f'; {n}' for n in lab.notes)
+            print(msg)
+            self.say_job(msg)
+
     def _check_steps(self, fit, t, signals, refs, window):
         """[analysis] step_cloud_check: the steps that look like clouds left out (clouds.check_steps)."""
         a = self.cfg['analysis']
-        if not a.get('step_cloud_check', True) or not fit.transitions:
+        if not a.get('step_cloud_check', False) or not fit.transitions:
             return fit
         from . import clouds
         fit = clouds.check_steps(fit, t, signals, refs, window=window,

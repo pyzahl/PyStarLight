@@ -203,8 +203,9 @@ step_min_drop_predicted = 0.5   # with a PySyzygos prediction: at least this fra
 # step_max_ramp_s and clearly better fitted so), no larger than the steps the clouds make in the
 # references (each over the others) within step_cloud_window_s, or under clouds (the references below
 # step_cloudy_below of their clear level) with a DNR below step_cloudy_min_dnr and a change below
-# step_cloudy_min_drop (a fraction: 0.5 = 50 %).
-step_cloud_check = true
+# step_cloudy_min_drop (a fraction: 0.5 = 50 %). Off by default: under clear sky it can only take real
+# steps away; turn it on for a night with patchy clouds.
+step_cloud_check = false
 step_max_ramp_s = 1.0      # raise it for slow, gradual events (large star, slow shadow)
 step_cloud_window_s = 60.0
 step_cloudy_below = 0.8

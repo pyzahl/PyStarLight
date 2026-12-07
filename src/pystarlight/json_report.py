@@ -197,7 +197,7 @@ def build(event: dict, lc_info: dict | None = None, time_source_default: str = '
     def edge(t, i):
         t = _utc(t)
         return None if t is None else {'timeUtc': iso(t - shift), 'errorSeconds': sigma(i)}
-    out_events = [{'secondStar': False, 'd': edge(e.get('D_utc'), e.get('D')),
+    out_events = [{'secondStar': e.get('star') == 2, 'd': edge(e.get('D_utc'), e.get('D')),
                    'r': edge(e.get('R_utc'), e.get('R')), 'snr': _num(e.get('dnr'))} for e in events]
     first_d = _utc(events[0].get('D_utc')) - shift if events and _utc(events[0].get('D_utc')) else None
     date = first_d.strftime('%Y-%m-%d') if first_d else (rec.get('date') or None)

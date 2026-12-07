@@ -6,7 +6,7 @@ references' ensemble then leaves waves in the target's curve, and the step fit m
 of such a wave for a D or R (Menoetius 2026-01-04, CZ-Data: three false steps of 24-34 % in the
 first minute, DNR 1-2, under up to 70 % extinction; the occultation: 95 %, DNR 3 and 7).
 
-check_steps (on by default, [analysis] step_cloud_check) tests every step of the target's fit:
+check_steps (off by default; [analysis] step_cloud_check = true) tests every step of the target's fit:
 
 1. sharpness (steps.ramp): an occultation is sharp to a frame (or the Fresnel scale plus the
    star's size, step_max_ramp_s); a step clearly better fitted as a ramp of seconds is a cloud;

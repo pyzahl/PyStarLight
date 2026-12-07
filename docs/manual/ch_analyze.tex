@@ -167,7 +167,7 @@ diffr: off / auto / on & the diffraction-aware fit after the step fit: Fresnel d
     you expect. With a PySyzygos prediction, a step must also reach half the predicted drop.
   \item[Steps that look like clouds] Thin clouds drifting over the field dim each star at its own time; the
     references cannot remove that, and the target's curve shows slow waves. \key{[analysis] step\_cloud\_check}
-    (on) tests every step: a real D or R is \textbf{sharp} (within a frame; a ramp of seconds is a cloud's edge,
+    (off by default; turn it on for a night with patchy clouds) tests every step: a real D or R is \textbf{sharp} (within a frame; a ramp of seconds is a cloud's edge,
     \key{step\_max\_ramp\_s}), \textbf{larger than the steps the clouds make in the references} (each divided by
     the others), and \textbf{under clouds} at least 50\,\% deep or with a DNR of 2.5. A step that fails is left out,
     drawn as a grey dashed line, and listed under the figure with the reason.
