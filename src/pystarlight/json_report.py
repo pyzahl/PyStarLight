@@ -13,8 +13,9 @@ Filled here, from `<movie>.event.json` (the viewer's record) and a few facts of 
 
     reportData   formatVersion, result, event.date, events[] (d / r timeUtc final: mid-exposure,
                  a known camera delay subtracted unless the time stamps contain it; errorSeconds
-                 the step fit's 1 sigma, at least 0.001; snr = DNR; secondStar false: the step
-                 fit cannot tell), timing (method VideoFrameAnalysis, source / device from the
+                 the step fit's 1 sigma, at least 0.001; snr = DNR; secondStar: the event is
+                 star 2's in the step fit's star labelling (doublestar: stars numbered in time,
+                 star 1's event first), else false), timing (method VideoFrameAnalysis, source / device from the
                  recording's time source), and only when the recording's metadata has them:
                  asteroid, star (OBJNAME / TARGET-STAR), observers, site, telescope.apertureCm
     optionalData generator (always), equipment, timing, recording, lightCurve, pyStarLight (own)
