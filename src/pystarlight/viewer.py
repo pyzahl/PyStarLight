@@ -253,6 +253,7 @@ TOP_Y, TOP_H = 0.958, 0.032
 TOP_BAR = {
     'star': [0.07, TOP_Y, 0.17, TOP_H], 'Set target': [0.245, TOP_Y, 0.065, TOP_H],
     'Auto ap': [0.315, TOP_Y, 0.05, TOP_H], 'T-solve': [0.37, TOP_Y, 0.05, TOP_H],
+    'Stack': [0.425, TOP_Y, 0.045, TOP_H],
     'rename': [0.48, TOP_Y, 0.14, TOP_H],                       # shown while renaming (n)
     'phot': [0.64, TOP_Y, 0.075, TOP_H], 'tgt phot': [0.72, TOP_Y, 0.075, TOP_H],
     '1-event': [0.80, TOP_Y, 0.065, TOP_H], 'diffr': [0.87, TOP_Y, 0.065, TOP_H],
@@ -367,6 +368,8 @@ class Viewer:
 
         frame = self.movie.read(0)
         self.image = frame.image
+        self._field = plot.field(frame.image)          # without an OSD band and the edges
+        self._peak = self._movie_peak(frame.image)     # the levels slider's top end
         self.movie.close()
         self.jump = self.frames_per(10.0)
         # display: levels (auto = zscale, or manual), optional auto per frame, display gamma
@@ -375,7 +378,7 @@ class Viewer:
         self.levels_auto = not isinstance(dc.get('levels', 'auto'), list)
         self.per_frame = bool(dc.get('per_frame', False))
         self.show_names = bool(dc.get('star_names', True))     # star names on the image (N)
-        self.lo, self.hi = (plot.zscale(frame.image) if self.levels_auto
+        self.lo, self.hi = (self._zscale(frame.image) if self.levels_auto
                             else (float(dc['levels'][0]), float(dc['levels'][1])))
         self.im = self.ax.imshow(frame.image, cmap='gray', interpolation='nearest',
                                  norm=PowerNorm(self.gamma, self.lo, self.hi, clip=True))
@@ -383,9 +386,14 @@ class Viewer:
 
         vmin, vmax = self._useful_range(frame.image, self.lo, self.hi)
         self._setting_levels = False
+        self._lev_range, self._lev_base = (vmin, vmax), vmin - 1.0
+        # log scale ("mag"): slider units u = log10(level - base), base just below the field's darkest
+        # pixels; the sky and faint stars get most of the length, the knobs stay apart on a faint movie
         self.levels = RangeSlider(self.fig.add_axes([0.12, 0.185, 0.36, 0.022]), 'levels',
-                                  vmin, vmax, valinit=(self.lo, self.hi), valfmt='%.0f')
+                                  0.0, self._to_u(vmax), valinit=(self._to_u(self.lo), self._to_u(self.hi)),
+                                  valfmt='%.3f')
         self.levels.on_changed(self._on_levels)
+        self._levels_text()
         self.gamma_slider = Slider(self.fig.add_axes([0.12, 0.152, 0.36, 0.022]), 'gamma', 0.2, 3.0,
                                    valinit=self.gamma, valfmt='%.2f')
         self.gamma_slider.on_changed(self._on_gamma)
@@ -428,11 +436,11 @@ class Viewer:
         self._play_timer.add_callback(self.playback_step)
         buttons = [('Open', lambda e: self.open_other(), 0.065),
                    ('|<', lambda e: self.go(0), 0.065),
-                   ('-10 s', lambda e: self.go(self.index - self.jump), 0.065),
-                   ('<', lambda e: self.go(self.index - 1), 0.065),
+                   ('-10 s', lambda e: self.step(-self.jump), 0.065),
+                   ('<', lambda e: self.step(-1), 0.065),
                    ('Play', lambda e: self.toggle_playback(), 0.075),
-                   ('>', lambda e: self.go(self.index + 1), 0.065),
-                   ('+10 s', lambda e: self.go(self.index + self.jump), 0.065),
+                   ('>', lambda e: self.step(1), 0.065),
+                   ('+10 s', lambda e: self.step(self.jump), 0.065),
                    ('>|', lambda e: self.go(self.n - 1), 0.065),
                    ('Run', lambda e: self.run(), 0.065),
                    ('Send', lambda e: self.send_event(), 0.065),
@@ -476,6 +484,11 @@ class Viewer:
         self._tsolve_ax = self.fig.add_axes(TOP_BAR['T-solve'])
         self._tsolve_button = Button(self._tsolve_ax, 'T-solve')
         self._tsolve_button.on_clicked(lambda e: self.solve_from_target())
+        # Stack: a registered stack of [display] stack_frames frames from the one shown, as frame -1
+        self._view_stack_button = Button(self.fig.add_axes(TOP_BAR['Stack']), 'Stack')
+        self._view_stack_button.on_clicked(lambda e: self.make_view_stack())
+        self.view_stack = None        # SimpleNamespace(image, start, frames, method) once stacked
+        self.on_stack = False         # frame -1 shown
         self.marker = None            # the star entered: wcs.identify.find_star dict
         self._marker_artists = []
         self._solved_stack = None     # (wcs, median stack of the solved frames) for the drift
@@ -643,8 +656,18 @@ class Viewer:
         return AnchoredOffsetbox(loc='upper left', child=content, pad=0, borderpad=0, frameon=False,
                                  bbox_to_anchor=(0.855, 0.94), bbox_transform=self.fig.transFigure)
 
+    def step(self, d: int):
+        """d frames on (buttons, arrow keys). From frame -1 (the stack) forward to the frame it is
+        registered on and on; back from frame 0 to frame -1 when there is a stack."""
+        if self.on_stack:
+            if d > 0:
+                self.go(self.index + d - 1)
+            return
+        self.go(self.index + d)
+
     def go(self, i):
-        self.slider.set_val(int(np.clip(i, 0, self.n - 1)))   # calls show()
+        first = -1 if self.view_stack is not None else 0          # frame -1: the stack (Stack button)
+        self.slider.set_val(int(np.clip(i, first, self.n - 1)))   # calls show()
 
     def toggle_playback(self):
         self._playing = not self._playing
@@ -672,12 +695,99 @@ class Viewer:
 
     # ---------------------------------------------------------------- display levels / gamma
 
-    @staticmethod
-    def _useful_range(image, lo, hi):
-        """Levels slider range: the useful part of the histogram, not up to saturated stars."""
-        p_lo, p_hi = (float(v) for v in np.percentile(image[::4, ::4], (0.1, 99.9)))
+    def _movie_peak(self, first, samples: int = 8) -> float:
+        """The brightest star's peak (plot.peak) in the star field (no OSD, no edges) of up to
+        `samples` frames spread over the movie (self.movie open); the first frame's if reading fails."""
+        rows, cols = self._field
+        best = plot.peak(first[rows, cols])
+        try:
+            n = len(self.movie)
+            for i in sorted(set(np.linspace(0, n - 1, min(samples, n)).astype(int)) - {0}):
+                best = max(best, plot.peak(self.movie.read(int(i)).image[rows, cols]))
+        except Exception:                               # noqa: BLE001  a damaged frame: keep what we have
+            pass
+        return best
+
+    def _zscale(self, image):
+        """zscale levels of the star field (an OSD bar or bright text would pull them)."""
+        field = getattr(self, '_field', (slice(None), slice(None)))
+        try:
+            return plot.zscale(image[field])
+        except (IndexError, ValueError):                # a frame of another size
+            return plot.zscale(image)
+
+    def _useful_range(self, image, lo, hi):
+        """Levels slider range: from the field's darkest 0.1 % to the brightest star's peak in the
+        movie (_movie_peak; not the OSD's text or a hot pixel), so that on a faint recording the two
+        knobs are not squeezed together at the bottom of a range up to the camera's full scale."""
+        field = getattr(self, '_field', (slice(None), slice(None)))
+        sub = image[field] if np.ndim(image) == 2 else image
+        p_lo = float(np.percentile(sub[::2, ::2], 0.1))
+        top = getattr(self, '_peak', None)
+        if top is None or not np.isfinite(top):
+            top = float(np.percentile(sub[::2, ::2], 99.9))
         span = max(hi - lo, 1.0)
-        return min(p_lo, lo), max(p_hi, hi + 4 * span)
+        return min(p_lo, lo), max(top, hi + 0.25 * span)
+
+    def _to_u(self, v) -> float:
+        """Levels slider position (log scale) of the level v."""
+        return float(np.log10(max(float(v) - self._lev_base, 1.0)))
+
+    def _from_u(self, u) -> float:
+        """Level at the levels slider position u."""
+        return float(self._lev_base + 10.0 ** float(u))
+
+    def _set_levels_range(self, vmin, vmax):
+        """The levels slider from vmin to vmax (levels; log scale from just below vmin)."""
+        self._lev_range, self._lev_base = (float(vmin), float(vmax)), float(vmin) - 1.0
+        self.levels.valmin, self.levels.valmax = 0.0, self._to_u(vmax)
+        self.levels.ax.set_xlim(self.levels.valmin, self.levels.valmax)
+
+    def _levels_text(self):
+        """The slider's value text in levels, not in its log units, and once stars are identified the
+        magnitude of a star whose peak reaches the upper level ('(418, 1288) G10.5', _peak_mag)."""
+        m = self._peak_mag(self.hi)
+        self.levels.valtext.set_text(f'({self.lo:.0f}, {self.hi:.0f})' + (f' {m[0]}{m[1]:.1f}' if m else ''))
+
+    def _peak_zero_point(self):
+        """(band, zero point, sky) for _peak_mag from the identified stars on the frame shown:
+        median of mag + 2.5 log10(peak - local sky) (plot.peak in a box around each star, sky the
+        median of a larger box); G when any star has it, else V; saturated stars left out. None
+        without identified stars. Cached per frame and star list."""
+        stars = list(getattr(self, 'stars', []))
+        for st in getattr(self, 'ap_stars', {}).values():          # as all_stars, before self.stars exists
+            if not any(np.hypot(o.x - st.x, o.y - st.y) < 3 for o in stars):
+                stars.append(st)
+        stars = [st for st in stars if not st.saturated]
+        band = 'G' if any(st.gmag is not None for st in stars) else 'V'
+        stars = [st for st in stars if (st.gmag if band == 'G' else st.vmag) is not None]
+        key = (id(self.image), len(stars), band)
+        if getattr(self, '_zp_cache', (None,))[0] == key:
+            return self._zp_cache[1]
+        img = np.asarray(self.image, dtype=float)
+        h, w = img.shape[:2]
+        zps = []
+        for st in stars:
+            x, y = int(round(st.x)), int(round(st.y))
+            if not (0 <= x < w and 0 <= y < h):
+                continue
+            core = img[max(0, y - 10):y + 11, max(0, x - 10):x + 11]
+            sky = float(np.median(img[max(0, y - 25):y + 26, max(0, x - 25):x + 26]))
+            p = plot.peak(core) - sky if core.size >= 4 else 0.0
+            if p > 0:
+                zps.append((st.gmag if band == 'G' else st.vmag) + 2.5 * np.log10(p))
+        rows, cols = getattr(self, '_field', (slice(None), slice(None)))
+        res = (band, float(np.median(zps)), float(np.median(img[rows, cols][::2, ::2]))) if zps else None
+        self._zp_cache = (key, res)
+        return res
+
+    def _peak_mag(self, level):
+        """(band, magnitude) of a star whose peak reaches `level` (counts), or None (no identified
+        stars, or the level at or below the sky)."""
+        zp = self._peak_zero_point()
+        if zp is None or not level > zp[2]:
+            return None
+        return zp[0], zp[1] - 2.5 * float(np.log10(level - zp[2]))
 
     def _norm(self, lo, hi):
         return PowerNorm(self.gamma, lo, max(hi, lo + 1e-6), clip=True)
@@ -690,11 +800,11 @@ class Viewer:
         self._setting_levels = True
         try:
             if hasattr(self, 'levels'):
-                ax_min, ax_max = self.levels.valmin, self.levels.valmax
+                ax_min, ax_max = self._lev_range
                 if self.lo < ax_min or self.hi > ax_max:      # grow the slider range if needed
-                    self.levels.valmin, self.levels.valmax = min(ax_min, self.lo), max(ax_max, self.hi)
-                    self.levels.ax.set_xlim(self.levels.valmin, self.levels.valmax)
-                self.levels.set_val((self.lo, self.hi))
+                    self._set_levels_range(min(ax_min, self.lo), max(ax_max, self.hi))
+                self.levels.set_val((self._to_u(self.lo), self._to_u(self.hi)))
+                self._levels_text()
         finally:
             self._setting_levels = False
         self.im.set_norm(self._norm(self.lo, self.hi))
@@ -703,15 +813,14 @@ class Viewer:
     def auto_levels(self):
         """zscale levels of the current frame; back to automatic mode."""
         self.levels_auto = True
-        lo, hi = plot.zscale(self.image)
+        lo, hi = self._zscale(self.image)
         if hasattr(self, 'levels'):                          # also reset a grown slider range
-            self.levels.valmin, self.levels.valmax = self._useful_range(self.image, lo, hi)
-            self.levels.ax.set_xlim(self.levels.valmin, self.levels.valmax)
+            self._set_levels_range(*self._useful_range(self.image, lo, hi))
         self.set_levels(lo, hi, manual=False)
 
     def _on_levels(self, val):
         if not self._setting_levels:                          # user dragged: manual levels
-            self.set_levels(*val, manual=True)
+            self.set_levels(self._from_u(val[0]), self._from_u(val[1]), manual=True)
 
     def _on_gamma(self, g):
         self.gamma = float(g)
@@ -788,6 +897,10 @@ class Viewer:
             self.start_diffraction()
 
     def show(self, i):
+        if i < 0 and getattr(self, 'view_stack', None) is not None:
+            self.show_view_stack()
+            return
+        self.on_stack = False
         self.index = i
         self.movie = open_movie(str(self.path))
         fr = self.movie.read(i)
@@ -795,13 +908,70 @@ class Viewer:
         self.movie.close()
         self.im.set_data(fr.image)
         if self.per_frame and self.levels_auto and hasattr(self, 'levels'):
-            self.set_levels(*plot.zscale(fr.image), manual=False)
+            self.set_levels(*self._zscale(fr.image), manual=False)
         self._frame_date = (fr.date, fr.time)
         t = f'{fr.date or ""} {fr.time or "(no timestamp)"}'.strip()
         self.info.set_text(f'frame {i:6d} / {self.n - 1}    UTC {t}')
         self.update_frame_mags()
         self.draw_apertures()
         self.update_zooms()
+
+    # ---------------------------------------------------------------- view stack (frame -1)
+
+    def make_view_stack(self, wait: bool = False):
+        """Stack button: the mean of [display] stack_frames frames (60) from the frame shown, registered
+        on it (stacking.stack_field: phase correlation, hot pixels removed, the calibration applied),
+        in the background; then shown as frame -1 (show_view_stack) and kept until the next Stack.
+        Deeper than a frame, for placing apertures and finding faint stars by hand. On frame -1 the
+        viewer stands on the frame the stack is registered on (self.index): positions picked there
+        are that frame's. wait: block until done (tests, --batch)."""
+        from .stacking import stack_field
+        start = self.view_stack.start if self.on_stack and self.view_stack is not None else self.index
+        count = max(2, int(self.cfg.get('display', {}).get('stack_frames', 60) or 60))
+        frames = list(range(start, min(self.n, start + count)))
+        if len(frames) < 2:
+            frames = list(range(max(0, self.n - count), self.n))
+            start = frames[0]
+        self.say_job(f'stacking {len(frames)} frames from {start} ...')
+
+        def work():
+            with open_movie(str(self.path)) as mv:
+                st = stack_field(mv, frames=frames, max_frames=len(frames), calibration=self.calibration)
+                mv.close()
+            img = np.asarray(st.image, dtype=np.float32)
+            img = np.where(np.isfinite(img), img, np.nanmedian(img))   # edges the drift left empty
+            return SimpleNamespace(image=img, start=frames[0], frames=st.n, method=st.method)
+
+        def done(res, err):
+            if err is not None:
+                self.say_job(f'stacking failed: {err!r}')
+                return
+            self.view_stack = res
+            self.slider.valmin = -1
+            self.slider.ax.set_xlim(-1, self.n - 1)
+            self.go(-1)
+            self.say_job(f'frame -1 = stack of {res.frames} frames from frame {res.start} '
+                         f'({res.method}); > or the frame slider back to the frames')
+        job = self._background('view stack', work, done)
+        if wait:
+            job.thread.join()
+            job.poll()
+
+    def show_view_stack(self):
+        """Frame -1: the stack, on the frame it is registered on."""
+        vs = self.view_stack
+        self.on_stack = True
+        self.index = vs.start
+        self.image = vs.image
+        self.im.set_data(vs.image)
+        if self.per_frame and self.levels_auto and hasattr(self, 'levels'):
+            self.set_levels(*self._zscale(vs.image), manual=False)
+        self.info.set_text(f'frame     -1 = stack of {vs.frames} frames {vs.start}-{vs.start + vs.frames - 1}'
+                           f' (registered on frame {vs.start})')
+        self.update_frame_mags()
+        self.draw_apertures()
+        self.update_zooms()
+        self.fig.canvas.draw_idle()
 
     def centre_of(self, a) -> tuple[float, float]:
         """Aperture centre in the current frame: tracked position after a run, else placed."""
@@ -1088,6 +1258,8 @@ class Viewer:
             pos[a.name] = (cx + dx, cy + dy)
         found = identify_positions(stack, self.wcs, pos, job_id=meta.get('job_id'), log=log)
         self.ap_stars.update(found)
+        if hasattr(self, 'levels'):
+            self._levels_text()                 # identified aperture stars: the upper level as a magnitude
         here = {a.name: (self.centre_of(a) if frame == self.index else a.center) for a in apertures}
         self.reduce_astrometry(cur, frame, here, (dx, dy), log)
         return found
@@ -1250,10 +1422,13 @@ class Viewer:
         return f'{s}   {sky}' if sky else s
 
     def draw_stars(self):
-        """Label the identified brightest stars on the image."""
+        """Label the identified brightest stars on the image (and the levels text: the upper level as a
+        magnitude, once stars with magnitudes are known)."""
         for m in self._star_marks:
             m.remove()
         self._star_marks = []
+        if hasattr(self, 'levels'):
+            self._levels_text()
         if not self.show_names:
             self.fig.canvas.draw_idle()
             return
@@ -1306,6 +1481,8 @@ class Viewer:
         (older files may mix sizes), which new apertures and +/- then use."""
         self.apertures = load_apertures(self.aperture_file)
         self.ap_stars = load_aperture_stars(self.aperture_file)
+        if hasattr(self, 'levels'):
+            self._levels_text()                 # identified aperture stars: the upper level as a magnitude
         sizes = [a.size for a in self.apertures]
         if sizes:
             self.size = max(set(sizes), key=sizes.count)
@@ -2115,7 +2292,7 @@ class Viewer:
             return
         steps = {'right': 1, 'left': -1, 'pagedown': 25, 'pageup': -25}
         if k in steps:
-            self.go(self.index + steps[k])
+            self.step(steps[k])
         elif k == 'home':
             self.go(0)
         elif k == 'end':

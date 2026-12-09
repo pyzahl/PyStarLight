@@ -263,6 +263,7 @@ levels = "auto"            # "auto" (zscale stretch) or [black, white] in counts
 per_frame = false          # recompute auto levels on every frame (clouds, changing sky)
 gamma = 1.0                # display gamma: < 1 brightens faint stars, > 1 darkens the background
 star_names = true          # star names (catalogue identification) on the image; N or the Names button
+stack_frames = 60          # Stack button: frames stacked (registered, mean) from the one shown -> frame -1
 
 [catalog]
 # Star names offline: PySyzygos' local Gaia DR3 catalogue (format 2; with its xref part the

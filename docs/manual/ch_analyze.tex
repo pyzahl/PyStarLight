@@ -8,7 +8,7 @@ Windows: \menu{Start menu} \then \menu{PyStarLight} \then \gui{Analyze}, or \emp
 \gui{Open} (\key{ctrl+o}) loads another recording in a new window.
 
 \shot{psl_open}{The analysis window right after opening the Fringilla recording. Top bar: the \gui{star} field
-(filled from the recording), \gui{Set target}, \gui{Auto ap}, \gui{T-solve}; at the right the run options \gui{phot},
+(filled from the recording), \gui{Set target}, \gui{Auto ap}, \gui{T-solve}, \gui{Stack}; at the right the run options \gui{phot},
 \gui{tgt phot}, \gui{1-event}, \gui{diffr}. Below it the frame number and UTC. On the image: the compass and the named
 brightest stars of the plate solution, the target marked \textbf{T}. Right: the key list, the aperture box size,
 \gui{Center all}, \gui{Fit frame}, and the two zoom views. Bottom: display levels, gamma, the frame slider and the
@@ -31,6 +31,11 @@ buttons; the status and job lines.}{fig:pslopen}
   \item \textbf{T-solve}: when the solvers fail (a small, sparse field), this solves from the named target and a few
     stars around it: it needs the target in the star field (filled from the recording when empty). A failure keeps the
     old solution.
+  \item \textbf{Stack}: for work by hand, without a plate solution: the mean of \key{[display] stack\_frames} frames
+    (60) from the one shown, registered on it, is shown as frame $-1$ (the frame line says so). It is deeper than one
+    frame: faint stars and the target are easier to find and to put apertures on. On frame $-1$ the viewer stands on
+    the frame the stack is registered on, so positions picked there are that frame's. \gui{>} goes back to the frames,
+    \gui{<} from frame 0 or the frame slider to $-1$ again; the stack is kept until the next \gui{Stack}.
 \end{itemize}
 
 \section{Full auto}\label{sec:auto}

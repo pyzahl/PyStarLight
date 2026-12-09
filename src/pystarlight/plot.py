@@ -83,6 +83,58 @@ def zscale(image: np.ndarray) -> tuple[float, float]:
     return ZScaleInterval().get_limits(image)
 
 
+EDGE_MARGIN = 0.02          # field(): share of the width / height left out at each edge (at least 4 px)
+OSD_BAND = 0.2              # field(): an OSD is looked for in this share of the height at the top and bottom
+
+
+def osd_rows(image: np.ndarray) -> tuple[int, int]:
+    """(first, stop) rows of the star field without an on-screen display at the top or bottom edge
+    (DVTI / IOTA-VTI time stamps: a dark or bright bar, or rows of bright text). A row in the outer
+    OSD_BAND of the height counts as OSD when its median is far from the field's (a bar) or when more
+    than 5 % of its pixels are far above the sky (text; a bright star fills ~1 %); everything from
+    that row to the edge is left out, plus 2 rows."""
+    img = np.asarray(image, dtype=float)
+    if img.ndim != 2 or min(img.shape) < 20:
+        return 0, img.shape[0] if img.ndim else 0
+    h = img.shape[0]
+    band = max(2, int(OSD_BAND * h))
+    rows_med = np.median(img, axis=1)
+    core = img[band:h - band]
+    sky = float(np.median(core))
+    pix = 1.4826 * float(np.median(np.abs(core[::2, ::2] - sky))) or 1.0
+    spread = 1.4826 * float(np.median(np.abs(rows_med[band:h - band] - np.median(rows_med[band:h - band]))))
+    bar = np.abs(rows_med - sky) > max(6 * spread, 3 * pix)
+    text = np.mean(img > sky + 20 * pix, axis=1) > 0.05
+    osd = bar | text
+    top = [r for r in range(band) if osd[r]]
+    bottom = [r for r in range(h - band, h) if osd[r]]
+    first = max(top) + 3 if top else 0
+    stop = min(bottom) - 2 if bottom else h
+    return first, max(stop, first + 1)
+
+
+def field(image: np.ndarray) -> tuple[slice, slice]:
+    """The star field of a frame: without an OSD band (osd_rows) and an EDGE_MARGIN at the edges."""
+    h, w = np.shape(image)[:2]
+    my, mx = max(4, int(EDGE_MARGIN * h)), max(4, int(EDGE_MARGIN * w))
+    first, stop = osd_rows(image)
+    r0, r1 = max(first, my), min(stop, h - my)
+    c0, c1 = mx, w - mx
+    if r1 - r0 < 10 or c1 - c0 < 10:
+        return slice(None), slice(None)
+    return slice(r0, r1), slice(c0, c1)
+
+
+def peak(image: np.ndarray) -> float:
+    """The brightest star's peak: the maximum of the 2x2 minimum (a single hot pixel or cosmic ray
+    does not count; a star's core spans more than one pixel)."""
+    a = np.asarray(image, dtype=float)
+    if a.ndim != 2 or min(a.shape) < 2:
+        return float(np.nanmax(a)) if a.size else 0.0
+    m = np.minimum(np.minimum(a[:-1, :-1], a[1:, :-1]), np.minimum(a[:-1, 1:], a[1:, 1:]))
+    return float(np.nanmax(m))
+
+
 def seconds(lc) -> np.ndarray:
     """Row times of a LightCurves as seconds since midnight (UTC), rollover unwrapped, plus
     lc.time_shift_s when set (the viewer: shift to mid-exposure, station.mid_exposure_shift_s)."""

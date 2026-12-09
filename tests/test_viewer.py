@@ -319,18 +319,19 @@ def test_stack_export_runs_on_main_thread(movie, monkeypatch):
 def test_display_levels_and_gamma(movie):
     v = Viewer(str(movie))
     assert v.levels_auto and v.gamma == 1.0
-    a, b = v.levels.valmin, v.levels.valmax
+    a, b = v._lev_range                              # in levels; the slider itself is log10(level - base)
     lo, hi = round(a + 0.1 * (b - a)), round(a + 0.6 * (b - a))
-    v.levels.set_val((lo, hi))                       # user drags: manual, kept across frames
-    assert not v.levels_auto and (v.im.norm.vmin, v.im.norm.vmax) == (lo, hi)
+    v.levels.set_val((v._to_u(lo), v._to_u(hi)))    # user drags: manual, kept across frames
+    assert not v.levels_auto and (v.im.norm.vmin, v.im.norm.vmax) == pytest.approx((lo, hi))
+    assert v.levels.valtext.get_text() == f'({lo}, {hi})'
     key(v, 'right')
-    assert (v.lo, v.hi) == (lo, hi)
+    assert (v.lo, v.hi) == pytest.approx((lo, hi))
     v.gamma_slider.set_val(0.5)
     assert v.im.norm.gamma == 0.5
     v.set_levels(100, 50000)                         # beyond the slider: range grows
-    assert v.levels.valmax >= 50000
+    assert v._lev_range[1] >= 50000 and v._from_u(v.levels.valmax) == pytest.approx(v._lev_range[1])
     v.auto_levels()
-    assert v.levels_auto and v.levels.valmax < 50000
+    assert v.levels_auto and v._lev_range[1] < 50000
     v._per_frame_box.set_active(0)
     key(v, 'right')
     assert v.per_frame and v.levels_auto
@@ -1156,3 +1157,28 @@ def test_empty_star_field_gets_the_recorded_target(movie):
     v._star_box.set_val('')
     v.movie.metadata = {'OBJNAME': 'Moon'}
     assert v.fill_recorded_target() == ''
+
+
+def test_stack_button_shows_the_stack_as_frame_minus_one(movie):
+    """Stack: [display] stack_frames frames from the one shown, registered on it, shown as frame -1;
+    the viewer stands on that frame there; > back to the frames, < from frame 0 to the stack."""
+    v = Viewer(str(movie))
+    v.cfg.setdefault('display', {})['stack_frames'] = 10
+    v.go(5)
+    frame5 = np.asarray(v.image, dtype=float)
+    assert v.view_stack is None
+    v.make_view_stack(wait=True)
+    assert v.on_stack and v.slider.val == -1 and v.index == 5
+    assert v.view_stack.frames == 10 and v.view_stack.start == 5
+    assert 'frame     -1 = stack of 10 frames 5-14' in v.info.get_text()
+    def noise(img):                                      # robust pixel noise (stars do not count)
+        d = np.diff(np.asarray(img, dtype=float)[20:200:2, 20:300:2], axis=1)
+        return 1.4826 * np.median(np.abs(d - np.median(d)))
+    assert noise(v.image) < 0.5 * noise(frame5)          # deeper: less noise than one frame
+    v.step(1)
+    assert not v.on_stack and v.index == 5
+    v.go(0)
+    v.step(-1)
+    assert v.on_stack and v.slider.val == -1
+    key(v, 'right')
+    assert not v.on_stack and v.index == 5
