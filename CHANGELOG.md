@@ -50,6 +50,10 @@ uses [Semantic Versioning](https://semver.org/).
   frames are flat and clearly between the neighbours (a double star's second step a few frames on);
   step significance and timing from the levels without their edge rows (a frame a step falls in
   no longer pulls a short level, nor the step time).
+- **Manual:** the analysis chapter starts with a step-by-step analysis by hand (Stack, target and reference
+  apertures, box size and centering, the display levels, diffr on, Run) and a note on "diffraction or
+  Fresnel?"; every result figure is described panel by panel; new screenshots, made by
+  `docs/manual/make_shots.py`.
 - The diffraction figure's overview is labelled "Mid-exposure time from ... UTC in s" like the summary.
 - README: the astrometry.net index download is a plain loop over index-4208 ... 4219 (the
   `[08-19]` range read like a placeholder).
