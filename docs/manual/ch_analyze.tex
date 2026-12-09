@@ -14,6 +14,78 @@ brightest stars of the plate solution, the target marked \textbf{T}. Right: the 
 \gui{Center all}, \gui{Fit frame}, and the two zoom views. Bottom: display levels, gamma, the frame slider and the
 buttons; the status and job lines.}{fig:pslopen}
 
+\section{Step by step: an analysis by hand}\label{sec:walk}
+The fastest way is \gui{Auto ap} and \gui{Run} (Section~\ref{sec:auto}). Doing it once by hand shows what each
+part does, and it is the way when there is no plate solution, or when the automatic choice needs a correction. The
+Fringilla recording of Figure~\ref{fig:pslopen} as the example: 799 frames of 75\,ms, a 12.7\,mag target.
+
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=1.6em,itemsep=0.5ex]
+  \item \textbf{Stack, to see the field.} One frame of a short exposure is noisy: the target and faint stars hide
+    in it. \gui{Stack} averages \key{[display] stack\_frames} frames (60 by default) from the frame shown, each
+    shifted onto it, and shows the result as \textbf{frame $-1$} (Figure~\ref{fig:pslstack}). The frame line says
+    which frames went in. Compare the field with a finder chart (e.g.\ the PySyzygos star chart of the event): with a
+    plate solution the target is marked \textbf{T} already and the named stars help.
+
+    \textbf{The display levels} adjust what you see: \gui{levels} has two knobs, the black point (left) and the white
+    point (right). The slider runs on a logarithmic scale from the darkest pixels of the field to the peak of the
+    brightest star in the movie (an on-screen time stamp at the top or bottom and the edges are left out, as are hot
+    pixels), so the sky and faint stars get most of its length. The text beside it gives the two levels in counts and,
+    once stars are identified, the magnitude of a star whose peak just reaches the white point (\texttt{G13.8}): move
+    the white point down to that of the faintest star you look for and it shows white. \gui{Auto} sets both from the
+    frame shown (zscale of the field), \gui{per frame} does so on every frame (clouds, twilight), \gui{gamma} below
+    1 brightens the faint end. Display only: the photometry never sees these settings; the defaults are in
+    \key{[display]}.
+    Not to be mixed up with two other stacks: \key{[astrometry] stack\_frames} (16) is the median of the first frames
+    that the plate solver gets, and \key{[output] stack\_max\_frames} the most frames in the field stack image
+    (\file{<movie>-stack.png}, FITS) written after each run. Each has its own setting (Settings: sections
+    \gui{display}, \gui{astrometry}, \gui{output}).
+  \item \textbf{The target aperture.} Click the target star: the first aperture is the target (red). \key{u} over it
+    centers the box on the star's fitted peak; \key{1} over it shows it in zoom view 1, with the fitted center and the
+    photometry circle (Figure~\ref{fig:psltarget}). With a plate solution, \gui{Set target} does the same in one go:
+    the box goes exactly where the catalogue puts the star, even when it is too faint to see. On the stack, the
+    positions picked are those of the frame the stack is registered on (the frame line says which).
+  \item \textbf{Reference apertures.} Click each reference star: every aperture after the first is a reference
+    (yellow, \texttt{ref1}, \texttt{ref2}, \ldots). Three to five stars spread over the field, about as bright as the
+    target or brighter, not saturated, without a close neighbor (the advice box in Section~\ref{sec:manual}). A wrong
+    click: right-click the aperture to remove it.
+  \item \textbf{Box size and centering.} \gui{box} \gui{-} / \gui{+} change all boxes by 2\,px (51\,px to start).
+    The box is the search window for the star and the area of its local background: small enough to keep neighbors
+    out, large enough for the drift and the seeing; 41\,px here. \gui{Center all} centers every box on its star;
+    \key{2} over a reference shows it in zoom view 2 (Figure~\ref{fig:pslrefs}). \gui{Fit frame} measures every
+    aperture on the frame shown (FWHM, SNR, signal) as a quick check.
+  \item \textbf{The diffraction fit.} Click \gui{diffr} until it reads \gui{diffr: on}. After the step fit, the
+    D and R times are then fitted again with the shadow's real edge: Fresnel diffraction, the star's size, a double
+    star, the exposure (Section~\ref{sec:runmodes}, and the figure in Chapter~\ref{ch:results}). With
+    \gui{diffr: auto} it runs only when it changes the times.
+  \item \textbf{Run.} Go to the first frame (\gui{|<} or \key{Home}; \gui{>} leaves the stack) and press
+    \gui{Run} (\key{a}). The apertures follow the field frame by frame, the zoom views update live, and at the end
+    the result figures open (Chapter~\ref{ch:results}).
+\end{enumerate}
+
+\shot{psl_manual_stack}{Step 1: \gui{Stack} at frame 0. Frame $-1$ is the mean of frames 0--59, each shifted onto
+frame 0: the noise drops by about $\sqrt{60} \approx 8$, faint stars show. The target, marked \textbf{T} from the plate
+solution, and the named brightest stars (orange) are the landmarks. The levels text ends with \texttt{G13.8}: a star
+whose peak just reaches the upper level would be of G 13.8.}{fig:pslstack}
+
+\shot{psl_manual_target}{Step 2: the target aperture (red box) clicked onto the marked star and centered with
+\key{u}; zoom view 1 shows the star in its box with the fitted center (cross), its name and its position. Still on the
+stack (frame $-1$).}{fig:psltarget}
+
+\shot{psl_manual_refs}{Steps 3 and 4: three references (yellow) on catalogue stars of G 10.1, 10.2 and 11.6 spread
+over the field, the boxes reduced to 41\,px (\gui{box} at the right) and all centered (\gui{Center all}, status line).
+Zoom view 2 shows \texttt{ref1}.}{fig:pslrefs}
+
+\begin{note}[Diffraction or Fresnel?]
+  The same thing under two names. At the edge of the asteroid's shadow the starlight is bent: \textbf{Fresnel
+  diffraction}. Instead of a sharp step the light rises (or falls) with a few ripples, the ``Fresnel fringes''. Many
+  observers and programs speak of Fresnel: a ``Fresnel fit'', ``Fresnel fringes''; PyStarLight calls its button and
+  figure \gui{diffr} / diffraction fit, and that fit models the Fresnel diffraction (plus the star's size and the
+  exposure). How wide the edge is in time: the \textbf{Fresnel scale} $\sqrt{\lambda Z/2}$ ($\lambda$ the
+  wavelength, $Z$ the asteroid's distance) over the shadow speed. For Fringilla, 0.31\,km at 2.1\,au and
+  13.7\,km/s: 23\,ms against a 75\,ms exposure, so the edges are nearly sharp steps and the two fits agree within a
+  few ms (Chapter~\ref{ch:results}). With short exposures, distant asteroids or slow shadows the difference grows.
+\end{note}
+
 \section{Plate solution and target}
 \begin{itemize}
   \item \textbf{Plate solve.} With an offline solver the field is solved as soon as the recording opens, from a
@@ -31,11 +103,10 @@ buttons; the status and job lines.}{fig:pslopen}
   \item \textbf{T-solve}: when the solvers fail (a small, sparse field), this solves from the named target and a few
     stars around it: it needs the target in the star field (filled from the recording when empty). A failure keeps the
     old solution.
-  \item \textbf{Stack}: for work by hand, without a plate solution: the mean of \key{[display] stack\_frames} frames
-    (60) from the one shown, registered on it, is shown as frame $-1$ (the frame line says so). It is deeper than one
-    frame: faint stars and the target are easier to find and to put apertures on. On frame $-1$ the viewer stands on
-    the frame the stack is registered on, so positions picked there are that frame's. \gui{>} goes back to the frames,
-    \gui{<} from frame 0 or the frame slider to $-1$ again; the stack is kept until the next \gui{Stack}.
+  \item \textbf{Stack} (step 1 above): the mean of \key{[display] stack\_frames} frames (60) from the one shown,
+    registered on it, as frame $-1$. On frame $-1$ the viewer stands on the frame the stack is registered on, so
+    positions picked there are that frame's. \gui{>} goes back to the frames, \gui{<} from frame 0 or the frame
+    slider to $-1$ again; the stack is kept until the next \gui{Stack}.
 \end{itemize}
 
 \section{Full auto}\label{sec:auto}

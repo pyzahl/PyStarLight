@@ -6,17 +6,23 @@ times in the figures, the fits and the reports refer to \textbf{mid-exposure}: t
 puts its time stamps (RAVF and ADV as read: the exposure start; a recording can also say so itself) and shifts them by
 half the exposure. The CSV files keep the time stamps as recorded, for PyOTE.
 
-\shot{psl_result}{After \gui{Run}, at frame 400, inside the event: the target has faded in zoom view 1, its aperture
-still on its position. The status line lists the files; the job line gives the frame's magnitude zero point.}{fig:pslresult}
+\shot{psl_result}{The window after \gui{Run} (\gui{diffr: on}), at frame 400, inside the event while both stars
+are hidden: in zoom view 1 the target has faded to the sky, its aperture still where the field's motion puts it
+(interpolated across the event). Each aperture's label now ends with its catalogue G and its magnitude measured on this
+frame (\texttt{m=}); the target's label adds how far it is below its catalogue value (here +0.81\,mag, 4.2$\sigma$).
+The status line lists the files written; the job line gives this frame's magnitude zero point from the Gaia stars.}{fig:pslresult}
 
 \section{The figures}
+Every run writes its figures next to the recording as PNG and PDF; they also open in their own windows. Each one is
+described below, panel by panel, with the Fringilla recording (a double star: both stars hidden, one after the other).
 \begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
   \item[\file{<movie>-summary-mag.png}] the main one (Figure~\ref{fig:pslsummag}): the field with the apertures,
     every star's light curve in catalogue magnitudes (G scale of the references, so clouds drop out), the target with
     the \textbf{step fit}, the target's drift, a close-up of every D and R, and under the figure the step fit's
     times in full: UTC, 1$\sigma$, the drop or rise in \% and magnitudes, the new level, and the DNR (drop-to-noise
     ratio). With a PySyzygos prediction for the recording, a box compares it (time O$-$C, duration, drop).
-  \item[\file{<movie>-summary.png}] the same layout in flux: raw signals and the normalized light curve.
+  \item[\file{<movie>-summary.png}] the same layout in flux (Figure~\ref{fig:pslsummary}): raw signals and the
+    normalized light curve.
   \item[\file{<movie>-mag-hist.png}] histograms of the target's magnitudes in each level of the step fit, and below,
     for comparison, the check stars (Section~\ref{sec:hist}).
   \item[\file{<movie>-diffraction.png}] the diffraction-aware fit against the step fit, when it ran
@@ -25,9 +31,24 @@ still on its position. The status line lists the files; the job line gives the f
     scale bar (also FITS with the plate solution, SVG, PDF).
 \end{description}
 
-\shot{psl_summary_mag}{\file{<movie>-summary-mag.png} of the Fringilla recording. Two steps down and two up: a double
-star, both components covered. The time axes are mid-exposure times from the first frame; under the figure the four
-transitions in full.}{fig:pslsummag}
+\shot{psl_summary_mag}{\file{<movie>-summary-mag.png} of the Fringilla recording. \textbf{Top left:} the field (the
+first frame) with the apertures: target red, references yellow. \textbf{Top right:} every star's light curve on the G
+scale of the references' catalogue magnitudes; the references stay flat, only the target dips. \textbf{Middle:} the
+target alone (dots) with the step fit (black): five levels, each with its 1$\sigma$ band (grey) and its mean
+magnitude in the box at the lower left; each step labeled with its name, \textbf{D1}, \textbf{D2}, \textbf{R1},
+\textbf{R2}, colored by star (star 1 blue, star 2 orange; stars numbered in the order they disappear). Two steps
+down, two up: a double star, both stars hidden. \textbf{Below:} the target's drift in x and y from its mean position
+(the tracking; wind shake and guiding show here). \textbf{Bottom row:} a close-up of every step in flux relative to
+the brighter level, with the fitted time, its 1$\sigma$ (grey band) and the sharp step. \textbf{Under the figure:}
+each step in full (UTC, 1$\sigma$, change in \% and mag, the new level, DNR) and the stars line: which star each step
+belongs to, each star's share of the light and, for a near-equal pair, the other possible pairing with its
+probability. All times are mid-exposure, from the first frame's.}{fig:pslsummag}
+
+\shot{psl_summary}{\file{<movie>-summary.png}, the same run in flux. \textbf{Top right:} the raw signals in ADU (the
+light inside each aperture minus the local background): the references' scatter is the sky's and the camera's, the
+target's dip shows already. \textbf{Middle:} the target divided by the references' smoothed sum, normalized to 1
+outside the event: 0.66 with star 1 hidden, 0.30 with both, 0.63 with star 2 hidden. \textbf{Bottom:} the drift, as in
+the magnitude figure.}{fig:pslsummary}
 
 \section{Reading the step fit}
 The step fit finds, without an event window to mark, how many levels the target's light curve has, where they
@@ -40,8 +61,16 @@ change, and each D and R time to a fraction of a frame:
     inside the frame.
   \item \textbf{The error is 1$\sigma$}: the larger of the $\chi^2+1$ interval and the scatter of the time fitted to
     300 simulated curves. The second counts the chance of the step landing a frame off.
-  \item D and R pair up from the inside out, like brackets: for D1 D2 R1 R2, D2--R1 is the inner event and D1--R2 the
-    outer. The \textbf{main event}, the one the reports lead with, is the deepest.
+  \item \textbf{Which star each step belongs to.} With more than one D or R, every way of giving the steps to one or
+    two stars is tried (each star goes D before its own R: D1 R1 D2 R2, D1 D2 R1 R2, D1 D2 R2 R1, \ldots) and scored
+    against the light levels. The stars are numbered in time: star 1 disappears first. Each star's share of the light
+    tells which is brighter. For two nearly equal stars the light curve cannot say which R belongs to which D: the
+    result is marked \emph{ambiguous} and the other pairing is given with its probability. For Fringilla the two
+    stars take 34 and 36\,\% of the light: D1 D2 R1 R2 at 63\,\%, the nested D1 D2 R2 R1 at 37\,\%. To fix the
+    order (another station's chords, a catalogue), write it into \file{<movie>.double.json}:
+    \texttt{\{"order": "D1 D2 R2 R1"\}}.
+  \item The \textbf{main event}, the one the reports lead with, is star 1's; with one star, the deepest. In the JSON
+    report the second star's event is marked \texttt{secondStar}.
 \end{itemize}
 The model is a sharp step: Fresnel diffraction, the star's diameter and gradual events are left to the diffraction
 fit. For Fringilla the step fit and PyOTE (on PyMovie's light curve, as submitted) agree within 8\,ms, well inside
@@ -61,9 +90,15 @@ R2 & 17:55:09.906 $\pm$ 0.023\,s & 17:55:09.900 \\
 \end{center}
 
 \section{The diffraction fit}
-\shot{psl_diffraction}{\file{<movie>-diffraction.png}: the step fit (dashed) against the diffraction fit (blue), a
-close-up of each edge, and the table: the two components' light shares (48 and 52\,\%) and their chords, with the
-pairing marked ambiguous.}{fig:psldiffr}
+\shot{psl_diffraction}{\file{<movie>-diffraction.png}. \textbf{Top:} the target around the event (dots, relative flux)
+with the step fit (dashed) and the diffraction fit (blue): the fitted model of Fresnel diffraction at each shadow edge,
+smoothed by the 75\,ms exposure. \textbf{Middle row:} each edge close up, with both fitted times and their 1$\sigma$
+bands (step fit black, diffraction fit blue) and the difference in ms in the title; the small overshoot of the blue
+curve before a D and after an R is the first Fresnel fringe. \textbf{Table:} per edge both times with their errors (the
+diffraction fit's 1$\sigma$ is the larger of the fit's and a Monte Carlo of 100 noise trials), the difference, and the
+step's change, magnitude and DNR. \textbf{Below:} the geometry from JPL Horizons (distance 2.12\,au, shadow speed
+13.65\,km/s, Fresnel scale 0.31\,km = 23\,ms), the model's settings and $\chi^2$, the two components' light shares
+(48 and 52\,\%) and chords, and the other pairing of the ambiguous double star.}{fig:psldiffr}
 
 The diffraction fit models the shadow's edges as they are: Fresnel diffraction, the star's limb-darkened disk, a double
 star with its own D and R per component, the camera's band and the exposure. Distance and shadow speed come from JPL
@@ -72,9 +107,12 @@ equal components, one chord cannot tell which D belongs to which R: here either 
 stations' chords decide.
 
 \section{Is it real? The check stars}\label{sec:hist}
-\shot{psl_mag_hist}{\file{<movie>-mag-hist.png}: the target's magnitudes in each level of the step fit (top), and the
-references closest to the target's magnitude for comparison (bottom; check stars when there are), each with a fitted
-Gaussian.}{fig:pslhist}
+\shot{psl_mag_hist}{\file{<movie>-mag-hist.png}. \textbf{Top:} the target's magnitudes, one histogram per level of the
+step fit (frames of that level only), each with a fitted Gaussian and its mean $\pm$ standard deviation in the legend:
+the baseline before and after the event (G 12.34), the two single-star levels (12.81, 12.84) and the bottom with both
+stars hidden (13.60). Levels that do not overlap are clearly different. \textbf{Bottom:} for comparison the references
+closest to the target's magnitude (check stars when there are), over all frames: their width is what an unocculted star
+of that brightness scatters.}{fig:pslhist}
 
 A drop that only the target shows, and that is much larger than the scatter of a comparable star, is an event. A drop
 that a check star shows as well is the sky, the tracking or the references. Give one or two stars of the target's

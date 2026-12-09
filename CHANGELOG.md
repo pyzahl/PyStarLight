@@ -6,15 +6,34 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-08
+
 ### Added
-- **Steps that look like clouds are left out** (`[analysis] step_cloud_check`, on; `clouds.py`).
+- **Settings editor** (`pystarlight settings`, Windows Start menu "Settings"): a form over the config
+  file with the template's defaults, help text from its comments, search, "Changed only", reset per key,
+  a Text tab; comments kept, saved atomically with a `.bak`. The editor (`confedit/`) also edits other
+  TOML files and Python settings files (read, never executed), e.g. PySyzygos' config.
+- **Double stars: which star each step belongs to** (`doublestar.py`): every assignment of the step
+  fit's D and R steps to one or two stars is tried (any order: D1 R1 D2 R2, D1 D2 R1 R2, D1 D2 R2 R1,
+  ...) against the light levels; stars numbered in time (star 1 disappears first), each star's share
+  of the light, a probability, `ambiguous` for near-equal stars (which R belongs to which D cannot be
+  told), notes for a star hidden twice (satellite?) or steps that fit no pair of stars. Labels D1 / R2
+  in the figures, `event.json` (per-star events, `star_labels`), the JSON report's `secondStar`, the
+  diffraction fit's pairing. Hints and the order by hand in `<movie>.double.json` (`order`,
+  `delta_mag`, `sep_mas`, `pa_deg`, ...). Simulation table: `tests/sim_doublestar.py`.
+- **Stack button** in the analysis window: the mean of `[display] stack_frames` frames (60) from the
+  one shown, registered on it, shown as frame -1 (deeper, for work by hand without a plate solution).
+- **Levels slider text** names the magnitude of a star whose peak reaches the upper level once stars
+  are identified, e.g. `(434, 1302) G13.8`.
+- **Steps that look like clouds can be left out** (`[analysis] step_cloud_check`; `clouds.py`).
   Patchy clouds dim each star at its own time and leave waves the ensemble cannot remove; the step
   fit took their edges for D/R (Menoetius 2026-01-04: three false steps of 24-34 %). Every step is
-  tested for sharpness (`steps.ramp`: a ramp longer than `step_max_ramp_s` that fits clearly better;
-  staircases judged together), against the steps the clouds make in the references (each over the
-  others, within `step_cloud_window_s`), and under clouds (references below `step_cloudy_below`)
-  for `step_cloudy_min_drop` or `step_cloudy_min_dnr`. Left-out steps: grey in the figure, listed
-  under it with the reason, `event.json` `step_fit.rejected_steps`, the log; not in the reports.
+  tested for sharpness (`steps.ramp`: a ramp longer than `step_max_ramp_s` that fits clearly better
+  than the step, or a staircase than its own sharp steps), against the steps the clouds make in the
+  references (each over the others, within `step_cloud_window_s`), and under clouds (references
+  below `step_cloudy_below`) for `step_cloudy_min_drop` or `step_cloudy_min_dnr`. Left-out steps:
+  grey in the figure, listed under it with the reason, `event.json` `step_fit.rejected_steps`, the
+  log; not in the reports. **Off by default**: under a clear sky it can only take real steps away.
 - **Cloud correction from sky apertures** (`[analysis] cloud_correction = "auto"`): with a sky
   aperture (`k`) the background traces the cloud; the flux-background relation fitted on the
   references corrects each star with the background beside it, the target with the nearest sky
@@ -22,8 +41,22 @@ uses [Semantic Versioning](https://semver.org/).
   against each other drops (`cloud_min_r`, `cloud_min_gain`, `cloud_smooth_s`).
 
 ### Changed
+- **Levels slider on a log scale** from the field's darkest pixels to the brightest star's peak in
+  the movie (8 frames sampled, hot pixels ignored), not to the camera's full scale: on faint
+  recordings the two knobs are no longer squeezed together. An OSD band (DVTI time stamps: a dark
+  bar or bright text at the top or bottom) and a 2 % edge margin are left out of the range and of
+  the auto levels.
+- **Step fit:** a level of 3-4 frames between two steps is kept as a level of its own when its
+  frames are flat and clearly between the neighbours (a double star's second step a few frames on);
+  step significance and timing from the levels without their edge rows (a frame a step falls in
+  no longer pulls a short level, nor the step time).
+- The diffraction figure's overview is labelled "Mid-exposure time from ... UTC in s" like the summary.
 - README: the astrometry.net index download is a plain loop over index-4208 ... 4219 (the
   `[08-19]` range read like a placeholder).
+
+### Fixed
+- Fringilla 2025-01-16 (a double star, D1 D2 R2 R1): all four steps were left out as clouds (two
+  steps of one kind were judged as one ramp against a single sharp step).
 
 ## [1.3.0] - 2026-12-05
 
