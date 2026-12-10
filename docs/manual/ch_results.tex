@@ -4,7 +4,13 @@
 When a run ends, the status line lists the files written and the D and R times, and the result figures open. All
 times in the figures, the fits and the reports refer to \textbf{mid-exposure}: the program knows where each format
 puts its time stamps (RAVF and ADV as read: the exposure start; a recording can also say so itself) and shifts them by
-half the exposure. The CSV files keep the time stamps as recorded, for PyOTE.
+half the exposure.
+
+\textbf{The CSV files are not shifted}: they carry the same time stamps PyMovie writes. For RAVF, ADV and FITS that is the
+\emph{start} of each exposure, which is what PyOTE assumes, so PyOTE's D and R compare directly with ours. A
+time in a CSV is therefore half an exposure earlier than the same point in our figures (Fringilla, frame 0: 17:54:35.006
+in the CSV, 17:54:35.043 in the figures). For recordings whose time stamps mark the middle or the end of the exposure,
+PyOTE's times need that correction by hand.
 
 \begin{note}[The time axis: the same in every figure]
   The x values of all time plots, close-ups included, are \textbf{seconds since the middle of the exposure of the
