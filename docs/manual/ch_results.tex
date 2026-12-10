@@ -6,6 +6,20 @@ times in the figures, the fits and the reports refer to \textbf{mid-exposure}: t
 puts its time stamps (RAVF and ADV as read: the exposure start; a recording can also say so itself) and shifts them by
 half the exposure. The CSV files keep the time stamps as recorded, for PyOTE.
 
+\begin{note}[The time axis: the same in every figure]
+  The x values of all time plots, close-ups included, are \textbf{seconds since the middle of the exposure of the
+  movie's first frame} (frame 0). Each point sits at the middle of its own exposure. A run started at a later frame
+  keeps this zero: its curve begins at the time of that frame, e.g.\ at 15.0\,s for frame 200 at 75\,ms. So a time
+  reads the same in every run of a recording. The axis label gives the zero point in UTC:
+  \begin{center}UTC $=$ start time in the axis label $+$ x.\end{center}
+  Fringilla: the label says ``Mid-exposure time from 2025-01-16 17:54:35.043 UTC in s'', D1 is at x $=$ 24.717\,s, so
+  D1 $=$ 17:54:59.760 UTC. The close-ups say only ``Time in s'' for lack of space; their zero is the same.
+
+  Some recordings (SER, AVI) do not tell where in the exposure their time stamps sit. These are taken as mid-exposure
+  without a shift, and all times can then be off by up to half an exposure; \file{<movie>.event.json}
+  (\texttt{time\_shift}) says what was done.
+\end{note}
+
 \shot{psl_result}{The window after \gui{Run} (\gui{diffr: on}), at frame 400, inside the event while both stars
 are hidden: in zoom view 1 the target has faded to the sky, its aperture still where the field's motion puts it
 (interpolated across the event). Each aperture's label now ends with its catalogue G and its magnitude measured on this
@@ -15,6 +29,8 @@ The status line lists the files written; the job line gives this frame's magnitu
 \section{The figures}
 Every run writes its figures next to the recording as PNG and PDF; they also open in their own windows. Each one is
 described below, panel by panel, with the Fringilla recording (a double star: both stars hidden, one after the other).
+In the windows, zoom into any panel with the magnifying glass \faSearch\ and read time and magnitude under the mouse
+in the toolbar (Section~\ref{sec:zoom}).
 \begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
   \item[\file{<movie>-summary-mag.png}] the main one (Figure~\ref{fig:pslsummag}): the field with the apertures,
     every star's light curve in catalogue magnitudes (G scale of the references, so clouds drop out), the target with
@@ -42,7 +58,7 @@ down, two up: a double star, both stars hidden. \textbf{Below:} the target's dri
 the brighter level, with the fitted time, its 1$\sigma$ (grey band) and the sharp step. \textbf{Under the figure:}
 each step in full (UTC, 1$\sigma$, change in \% and mag, the new level, DNR) and the stars line: which star each step
 belongs to, each star's share of the light and, for a near-equal pair, the other possible pairing with its
-probability. All times are mid-exposure, from the first frame's.}{fig:pslsummag}
+probability. The time axes are those of the note at the start of this chapter.}{fig:pslsummag}
 
 \shot{psl_summary}{\file{<movie>-summary.png}, the same run in flux. \textbf{Top right:} the raw signals in ADU (the
 light inside each aperture minus the local background): the references' scatter is the sky's and the camera's, the

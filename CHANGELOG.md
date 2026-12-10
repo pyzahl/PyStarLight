@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Time axes start at the movie's frame 0** (mid-exposure) in every figure, also when the run started at a
+  later frame: its curve then begins at that frame's time (about N / frame rate) instead of 0, and a time
+  reads the same in every run of a recording. From frame 0's own time stamp, so dropped frames do not shift
+  it; without one (VTI) from the frame number and the frame interval. UTC times are unchanged.
+- **Manual:** zoom, pan and the coordinates under the mouse; the time axis explained.
+
 ## [1.4.0] - 2026-12-08
 
 ### Added

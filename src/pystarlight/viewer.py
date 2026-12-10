@@ -368,6 +368,7 @@ class Viewer:
 
         frame = self.movie.read(0)
         self.image = frame.image
+        self._movie_start = frame.time                 # zero of the figures' time axes (plot.time_zero)
         self._field = plot.field(frame.image)          # without an OSD band and the edges
         self._peak = self._movie_peak(frame.image)     # the levels slider's top end
         self.movie.close()
@@ -2757,6 +2758,7 @@ class Viewer:
         recording's time stamps sit in the exposure (station.time_reference); the CSV files keep
         the time stamps as recorded."""
         from .station import mid_exposure_shift_s, movie_format, station_of
+        lc.movie_start = getattr(self, '_movie_start', None)   # the time axes start at the movie's frame 0
         lc.time_shift_s = 0.0
         t = plot.seconds(lc)
         dt = np.diff(t[np.isfinite(t)])

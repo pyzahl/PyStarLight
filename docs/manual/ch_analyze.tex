@@ -14,6 +14,46 @@ brightest stars of the plate solution, the target marked \textbf{T}. Right: the 
 \gui{Center all}, \gui{Fit frame}, and the two zoom views. Bottom: display levels, gamma, the frame slider and the
 buttons; the status and job lines.}{fig:pslopen}
 
+\section{Zoom, pan and read coordinates}\label{sec:zoom}
+The movie image and every result figure can be zoomed and moved, and they show the coordinates under the mouse. The
+tools are in the small \textbf{toolbar} at the edge of each window (top or bottom, depending on the system):
+
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\linewidth}{@{}clL@{}}
+\toprule
+icon & tool & what it does \\
+\midrule
+\faSearch & zoom (key \key{o}) & click the magnifying glass, then drag a box with the left mouse button around what you
+  want to see larger. Dragging with the right button zooms out \\
+\faIcon{arrows-alt} & pan & click the crossed arrows, then drag with the left button to move the view; dragging with the right
+  button zooms in and out smoothly \\
+\faArrowLeft\ \faArrowRight & back, forward & the previous / next view, like in a web browser \\
+\faHome & home (key \key{h}) & the full view again \\
+\faSave[regular] & save & save the window as you see it now, e.g.\ a zoomed D or R, as PNG, PDF or SVG \\
+\bottomrule
+\end{tabularx}
+\caption{The toolbar of the movie window and of the result figures.}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{In the graphs}, hold \key{x} or \key{y} while dragging to zoom or pan along that axis only: \key{x} to
+    stretch the time around a D or R and keep the full height.
+  \item \textbf{In the movie}, the zoom stays when you change the frame or press \gui{Play}: zoom in on the target and
+    watch it disappear.
+  \item \textbf{The coordinates under the mouse} are shown at the end of the toolbar, no click needed. Over the movie:
+    the pixel position \texttt{x=} \texttt{y=}, RA and Dec once the field is solved, and the pixel's value in counts
+    (in brackets). Over a graph: \texttt{(x, y)}, in a light curve the time in seconds and the magnitude or flux. Put
+    the cursor on a point, a step or a level and read it off. In every time plot x is in seconds since the middle of the
+    exposure of the movie's first frame, and the axis label gives that moment in UTC (the note at the start of
+    Chapter~\ref{ch:results}).
+\end{itemize}
+
+\begin{caution}[Clicks do nothing?]
+  While zoom or pan is switched on (its button looks pressed), the mouse belongs to that tool, and a click neither
+  adds nor removes an aperture. Click the same icon again to switch it off; the view stays zoomed, and you can place
+  apertures precisely in the enlarged image.
+\end{caution}
+
 \section{Step by step: an analysis by hand}\label{sec:walk}
 The fastest way is \gui{Auto ap} and \gui{Run} (Section~\ref{sec:auto}). Doing it once by hand shows what each
 part does, and it is the way when there is no plate solution, or when the automatic choice needs a correction. The
@@ -24,7 +64,8 @@ Fringilla recording of Figure~\ref{fig:pslopen} as the example: 799 frames of 75
     in it. \gui{Stack} averages \key{[display] stack\_frames} frames (60 by default) from the frame shown, each
     shifted onto it, and shows the result as \textbf{frame $-1$} (Figure~\ref{fig:pslstack}). The frame line says
     which frames went in. Compare the field with a finder chart (e.g.\ the PySyzygos star chart of the event): with a
-    plate solution the target is marked \textbf{T} already and the named stars help.
+    plate solution the target is marked \textbf{T} already and the named stars help. Zoom in (\faSearch,
+    Section~\ref{sec:zoom}) for a crowded or faint field, and switch the zoom tool off again before step 2.
 
     \textbf{The display levels} adjust what you see: \gui{levels} has two knobs, the black point (left) and the white
     point (right). The slider runs on a logarithmic scale from the darkest pixels of the field to the peak of the

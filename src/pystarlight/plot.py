@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import warnings
+from datetime import datetime, timedelta
 from typing import Optional, Sequence
 
 import matplotlib as mpl
@@ -141,15 +142,49 @@ def seconds(lc) -> np.ndarray:
     return unwrap_midnight(parse_times(lc.time)) + float(getattr(lc, 'time_shift_s', 0.0) or 0.0)
 
 
+def time_zero(lc) -> float:
+    """The zero of every time axis: the movie's frame 0, on the scale of seconds(lc) (mid-exposure once
+    the viewer set the time base), also when the run started at a later frame N: its first point then
+    sits at about N / frame rate. Frame 0's own time stamp (lc.movie_start, set by the viewer), so dropped
+    frames do not matter; without a usable one the first analysed row minus its frame number x the frame
+    interval. Negative when frame 0 was before midnight and the run starts after it. NaN without times."""
+    t = seconds(lc)
+    ok = np.flatnonzero(np.isfinite(t))
+    if not ok.size:
+        return float('nan')
+    frames = np.asarray(lc.columns[lc.names[0]]['frame'], dtype=float)
+    i = ok[0]
+    first, n = float(t[i]), float(frames[i])
+    if not n > 0:
+        return first
+    df = np.diff(frames[ok])
+    steps = np.diff(t[ok])[df > 0] / df[df > 0]
+    lead = n * float(np.median(steps)) if steps.size else 0.0
+    start = float(parse_times([getattr(lc, 'movie_start', None)])[0])
+    start += float(getattr(lc, 'time_shift_s', 0.0) or 0.0)
+    if np.isfinite(start):
+        if start > first + 43200:               # frame 0 before midnight, the run after it
+            start -= 86400.0
+        if 0 <= first - start <= 10 * lead + 60:    # else a wrong first time stamp
+            return float(start)
+    return first - lead
+
+
 def _time_axis(ax, lc, t):
-    """Times relative to the first valid one; the absolute start goes in the label, named
+    """Times relative to the movie's frame 0 (time_zero); its UTC goes in the label, named
     'Mid-exposure time' when the viewer set the time base (lc.time_shift_s, also 0 for stamps that
     already sit mid-exposure), else 'Time' (the recorded stamps)."""
-    t0 = np.nanmin(t)
+    t0 = time_zero(lc)
     if np.isfinite(t0):
         hh, rem = divmod(t0 % 86400, 3600)
         mm, ss = divmod(rem, 60)
         date = next((d for d in lc.date if d), '')
+        if date and not 0 <= t0 < 86400:        # frame 0 on the day before the first analysed row
+            try:
+                day = datetime.strptime(date, '%Y-%m-%d') + timedelta(days=t0 // 86400)
+                date = day.strftime('%Y-%m-%d')
+            except ValueError:
+                pass
         what = 'Mid-exposure time' if getattr(lc, 'time_shift_s', None) is not None else 'Time'
         start = f'{int(hh):02d}:{int(mm):02d}:{ss:06.3f}'
         ax.set_xlabel(f'{what} from {date} {start} UTC in s'.replace('  ', ' '))
@@ -270,7 +305,7 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
     references). prediction: lines (prediction.describe) in a box at the top. event_box=False
     leaves the UTC box out (summary puts event_lines under the figure instead)."""
     from .steps import to_mag
-    t0 = np.nanmin(seconds(lc))
+    t0 = time_zero(lc)
     lev = fit.levels
     edges = [fit.t[0] - fit.dt / 2, *[tr.time for tr in fit.transitions], fit.t[-1] + fit.dt / 2]
     edges = np.asarray(edges) - t0
@@ -383,7 +418,7 @@ def stepzoom(ax, lc, fit, k: int, color: str = 'k', data_color: str = TARGET_COL
     """Transition k of a steps.StepFit close up, in flux relative to the brighter level: the rows,
     the sharp step, and the step time with its 1 sigma bar and band."""
     tr = fit.transitions[k]
-    t0 = np.nanmin(seconds(lc))
+    t0 = time_zero(lc)
     top = max(tr.before, tr.after)
     half = max(frames * fit.dt, 4 * tr.sigma)
     near = np.abs(fit.t - tr.time) <= half
@@ -413,7 +448,7 @@ def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, fram
     table of the times, their differences, the step fit's change in % and mag, the new level's
     magnitude (m0, band as stepmodel) and DNR, the model's settings and the prediction's lines."""
     import matplotlib.pyplot as plt
-    t0 = np.nanmin(seconds(lc))
+    t0 = time_zero(lc)
     n = max(len(rows), 1)
     if fig is None:
         fig = plt.figure(figsize=(max(9.5, 2.6 * n), 8.2 + (0.4 if prediction else 0)))
@@ -581,7 +616,7 @@ def mag_histograms(lc, mags: dict, target: str, references: Sequence[str] = (), 
     ax_t, ax_c = fig.subplots(2, 1)
     m = np.asarray(mags[target], dtype=float)
     t = seconds(lc)
-    t = t - np.nanmin(t)
+    t = t - time_zero(lc)
     levels = fit.levels if fit is not None and fit.levels else []
     sets = []
     if len(levels) > 1:
