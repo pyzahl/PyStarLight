@@ -349,14 +349,22 @@ def _finish(fit: StepFit, cps: list) -> StepFit:
             # a flash returns to where it came from: its neighbours differ less than it rises above
             # them. A clear stretch between a cloud level and an occultation's bottom is no flash
             # (its neighbours differ by the event's depth); joining it would remove the D or R.
+            # Nor is a level beside a dip deeper than its own rise (both against the typical flux):
+            # that is the baseline, lifted by clouds, and its edge the D or R.
             bump = [i for i in range(1, len(levels) - 1)
                     if levels[i].value > max(levels[i - 1].value, levels[i + 1].value)
                     and levels[i].value - typical > max(3 * zerr[i], 0.1 * abs(typical))
+                    and levels[i].value - typical
+                    > typical - min(levels[i - 1].value, levels[i + 1].value)
                     and abs(levels[i - 1].value - levels[i + 1].value)
                     < levels[i].value - max(levels[i - 1].value, levels[i + 1].value)]
-            if bump:                    # a flash: join it to both neighbours
+            if bump:
                 i = max(bump, key=lambda j: levels[j].value)
-                del cps[i - 1:i + 1]
+                a, b = levels[i - 1].value, levels[i + 1].value
+                if abs(a - b) <= max(3 * math.hypot(zerr[i - 1], zerr[i + 1]), 0.1 * abs(typical)):
+                    del cps[i - 1:i + 1]        # the same level on both sides: join it to both
+                else:                           # a flash at a step: join it to the brighter side,
+                    cps.pop(i - 1 if a > b else i)      # the step itself stays
                 continue
         z = [abs(cval[i] - cval[i + 1]) / math.hypot(cerr[i], cerr[i + 1]) for i in range(len(cps))]
         mid = [i for i in range(1, len(levels) - 1) if levels[i].n <= 2 * min_len

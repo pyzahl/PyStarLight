@@ -134,6 +134,29 @@ def test_a_clear_stretch_before_an_occultation_under_clouds_is_no_flash():
     assert ('D', 300) in kinds and ('R', 360) in kinds, kinds
 
 
+def test_flash_rule_keeps_the_occultation_under_drifting_clouds():
+    """Menoetius 2026-01-04 again (2026-12-16): the cloud wander's highest stretch before D rose a
+    little more above its neighbours (a cloud level, the bottom) than these differed: taken for a
+    flash, and the 95 % drop's D and R were lost."""
+    rng = np.random.default_rng(12)
+    y = np.full(T.size, 0.17)
+    y[:100] = 0.142                                            # cloud
+    y[100:250] = 0.276                                         # clearest stretch, up to D
+    y[250:290] = 0.012                                         # the occultation
+    y[290:] = 0.177
+    y += rng.normal(0, 0.02, T.size)
+    kinds = [(tr.kind, tr.index) for tr in steps.fit_steps(T, y).transitions]
+    assert ('D', 250) in kinds and ('R', 290) in kinds, kinds
+
+
+def test_flash_right_before_an_occultation_leaves_its_step():
+    y = event(T[100], T[130], depth=0.95, noise=0.02, seed=6)
+    y[95:100] += 1.5                                           # rises more than the drop is deep
+    fit = steps.fit_steps(T, y)
+    assert [tr.kind for tr in fit.transitions] == ['D', 'R']
+    assert abs(fit.transitions[0].index - 100) <= 1 and abs(fit.transitions[1].index - 130) <= 1
+
+
 def test_main_event_is_the_deepest():
     ev = [{'drop_fraction': 0.37, 'dnr': 1.5}, {'drop_fraction': 0.94, 'dnr': 5.8}, {'drop_fraction': 0.5}]
     assert steps.main_event(ev) == 1 and steps.main_event([]) == -1

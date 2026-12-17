@@ -14,6 +14,10 @@ uses [Semantic Versioning](https://semver.org/).
 - **Manual:** zoom, pan and the coordinates under the mouse; the time axis explained.
 
 ### Fixed
+- **Step fit under drifting clouds:** an occultation's D and R could be lost although the drop was deep
+  (Menoetius 2026-01-04, 95 %): the clearest stretch before it was taken for a scintillation flash and
+  removed together with the D. A level beside a dip deeper than its own rise is no flash any more, and a
+  flash right at a step is joined to its brighter side, so the step stays.
 - **Settings editor:** check boxes (on / off settings) had no effect: the click failed with an error in
   the terminal and the change was not taken over.
 
