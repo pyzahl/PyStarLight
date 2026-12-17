@@ -408,6 +408,7 @@ json_report = true
 movie = ""
 movie_crf = 23             # H.264 quality: lower = better and larger
 movie_bin = 2              # MP4: bin 2x2 (sky noise is what costs: 1 is ~4x larger)
+movie_min_width = 640      # MP4: small recordings are binned less or enlarged to this width; 0 = never
 movie_target = true        # MP4: the target's open cross and name on each frame (as the player)
 movie_curve = true         # MP4: its light curve below the frame, step fit, D / R, time cursor
 

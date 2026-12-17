@@ -11,6 +11,7 @@ Needs matplotlib (pip install "starlight-photometry[plot]").
 from __future__ import annotations
 
 import contextlib
+import textwrap
 import warnings
 from datetime import datetime, timedelta
 from typing import Optional, Sequence
@@ -84,6 +85,7 @@ def zscale(image: np.ndarray) -> tuple[float, float]:
     return ZScaleInterval().get_limits(image)
 
 
+TEXT_COLUMNS = 96           # summary(): characters per line of the step fit's text (8 pt, 7 in wide)
 EDGE_MARGIN = 0.02          # field(): share of the width / height left out at each edge (at least 4 px)
 OSD_BAND = 0.2              # field(): an OSD is looked for in this share of the height at the top and bottom
 
@@ -673,8 +675,10 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
     gone = rejected_lines(steps[0])[:6] if steps is not None and mags is not None else []
     if gone:
         lines = ([*lines, ''] if lines else []) + ['Left out (look like clouds):', *gone]
+    # a line wider than the figure would make the constrained layout squeeze every panel
+    lines = [w for ln in lines for w in (textwrap.wrap(ln, TEXT_COLUMNS, subsequent_indent='    ') or [''])]
     if fig is None:
-        size = (figsize[0], figsize[1] + (1.6 if events else 0) + 0.18 * min(len(lines), 12)) \
+        size = (figsize[0], figsize[1] + (1.6 if events else 0) + 0.18 * min(len(lines), 18)) \
             if lines else figsize
         fig = plt.figure(figsize=size, constrained_layout=True)
     else:

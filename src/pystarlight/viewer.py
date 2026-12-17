@@ -2560,6 +2560,7 @@ class Viewer:
                     return tangra.write_movie(mv, out_mv, start, stop, lossless=kind == 'mkv',
                                               crf=int(oc.get('movie_crf', 23)),
                                               bin_factor=int(oc.get('movie_bin', 2)),
+                                              min_width=int(oc.get('movie_min_width', 640)),
                                               target=bool(oc.get('movie_target', True)),
                                               curve=bool(oc.get('movie_curve', True)))
 

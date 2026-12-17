@@ -23,6 +23,10 @@ uses [Semantic Versioning](https://semver.org/).
   flash right at a step is joined to its brighter side, so the step stays.
 - **Diffraction fit** takes the main event (the deepest), or a double star's labelled steps; it ran from the
   first D to the last R, so cloud steps before the occultation made it fit a double star that is none.
+- **Summary figure:** long lines in the list of left-out steps squeezed all panels to the left; they wrap now.
+- **MP4 copy of small recordings** (camera ROI) was binned down to a tiny picture: they are binned less or
+  enlarged to at least `[output] movie_min_width` (640) pixels (`pystarlight movie --min-width`), and the
+  D / R times in its light curve stay inside the picture.
 - **Settings editor:** check boxes (on / off settings) had no effect: the click failed with an error in
   the terminal and the change was not taken over.
 

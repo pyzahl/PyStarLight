@@ -624,15 +624,23 @@ def binned(image: np.ndarray, factor: int) -> np.ndarray:
     return image[:h, :w].reshape(h // factor, factor, w // factor, factor).mean(axis=(1, 3))
 
 
+def _smoothed(image: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian smoothing (sigma in pixels; 0 = none): the sky noise that binning would have averaged."""
+    if sigma <= 0:
+        return image
+    import cv2
+    return cv2.GaussianBlur(image.astype(np.float32), (0, 0), sigma)
+
+
 def stretch_of(reader, start: int = 0, stop: Optional[int] = None, n: int = 16,
-               factor: int = 1) -> tuple[float, float, float]:
+               factor: int = 1, smooth: float = 0.0) -> tuple[float, float, float]:
     """One display stretch for the whole movie (an occultation shows as a dimming, not as a
     re-scaled frame): (black, soft, white) for stretch(). From the median of n frames spread
     over the range: black 2 sigma below the sky, soft 3 sigma (sky noise of the frames, binned
     as the movie is), white the brightest star."""
     stop = len(reader) - 1 if stop is None else stop
     idx = np.unique(np.linspace(start, stop, min(n, stop - start + 1)).round().astype(int))
-    frames = [binned(reader.read(int(i)).image.astype(np.float32), factor) for i in idx]
+    frames = [_smoothed(binned(reader.read(int(i)).image.astype(np.float32), factor), smooth) for i in idx]
     med = np.median(frames, axis=0)
     sky = float(np.median(med))
     sigma = 1.4826 * float(np.median(np.abs(frames[0] - sky))) or 1.0
@@ -649,10 +657,21 @@ def stretch(image: np.ndarray, black: float, soft: float, white: float) -> np.nd
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def movie_scale(width: int, bin_factor: int, min_width: int) -> tuple[int, int]:
+    """(bin, enlarge) of the MP4 for frames `width` wide: binned bin_factor x bin_factor unless that
+    makes the picture narrower than min_width (then binned less); a recording narrower than that
+    itself (a camera ROI) enlarged by a whole factor."""
+    factor = max(1, int(bin_factor))
+    while factor > 1 and width // factor < min_width:
+        factor -= 1
+    return factor, max(1, math.ceil(min_width / (width // factor)))
+
+
 def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps: Optional[float] = None,
                 lossless: bool = False, crf: int = 23, bin_factor: int = 2, denoise: bool = True,
                 limits: Optional[tuple[float, float, float]] = None, overlay: bool = True,
                 target: bool = False, curve: bool = False, analysis: Optional[dict] = None,
+                min_width: int = 0,
                 progress: Optional[Callable[[int, int], None]] = None,
                 cancel: Optional[Callable[[], bool]] = None) -> dict:
     """The movie (frames start..stop) as a compressed file through FFmpeg.
@@ -662,6 +681,7 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
     burnt in, binned 2 x 2 (bin_factor); plays everywhere, but lossy: to look at, not to
     measure. Sky noise is what costs: an ASTRID recording (1456 x 1088) takes about 0.1 MB per
     frame binned, 0.45 MB with bin_factor=1.
+    min_width: small recordings are binned less or enlarged to this width (movie_scale); 0 = never.
     target / curve (as the player shows them, from the analysis next to the recording,
     <movie>.pystarlight.csv + .event.json, capture.playdata.load_analysis; or analysis= its
     result): the target's open cross and name on each frame, and below the frame its light
@@ -675,8 +695,10 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
         raise RuntimeError('ffmpeg not found (sudo apt install ffmpeg)')
     stop = len(reader) - 1 if stop is None else min(stop, len(reader) - 1)
     first = reader.read(start)
-    factor = 1 if lossless else max(1, int(bin_factor))
-    h, w = binned(first.image, factor).shape
+    factor, zoom = (1, 1) if lossless else movie_scale(first.image.shape[1], bin_factor, min_width)
+    h, w = (zoom * n for n in binned(first.image, factor).shape)
+    # binned less than asked or enlarged: smoothed instead (the noise makes the file size)
+    smooth = 0.8 if denoise and (zoom > 1 or factor < bin_factor) and not lossless else 0.0
     fps = fps or _movie_fps(reader, start, stop) or 25.0
     sixteen = lossless and first.image.dtype.itemsize > 1
     note = ''
@@ -688,7 +710,7 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
         target = curve = False
     if target and not analysis.get('xy'):
         target, note = False, 'the analysis has no target positions: no target mark'
-    panel = _curve_panel(analysis, w, start, stop, factor) if curve else None
+    panel = _curve_panel(analysis, w, start, stop) if curve else None
     colour = target or curve
     H = h + (panel.shape[0] if panel is not None else 0)
     if lossless:
@@ -706,7 +728,7 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
         else:
             vf = ['-vf', ('hqdn3d=6:6:0:0,' if denoise else '') + pad]
         if limits is None:
-            limits = stretch_of(reader, start, stop, factor=factor)
+            limits = stretch_of(reader, start, stop, factor=factor, smooth=smooth)
     cmd = [ffmpeg, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', pix, '-s', f'{w}x{H}',
            '-r', f'{fps:.6f}', '-i', '-', *vf, *codec, str(path)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -719,12 +741,14 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
             if lossless:
                 out = fr.image.astype('<u2' if sixteen else np.uint8, copy=False)
             else:
-                out = stretch(binned(fr.image, factor), *limits)
+                import cv2
+                out = stretch(_smoothed(binned(fr.image, factor), smooth), *limits)
+                if zoom > 1:
+                    out = cv2.resize(out, (w, h), interpolation=cv2.INTER_LINEAR)
                 if colour:
-                    import cv2
                     out = cv2.cvtColor(out, cv2.COLOR_GRAY2BGR)
                     if target:
-                        _mark_target(out, analysis, fr.index, factor)
+                        _mark_target(out, analysis, fr.index, factor / zoom)
                 if overlay:
                     _stamp(out, f'{fr.index}  {fr.date or ""} {fr.time or ""}'.strip())
                 if panel is not None:
@@ -742,7 +766,7 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
         proc.wait()
         Path(path).unlink(missing_ok=True)
         raise
-    return {'path': str(path), 'frames': n, 'fps': fps, 'lossless': lossless, 'bin': factor,
+    return {'path': str(path), 'frames': n, 'fps': fps, 'lossless': lossless, 'bin': factor, 'zoom': zoom,
             'target': target, 'curve': panel is not None, 'note': note,
             'bytes': Path(path).stat().st_size}
 
@@ -766,7 +790,7 @@ def analysis_of(path) -> Optional[dict]:
     return load_analysis(path, times)
 
 
-def _mark_target(img: np.ndarray, c: dict, index: int, factor: int):
+def _mark_target(img: np.ndarray, c: dict, index: int, factor: float):
     """The player's target mark: four ticks around the star (it stays visible), the name up
     and to the right on a dark box."""
     import cv2
@@ -798,7 +822,7 @@ def _mark_target(img: np.ndarray, c: dict, index: int, factor: int):
                     cv2.LINE_AA)
 
 
-def _curve_panel(c: dict, w: int, start: int, stop: int, factor: int) -> np.ndarray:
+def _curve_panel(c: dict, w: int, start: int, stop: int) -> np.ndarray:
     """The player's light-curve track over frames start..stop, w wide: flux (min / max per
     pixel column), step-fit levels, D / R with their times, the title; no cursor."""
     import cv2
@@ -853,8 +877,9 @@ def _curve_panel(c: dict, w: int, start: int, stop: int, factor: int) -> np.ndar
             continue
         xi = x(i)
         cv2.line(p, (xi, y0 - 12), (xi, y1), EVENT_BGR, 1)
-        cv2.putText(p, f'{kind} {txt}', (xi + 3, int((42 if k % 2 else 30) * s)), font, scale,
-                    EVENT_BGR, 1, cv2.LINE_AA)
+        (tw, _), _ = cv2.getTextSize(f'{kind} {txt}', font, scale, 1)
+        cv2.putText(p, f'{kind} {txt}', (max(2, min(xi + 3, w - tw - 4)), int((42 if k % 2 else 30) * s)),
+                    font, scale, EVENT_BGR, 1, cv2.LINE_AA)
     for v in (0.0, 1.0):
         if lo <= v <= hi:
             (tw, _), _ = cv2.getTextSize(f'{v:g}', font, scale, 1)
@@ -914,6 +939,8 @@ def main(argv=None) -> int:
     p.add_argument('--lossless', action='store_true', help='FFV1 in MKV, the recorded pixels')
     p.add_argument('--crf', type=int, default=23, help='H.264 quality (lower = better, larger)')
     p.add_argument('--bin', type=int, default=2, help='bin N x N pixels (MP4 only; 1: full size, ~4x larger)')
+    p.add_argument('--min-width', type=int, default=640,
+                   help='small recordings are binned less or enlarged to at least this width (MP4; 0: never)')
     p.add_argument('--no-denoise', action='store_true', help='no spatial denoising (MP4)')
     p.add_argument('--no-overlay', action='store_true', help='no frame number / time burnt in')
     p.add_argument('--target', action='store_true',
@@ -927,8 +954,8 @@ def main(argv=None) -> int:
         p.error('the output would overwrite the recording')
     with open_movie(str(src)) as reader:
         res = write_movie(reader, out, a.start, a.stop, fps=a.fps, lossless=a.lossless, crf=a.crf,
-                          bin_factor=a.bin, denoise=not a.no_denoise, overlay=not a.no_overlay,
-                          target=a.target, curve=a.curve,
+                          bin_factor=a.bin, min_width=a.min_width, denoise=not a.no_denoise,
+                          overlay=not a.no_overlay, target=a.target, curve=a.curve,
                           progress=lambda i, last: print(f'\rframe {i} / {last}', end='', flush=True))
     if res.get('note'):
         print(f'\n{res["note"]}', end='')

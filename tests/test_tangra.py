@@ -190,3 +190,53 @@ def test_movie_without_analysis_says_so(run, tmp_path):
         h = mv.shape[0] // 2
     assert not res['target'] and not res['curve'] and 'no analysis' in res['note']
     assert _first_frame(tmp_path / 'b.mp4').shape[0] == h       # binned frame only
+
+
+def test_movie_scale_keeps_small_recordings_readable():
+    assert tangra.movie_scale(1456, 2, 640) == (2, 1)           # ASTRID: binned as asked
+    assert tangra.movie_scale(816, 2, 640) == (1, 1)            # binned it would be 408 wide
+    assert tangra.movie_scale(408, 2, 640) == (1, 2)            # a camera ROI: enlarged
+    assert tangra.movie_scale(408, 2, 0) == (2, 1)
+
+
+@pytest.mark.skipif(shutil.which('ffmpeg') is None, reason='no ffmpeg')
+def test_small_movie_is_enlarged_with_its_mark(run, tmp_path):
+    path, lc = run
+    t = lc['target']
+    analysis = {'frames': t['frame'], 'flux': lc.normalized(window=9), 'xy': (t['xc'], t['yc']),
+                'label': 'TYC 1-2-3', 'target': 'target', 'what': '', 'levels': [],
+                'marks': [(8.5, 'R', '00:00:02.180')]}
+    out = tmp_path / 'z.mp4'
+    with open_movie(path) as mv:
+        h, w = mv.shape
+        res = tangra.write_movie(mv, out, 0, 9, min_width=2 * w, target=True, curve=True, analysis=analysis)
+    assert (res['bin'], res['zoom']) == (1, 2)
+    f = _first_frame(out).astype(int)
+    assert f.shape[1] == 2 * w and f.shape[0] > 2 * h
+    g, r = f[..., 1], f[..., 2]
+    red = np.argwhere((r > 150) & (r - g > 80))                 # the cross, around twice the position
+    cy, cx = 2 * t['yc'][0] + 0.5, 2 * t['xc'][0] + 0.5
+    near = red[(np.abs(red[:, 0] - cy) < 30) & (np.abs(red[:, 1] - cx) < 30)]
+    assert len(near) > 10
+    assert abs((near[:, 1].min() + near[:, 1].max()) / 2 - cx) < 12
+
+
+def test_long_text_lines_do_not_squeeze_the_summary(run):
+    """The list of left-out steps is wider than the page: wrapped, the light curve keeps its width."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    from pystarlight import plot, steps
+    _, lc = run
+    fit = steps.fit_steps(plot.seconds(lc), lc.normalized(window=9))
+    assert fit.transitions
+    fit.rejected = [{'kind': 'D', 'time': float(fit.t[3]), 'change_fraction': 0.3, 'dnr': 1.4,
+                     'reasons': ["no larger than the references' cloud steps (51 % in ref2 within 60 s)"]}]
+    mags = {'target': 12 - 2.5 * np.log10(np.clip(lc['target']['signal'], 1, None))}
+    with plot.style():                                          # the fonts the viewer draws with
+        fig = plot.summary(lc, np.zeros((60, 80)), [], 'target', [], mags=mags, steps=(fit, 12.0))
+        fig.canvas.draw()
+        width = max(ax.get_position().width for ax in fig.axes)
+        plt.close(fig)
+    assert width > 0.8
