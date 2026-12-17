@@ -114,3 +114,14 @@ def test_sky_correction_not_applied_on_a_flat_sky():
     assert not res['applied'] and 'fluctuation' in res['why']
     assert clouds.sky_correction(_lc(sig, bk, flat, pos), ['target'], ['r1', 'r2'], [], 'target', 0.1)[
         'why'].startswith('no sky aperture')
+
+
+def test_cloudy_tells_clouds_from_a_clear_sky():
+    """step_cloud_check = "auto" tests the steps only when the references show clouds."""
+    _, sig, _, _ = _scene(4)
+    refs = [r for r in sig if r != 'target']
+    assert clouds.cloudy(sig, refs, 0.1, 31)
+    rng = np.random.default_rng(8)
+    clear = {r: 1000 * (1 + rng.normal(0, 0.2, 3000)) for r in refs}     # noisy, no clouds
+    assert not clouds.cloudy(clear, refs, 0.1, 31)
+    assert not clouds.cloudy(clear, [], 0.1, 31)

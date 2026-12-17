@@ -6,7 +6,8 @@ references' ensemble then leaves waves in the target's curve, and the step fit m
 of such a wave for a D or R (Menoetius 2026-01-04, CZ-Data: three false steps of 24-34 % in the
 first minute, DNR 1-2, under up to 70 % extinction; the occultation: 95 %, DNR 3 and 7).
 
-check_steps (off by default; [analysis] step_cloud_check = true) tests every step of the target's fit:
+check_steps ([analysis] step_cloud_check = "auto": only when the references show clouds, `cloudy`; "on",
+"off") tests every step of the target's fit:
 
 1. sharpness (steps.ramp): an occultation is sharp to a frame (or the Fresnel scale plus the
    star's size, step_max_ramp_s); a step clearly better fitted as a ramp of seconds is a cloud;
@@ -66,6 +67,23 @@ def transmission(signals: dict, refs, rows: int) -> np.ndarray:
     tot = _smooth(np.nansum([np.asarray(signals[r], dtype=float) for r in refs], axis=0), rows)
     top = np.nanpercentile(tot, 95)
     return tot / top if top > 0 else np.full(tot.shape, np.nan)
+
+
+def cloudy(signals: dict, refs, dt: float, window: int = 101, below: float = 0.8) -> bool:
+    """The references show clouds: their sum, or one of them alone (a small cloud), smoothed as
+    check_steps does (at least 5 s), is under `below` of its clear level for at least 2 % of the
+    recording, by more than 4 sigma of its smoothed noise."""
+    rows = max(window, _rows(5.0, dt))
+    for group in [list(refs), *([r] for r in refs)] if refs else []:
+        raw = np.nansum([np.asarray(signals[r], dtype=float) for r in group], axis=0)
+        trans = transmission(signals, group, rows)
+        med = float(np.nanmedian(raw))
+        if not np.isfinite(trans).any() or med <= 0:
+            continue
+        noise = st._noise(raw) / med / math.sqrt(rows)
+        if np.nanpercentile(trans, 2) < below - 4 * noise:
+            return True
+    return False
 
 
 def reference_steps(t, signals: dict, refs, rows: int, min_drop: float = 0.0) -> list[dict]:

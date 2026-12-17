@@ -7,6 +7,9 @@ uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- **Cloud check of the step fit is automatic** (`[analysis] step_cloud_check = "auto"`, new default): steps
+  that look like clouds are left out only when the reference stars show clouds; under a clear sky nothing is
+  tested. `"on"` / `"off"` (or `true` / `false`) as before.
 - **Time axes start at the movie's frame 0** (mid-exposure) in every figure, also when the run started at a
   later frame: its curve then begins at that frame's time (about N / frame rate) instead of 0, and a time
   reads the same in every run of a recording. From frame 0's own time stamp, so dropped frames do not shift
@@ -18,6 +21,8 @@ uses [Semantic Versioning](https://semver.org/).
   (Menoetius 2026-01-04, 95 %): the clearest stretch before it was taken for a scintillation flash and
   removed together with the D. A level beside a dip deeper than its own rise is no flash any more, and a
   flash right at a step is joined to its brighter side, so the step stays.
+- **Diffraction fit** takes the main event (the deepest), or a double star's labelled steps; it ran from the
+  first D to the last R, so cloud steps before the occultation made it fit a double star that is none.
 - **Settings editor:** check boxes (on / off settings) had no effect: the click failed with an error in
   the terminal and the change was not taken over.
 

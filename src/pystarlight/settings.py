@@ -36,6 +36,7 @@ HINTS = {
         'pysyzygos_observations.inbox': 'dir',
     },
     'choices': {
+        'analysis.step_cloud_check': ['auto', 'on', 'off'],
         'observer.telescope_type': ['Refractor', 'Newtonian', 'SCT', 'Dobsonian', 'Binoculars', 'Other',
                                     'None', 'Electronic'],
     },

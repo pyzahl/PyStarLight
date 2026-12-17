@@ -196,3 +196,21 @@ def test_monte_carlo_sees_correlated_noise():
         assert 0.3 < fit.mc['sigma'][k] / fit.sigma_fit[k] < 3
     rows = dif.compare(type('S', (), {'transitions': []})(), fit)        # no step fit: no rows, no error
     assert rows == []
+
+
+def test_cloud_waves_are_no_double_star():
+    """Menoetius 2026-01-04: shallow cloud steps before the occultation; the fit took them for a double
+    star's D1 D2 R1 and ran from the first D to the last R. Only the main event is fitted."""
+    from pystarlight import steps
+    t = np.arange(0, 80, 0.1)
+    y = _synthetic([dif.Component([(60.033, 66.371)])], t)
+    for a, b, f in ((5, 15, 0.6), (25, 35, 0.7), (45, 52, 0.65)):
+        y[(t >= a) & (t < b)] *= f
+    sf = steps.fit_steps(t, y)
+    assert len(sf.transitions) == 8
+    fit = dif.from_steps(sf, Z, 5.0, band=dif.Band.monochromatic(600))
+    assert fit.flux_ratio is None and set(fit.times) == {'D', 'R'}
+    rows = dif.compare(sf, fit)
+    assert [r['kind'] for r in rows] == ['D', 'R']
+    assert abs(rows[0]['diffraction'] - 60.033) < 0.05 and abs(rows[1]['diffraction'] - 66.371) < 0.05
+    assert all(abs(r['difference']) < 0.1 for r in rows)

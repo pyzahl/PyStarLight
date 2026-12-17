@@ -256,6 +256,7 @@ class DiffractionFit:
     refit: object = field(default=None, repr=False)     # refit(y): the same fit of other data
     sigma_fit: dict = field(default_factory=dict)       # name -> sigma from the covariance alone
     mc: dict | None = None                              # monte_carlo(): trials, phi, sigma per name
+    steps: list | None = None                           # from_steps: the step fit's transitions fitted
 
     def components(self) -> list[dict]:
         """Per component of a double star (one entry for a single star): its D, R, duration and
@@ -449,39 +450,72 @@ def monte_carlo(dfit: DiffractionFit, trials: int = 100, seed: int = 0, progress
     return dfit
 
 
-def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | None = None,
-               band: Band | None = None, double='auto', diameter_km: float = 0.0, limb: float = 0.6,
-               fit_diameter: bool = False, pad_frames: int = 25) -> DiffractionFit:
-    """The diffraction fit of the main event of a steps.StepFit (first D to last R), on its data
-    (stepfit.t, .y) within pad_frames of the event, started from its levels and times.
-    exposure: default the frame interval (as the step fit assumes). double: True / False / 'auto'
-    (two D and two R steps, or two stars in stepfit.stars). For a double star the steps are paired
-    into components as stepfit.stars (doublestar.label) says, else by the light each one takes away
-    / brings back (first two D, last two R). Component 1 = star 1, the first to disappear."""
+def event_steps(stepfit, double='auto') -> tuple[list, list, bool]:
+    """(D steps, R steps, double) of the event to fit: the two stars' first D and R when the steps are
+    a double star's (stepfit.stars, else doublestar.label, consistent), otherwise the main event's
+    (steps.main_event, the deepest) alone: other dips, e.g. waves of patchy clouds, are not part of
+    it. double=True without known stars: the first two D and the last two R."""
+    from . import doublestar
+    from . import steps as st
     tr = stepfit.transitions
     ds = [x for x in tr if x.kind == 'D']
     rs = [x for x in tr if x.kind == 'R']
     if not ds or not rs or rs[-1].time <= ds[0].time:
         raise ValueError('the step fit has no D followed by an R')
-    dt = float(stepfit.dt)
-    exposure = dt if exposure is None else exposure
-    t, y = np.asarray(stepfit.t, dtype=float), np.asarray(stepfit.y, dtype=float)
-    sel = (t >= ds[0].time - pad_frames * dt) & (t <= rs[-1].time + pad_frames * dt)
-    t, y = t[sel], y[sel]
-    base = max(ds[0].before, rs[-1].after)
-    bottom = min(min(x.after for x in ds), min(x.before for x in rs))
     lab = getattr(stepfit, 'stars', None)       # doublestar.Labelling: the steps' stars known
-    if double == 'auto':
-        double = lab.n_stars >= 2 if lab is not None else len(ds) >= 2 and len(rs) >= 2
     if double and lab is not None and lab.n_stars >= 2:
         first = {}
         for d, r, star in lab.events():         # each star's first occultation
-            first.setdefault(star, (tr[d].time, tr[r].time))
-        events = [first[1], first[2]]
+            first.setdefault(star, (tr[d], tr[r]))
+        if 1 in first and 2 in first:
+            pair = [first[1], first[2]]
+            return [p[0] for p in pair], [p[1] for p in pair], True
+    if double is True or double == 'auto':
+        four = len(ds) >= 2 and len(rs) >= 2
+        if double == 'auto' and four:
+            guess = doublestar.label(stepfit) if lab is None else None
+            four = guess is not None and guess.consistent and guess.n_stars >= 2 and len(tr) == 4
+        if four:
+            return ds[:2], rs[-2:], True
+    events = st.event_report(stepfit)['events']
+    if not events:
+        raise ValueError('the step fit has no D followed by an R')
+    e = events[st.main_event(events)]
+    return [tr[e['D']]], [tr[e['R']]], double is True
+
+
+def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | None = None,
+               band: Band | None = None, double='auto', diameter_km: float = 0.0, limb: float = 0.6,
+               fit_diameter: bool = False, pad_frames: int = 25) -> DiffractionFit:
+    """The diffraction fit of the main event of a steps.StepFit (event_steps), on its data (stepfit.t,
+    .y) within pad_frames of the event and short of other steps, started from its levels and times.
+    exposure: default the frame interval (as the step fit assumes). double: True / False / 'auto'
+    (two D and two R steps, or two stars in stepfit.stars). For a double star the steps are paired
+    into components as stepfit.stars (doublestar.label) says, else by the light each one takes away
+    / brings back (first two D, last two R). Component 1 = star 1, the first to disappear."""
+    tr = stepfit.transitions
+    ds, rs, double = event_steps(stepfit, double)
+    dt = float(stepfit.dt)
+    exposure = dt if exposure is None else exposure
+    t, y = np.asarray(stepfit.t, dtype=float), np.asarray(stepfit.y, dtype=float)
+    begin, end = min(ds, key=lambda x: x.time), max(rs, key=lambda x: x.time)
+    t0, t1 = begin.time - pad_frames * dt, end.time + pad_frames * dt
+    for x in tr:                                # another step within the margin: the data end before it
+        if x.time < begin.time:
+            t0 = max(t0, x.time + dt)
+        elif x.time > end.time:
+            t1 = min(t1, x.time - dt)
+    sel = (t >= t0) & (t <= t1)
+    t, y = t[sel], y[sel]
+    base = max(begin.before, end.after)
+    bottom = min(min(x.after for x in ds), min(x.before for x in rs))
+    lab = getattr(stepfit, 'stars', None)       # doublestar.Labelling: the steps' stars known
+    if double and len(ds) == 2 and lab is not None and lab.n_stars >= 2:
+        events = [(d.time, r.time) for d, r in zip(ds, rs)]
         f0 = lab.shares[0] / (lab.shares[0] + lab.shares[1])
         initial = (base, bottom, events, min(max(f0, 0.05), 0.95))
-    elif double:
-        d1, d2, r1, r2 = ds[0], ds[1], rs[-2], rs[-1]
+    elif double and len(ds) == 2:
+        (d1, d2), (r1, r2) = ds, rs
         span = (base - bottom) or 1.0
         f_d1 = (d1.before - d1.after) / span           # light lost at the first D
         f_r1 = (r1.after - r1.before) / span           # light back at the first R
@@ -494,8 +528,10 @@ def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | Non
         initial = (base, bottom, events, min(max(f_d1, 0.05), 0.95))
     else:
         initial = (base, bottom, [(ds[0].time, rs[-1].time)], 1.0)
-    return fit_event(t, y, distance_au, v_perp, exposure=exposure, band=band, double=bool(double),
-                     diameter_km=diameter_km, limb=limb, fit_diameter=fit_diameter, initial=initial)
+    fit = fit_event(t, y, distance_au, v_perp, exposure=exposure, band=band, double=double and len(ds) == 2,
+                    diameter_km=diameter_km, limb=limb, fit_diameter=fit_diameter, initial=initial)
+    fit.steps = [*ds, *rs]
+    return fit
 
 
 def compare(stepfit, dfit: DiffractionFit) -> list[dict]:
@@ -504,7 +540,8 @@ def compare(stepfit, dfit: DiffractionFit) -> list[dict]:
     diffraction - step)."""
     out = []
     for kind in ('D', 'R'):
-        steps_k = sorted((x for x in stepfit.transitions if x.kind == kind), key=lambda x: x.time)
+        steps_k = sorted((x for x in (dfit.steps or stepfit.transitions) if x.kind == kind),
+                         key=lambda x: x.time)
         dif_k = sorted(((n, v) for n, v in dfit.times.items() if n.startswith(kind)), key=lambda nv: nv[1][0])
         if len(dif_k) == 1 and steps_k:                 # single star: first D / last R of the step fit
             steps_k = [steps_k[0] if kind == 'D' else steps_k[-1]]

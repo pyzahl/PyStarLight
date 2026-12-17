@@ -311,11 +311,11 @@ def test_every_editor_commits_and_check_boxes_toggle(qapp, tmp_path):
             kinds.add(w.kind)
     assert {'bool', 'int', 'float', 'str'} <= kinds
     assert not win.settings.text().strip()                       # nothing changed: nothing written
-    win.search.setText('step_cloud_check')
-    key = ('analysis', 'step_cloud_check')
+    win.search.setText('step_single_event')
+    key = ('analysis', 'step_single_event')
     win.widgets[key].editor.click()
     assert win.settings.row(key).value is True
-    assert 'step_cloud_check = true' in win.settings.text()
+    assert 'step_single_event = true' in win.settings.text()
     win.widgets[key].editor.click()
     assert win.settings.row(key).value is False
     win.settings._saved = win.settings.text()

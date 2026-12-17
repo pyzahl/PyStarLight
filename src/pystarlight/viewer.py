@@ -2936,7 +2936,15 @@ class Viewer:
             if mode == 'on':
                 self.say_job('diffraction fit: the step fit found no D / R event')
             return
-        double_pattern = kinds.count('D') >= 2 and kinds.count('R') >= 2
+        from . import diffraction as dif
+        double = dc.get('double_star', 'auto')
+        double = 'auto' if str(double).lower() == 'auto' else str(double).lower() in ('true', '1', 'yes')
+        try:
+            ds, rs, double_pattern = dif.event_steps(fit, double)
+        except ValueError as e:
+            if mode == 'on':
+                self.say_job(f'diffraction fit: {e}')
+            return
         from .station import movie_format, station_of
         lc = self._lc
         meta = getattr(lc, 'metadata', {}) or {}
@@ -2944,14 +2952,9 @@ class Viewer:
         site = site if 'lat' in site else None
         asteroid = self.recorded_target()[2] or str(meta.get('OBJNAME') or meta.get('OBJECT') or '').strip()
         date = next((d for d in lc.date if d), '')
-        d0 = next(tr.time for tr in fit.transitions if tr.kind == 'D')
-        r1 = [tr.time for tr in fit.transitions if tr.kind == 'R'][-1]
-        mid = (d0 + r1) / 2
-        double = dc.get('double_star', 'auto')
-        double = 'auto' if str(double).lower() == 'auto' else str(double).lower() in ('true', '1', 'yes')
+        mid = (min(x.time for x in ds) + max(x.time for x in rs)) / 2
 
         def work():
-            from . import diffraction as dif
             dist = float(dc.get('distance_au') or 0)
             speed = float(dc.get('shadow_speed_km_s') or 0)
             geo = {'source': 'config'}
@@ -3325,11 +3328,16 @@ class Viewer:
             self.say_job(msg)
 
     def _check_steps(self, fit, t, signals, refs, window):
-        """[analysis] step_cloud_check: the steps that look like clouds left out (clouds.check_steps)."""
+        """[analysis] step_cloud_check: the steps that look like clouds left out (clouds.check_steps);
+        "auto": only when the references show clouds (clouds.cloudy)."""
         a = self.cfg['analysis']
-        if not a.get('step_cloud_check', False) or not fit.transitions:
+        mode = str(a.get('step_cloud_check', 'auto')).lower()
+        if mode in ('off', 'false', 'no', '0') or not fit.transitions:
             return fit
         from . import clouds
+        if mode == 'auto' and not clouds.cloudy(signals, refs, fit.dt, window,
+                                                float(a.get('step_cloudy_below', 0.8))):
+            return fit
         fit = clouds.check_steps(fit, t, signals, refs, window=window,
                                  max_ramp_s=float(a.get('step_max_ramp_s', 1.0)),
                                  cloud_window_s=float(a.get('step_cloud_window_s', 60.0)),

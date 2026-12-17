@@ -478,6 +478,7 @@ def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, fram
         ax = fig.add_subplot(gs[1, k])
         sig = max(r['step_sigma'], r['diffraction_sigma'] if np.isfinite(r['diffraction_sigma']) else 0)
         half = max(frames * stepfit.dt, 4 * sig, 1.5 * abs(r['difference']))
+        half = min(half, max(frames * stepfit.dt, last - first))    # a failed fit's sigma: no empty panel
         c = r['step']
         sel = np.abs(t - c) <= half
         ax.plot(t[sel] - t0, np.asarray(stepfit.y)[sel] / top, 'o', ms=2.5, color=TARGET_COLOR, zorder=3)
