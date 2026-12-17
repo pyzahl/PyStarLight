@@ -2,6 +2,7 @@
 
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -292,4 +293,30 @@ def test_window_text_tab_round_trip(qapp, files):
     assert box and win.tabs.currentIndex() == 1                  # stays on the broken text
     win.settings._saved = win.settings.text()
     win._text_loaded = None
+    win.close()
+
+
+def test_every_editor_commits_and_check_boxes_toggle(qapp, tmp_path):
+    """Each kind of editor reads its own value (a check box has no text line), on our own template."""
+    import pystarlight
+    qtgui, app = qapp
+    t = Path(pystarlight.__file__).with_name('config_template.toml')
+    win = qtgui.SettingsWindow(Settings(tmp_path / 'c.toml', template=t))
+    win.search.setText('e')                                      # rows of many sections at once
+    kinds = set()
+    for w in list(win.widgets.values()):
+        if w.row.editable:
+            w._parse()
+            w.commit()
+            kinds.add(w.kind)
+    assert {'bool', 'int', 'float', 'str'} <= kinds
+    assert not win.settings.text().strip()                       # nothing changed: nothing written
+    win.search.setText('step_cloud_check')
+    key = ('analysis', 'step_cloud_check')
+    win.widgets[key].editor.click()
+    assert win.settings.row(key).value is True
+    assert 'step_cloud_check = true' in win.settings.text()
+    win.widgets[key].editor.click()
+    assert win.settings.row(key).value is False
+    win.settings._saved = win.settings.text()
     win.close()

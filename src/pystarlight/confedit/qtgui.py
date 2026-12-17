@@ -164,9 +164,10 @@ class RowWidget(QtWidgets.QFrame):
         return self.line.text()
 
     def _parse(self):
-        k, t = self.kind, self._text()
-        if k == 'bool':
+        k = self.kind
+        if k == 'bool':                     # a check box: no text to read
             return self.editor.isChecked()
+        t = self._text()
         if k == 'int':
             return int(t.strip().replace('_', ''))
         if k == 'float':

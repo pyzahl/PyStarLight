@@ -13,6 +13,10 @@ uses [Semantic Versioning](https://semver.org/).
   it; without one (VTI) from the frame number and the frame interval. UTC times are unchanged.
 - **Manual:** zoom, pan and the coordinates under the mouse; the time axis explained.
 
+### Fixed
+- **Settings editor:** check boxes (on / off settings) had no effect: the click failed with an error in
+  the terminal and the change was not taken over.
+
 ## [1.4.0] - 2026-12-08
 
 ### Added
