@@ -261,3 +261,18 @@ def test_transit_window_fits_a_movie(tmp_path, monkeypatch):
     v._ld_button.eventson = True
     v.cycle_baseline()                                       # refits the shown result
     assert json.loads(p.with_name('wasp.transit.json').read_text())['settings']['baseline_order'] == 2
+
+
+def test_levels_never_collapse_on_a_flat_sky():
+    """A frame whose sky is one value (clipped to 0): the two level knobs must not sit on each other."""
+    from types import SimpleNamespace
+
+    from pystarlight.fieldview import FieldViewer
+    img = np.zeros((100, 100), np.uint16)
+    img[40:46, 40:46] = 4000                         # one star on a sky of exact zeros
+    lo, hi = FieldViewer._zscale(SimpleNamespace(_field=(slice(None), slice(None))), img)
+    assert hi > lo
+    sky = np.random.default_rng(0).normal(300, 8, (100, 100))
+    lo2, hi2 = FieldViewer._zscale(SimpleNamespace(_field=(slice(None), slice(None))), sky)
+    from pystarlight import plot
+    assert (lo2, hi2) == tuple(float(v) for v in plot.zscale(sky))      # normal frames: unchanged

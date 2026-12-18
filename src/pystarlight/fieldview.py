@@ -715,12 +715,29 @@ class FieldViewer:
         return best
 
     def _zscale(self, image):
-        """zscale levels of the star field (an OSD bar or bright text would pull them)."""
+        """zscale levels of the star field (an OSD bar or bright text would pull them).
+
+        A field whose sky is one value (e.g. clipped to 0) gives zscale no spread: both slider knobs
+        would sit on that value. The upper level is then the field's brightest 0.1 % (at least
+        lower + 1).
+
+        Args:
+            image (numpy.ndarray): the frame.
+
+        Returns:
+            tuple[float, float]: (lower, upper) display level, upper > lower.
+        """
         field = getattr(self, '_field', (slice(None), slice(None)))
         try:
-            return plot.zscale(image[field])
+            sub = image[field]
+            lo, hi = plot.zscale(sub)
         except (IndexError, ValueError):                # a frame of another size
-            return plot.zscale(image)
+            sub = image
+            lo, hi = plot.zscale(image)
+        lo, hi = float(lo), float(hi)
+        if not hi > lo:
+            hi = max(float(np.percentile(sub, 99.9)), lo + 1.0)
+        return lo, hi
 
     def _useful_range(self, image, lo, hi):
         """Levels slider range: from the field's darkest 0.1 % to the brightest star's peak in the

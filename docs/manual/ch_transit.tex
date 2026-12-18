@@ -1,0 +1,129 @@
+\chapter{Transits (experimental)}
+\label{ch:transit}
+
+\cmd{pystarlight transit} fits exoplanet transits and other long, shallow dips. It is \textbf{experimental}: it
+has been tested on simulated data, against the reference code batman, and on TESS data from space (the two
+examples below), but not yet on a ground-based recording.
+
+\begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
+  \item[\cmd{pystarlight transit <movie>}] opens the same window as Analyze (Chapter~\ref{ch:analyze}): the same keys,
+    apertures, roles, star field, plate solution and \gui{Run}. Apertures and plate solution saved by Analyze are
+    loaded. Only the result differs: instead of the step fit, the target over its references is fitted with a
+    transit model. Times are shifted to mid-exposure, clouds traced by sky apertures and saturated references are
+    handled as in Analyze.
+  \item[\cmd{pystarlight transit <file>.csv}] or \cmd{<file>\_lc.fits} fits a light-curve file without a window:
+    a TESS or Kepler light curve from MAST, or a table of time in days, flux and (optionally) its error.
+\end{description}
+
+\section{The model and the fit}
+The star is a limb-darkened disc (uniform, linear, quadratic or Claret's four coefficients), the planet a dark disc
+on a circular orbit; the light it hides is summed ring by ring over the overlap, Kreidberg's way of evaluating the
+Mandel \& Agol light curve (agreement with batman about $10^{-7}$ of the flux). Long exposures are averaged over
+sub-steps. The flux is the transit times a \textbf{baseline}: a polynomial in time (one per transit when the data
+hold several), plus airmass when the site and the target's position are known.
+
+Fitted: the mid-transit time, $R_p/R_*$, the impact parameter $b$, $a/R_*$; optionally the limb darkening and the
+period. Reported: mid-transit in UTC and BJD\_TDB (the scale exoplanet databases use), depth, contact times T1--T4,
+the durations T14 and T23. The errors come from the fit's covariance, enlarged by the red-noise factor $\beta$
+(Winn et al.\ 2008) when the residuals are correlated.
+
+A single transit cannot tell the period: give it (\cmd{--period}, or \texttt{[transit] period\_days}); without one,
+3\,days are used and $a/R_*$ belongs to that period, while times, depth and durations do not depend on it.
+
+\begin{description}[style=nextline,leftmargin=1.4em,font=\sffamily\bfseries\color{accent}]
+  \item[\gui{base: linear}] (top bar) the baseline polynomial: \gui{base: const}, \gui{base: linear},
+    \gui{base: quadr}; a click refits the result on screen.
+  \item[\gui{LD: fixed}] limb darkening fixed at \texttt{[transit] limb\_darkening}, or fitted (\gui{LD: fit}).
+\end{description}
+Results go next to the movie or file: \file{<name>-transit.png} / \file{.pdf} (the light curve with transit times
+baseline, the data divided by the baseline with the model and 5-minute bins, residuals, the values) and
+\file{<name>.transit.json}. Settings: the \texttt{[transit]} table (Chapter~\ref{ch:config}). Command-line options
+for files: \cmd{--period}, \cmd{--fit-period} (several transits), \cmd{--fit-ld}, \cmd{--baseline N},
+\cmd{--column SAP\_FLUX}, \cmd{--show}.
+
+\section{Example: a TESS light curve}
+\label{sec:transit-lc}
+The script \file{tests/mast\_lc.py} fetches a TESS light curve from MAST (the archive of the Space Telescope Science
+Institute) with the \texttt{lightkurve} package, saves it as a CSV the transit tool reads, fits the transit and shows
+the data with the fit. It is not a test of the test suite: it needs the network.
+\begin{verbatim}
+uv run tests/mast_lc.py                          # WASP-121 b, its first SPOC sector
+uv run tests/mast_lc.py "WASP-18" 0 0.9414526    # star, sector index, period in days
+pystarlight transit mast_data/WASP-121_s0007.csv \
+    --period 1.2749255 --fit-ld
+\end{verbatim}
+The CSV has the columns \texttt{BJD\_TDB, flux, flux\_err}: the pipeline's PDCSAP flux (systematics removed), points
+it flagged left out. A time column named \texttt{BJD\ldots} is read as BJD\_TDB, one named \texttt{JD} or
+\texttt{JD\_UTC} as UTC Julian dates. The script stores everything under \file{mast\_data/} in the folder it runs in
+(ignored by git).
+
+\shot{transit_tess_lc}{WASP-121\,b in TESS sector 7, from \file{tests/mast\_lc.py}. \textbf{Top:} the whole sector
+with the fitted transit times each transit's own baseline (19 transits; the one at BTJD 1505 is cut by the data
+gap in the middle of the sector). \textbf{Middle:} all transits folded on the fitted period and divided by their
+baselines, 5-minute bins and the model; the values in the box. \textbf{Bottom:} residuals.}{fig:transittesslc}
+
+Result (period and limb darkening fitted): $R_p/R_* = 0.1215 \pm 0.0006$, $a/R_* = 3.82 \pm 0.05$, T14 $= 2.90$\,h,
+period $1.274930 \pm 0.000012$\,d, mid-transit BJD\_TDB 2458503.47314 $\pm$ 6\,s, scatter 1.14\,ppt per 2-minute
+point.
+
+\begin{note}[Limb darkening in the TESS band]
+  TESS observes in the red (600--1000\,nm), where the limb of the star is darker by less than the defaults
+  (0.40, 0.26) assume. With them fixed, the residuals show small dips at ingress and egress and $R_p/R_*$ comes out
+  3\,\% smaller (0.118). Fit the limb darkening (\cmd{--fit-ld}, \gui{LD: fit}; here 0.25, 0.16) or set the
+  published coefficients for the band.
+\end{note}
+
+\section{Example: a TESS image series as a test movie}
+\label{sec:transit-movie}
+\file{tests/mast\_lc\_cubes.py} turns TESS images into a movie PyStarLight opens: a folder of FITS frames. It
+exercises the whole chain of the transit window: tracking, photometry against reference stars, the fit.
+\begin{verbatim}
+uv run tests/mast_lc_cubes.py                    # WASP-18, two reference stars, 2 days
+uv run tests/mast_lc_cubes.py WASP-121 --days 1.5 --refs 3
+pystarlight transit mast_data/WASP-18_s0103_ffi_frames --period 0.9414526
+\end{verbatim}
+What it does:
+\begin{enumerate}
+  \item \textbf{Reference stars from the catalogue.} The TESS Input Catalog around the target is searched and the
+    candidates listed: up to 1.5\,mag brighter (never brighter than Tmag 6.8, which saturates) to 2\,mag fainter
+    than the target, at least 4 pixels from it, without a neighbour within 2 pixels that is less than 3\,mag fainter
+    (blended). The best \cmd{--refs} (default 2: closest in magnitude, then nearest) that fit into
+    \cmd{--max-size} (81 pixels) are kept.
+  \item \textbf{A cut-out that holds them.} TESScut cuts a piece of TESS's full-frame images for one sector, centred
+    and sized so that the target and the references fit with room for their aperture boxes (WASP-18: 59 $\times$ 59
+    pixels, centred 16 pixels east and 9 north of the star). \cmd{--size N} gives a fixed cut-out around the
+    target instead.
+  \item \textbf{The frames.} The stretch of \cmd{--days} (2) with the least background is chosen (scattered light swamps
+    parts of each TESS orbit; \cmd{--start} picks one by hand). Each cadence becomes one FITS file: the pipeline's
+    background is added back, as a camera sees it, all frames share one scale (brightest star near 40\,000, sky above
+    0, 16 bit), and each 21\,$''$ TESS pixel is repeated 3 $\times$ 3 (\cmd{--zoom}) so the stars are large
+    enough for the aperture boxes. \texttt{DATE-OBS} is the start of the exposure in UTC, as a camera records it.
+  \item \textbf{The apertures.} \file{<folder>.apertures.json} is written next to the folder: target and references
+    placed from the cut-out's sky coordinates, with their roles and TIC names. \cmd{pystarlight transit <folder>}
+    opens with them; \gui{Run} is all that is left.
+\end{enumerate}
+
+\shot{transit_tess_movie}{The transit window's result on the TESS test movie of WASP-18 (sector 103, 864 frames of
+3.3 minutes, two transits), from the photometry PyStarLight measured on the frames: the target over the two
+catalogue references, folded on the period. A plate solution fails on these frames (21\,$''$ pixels); the
+apertures come from the aperture file.}{fig:transittessmovie}
+
+Result (period fixed, limb darkening at the defaults): $R_p/R_* = 0.0961 \pm 0.0010$, $a/R_* = 3.61 \pm 0.14$,
+T14 $= 2.19$\,h, mid-transit 2026-04-23 20:09:10 UTC $\pm$ 11\,s (BJD\_TDB 2461154.33747), scatter 0.44\,ppt per
+3.3-minute frame; the two references scatter 0.1\,\% against each other.
+
+\begin{note}[Points to know]
+  \begin{itemize}
+    \item TESScut always delivers the whole sector: the 59 $\times$ 59 cut-out is about 760\,MB, three references
+      (79 $\times$ 79) about 1.4\,GB. Only the chosen stretch becomes frames.
+    \item The 2-minute target pixel files (\cmd{--tpf}) are only about 11 $\times$ 11 pixels: no reference stars;
+      useful only for a look.
+    \item From space there is no atmosphere to divide out; the references are there to exercise the window the way a
+      ground recording needs it. A reference much fainter than the target only adds its noise.
+  \end{itemize}
+\end{note}
+
+\section{Not done yet}
+A ground-based recording of a transit has not been fitted yet. Missing: a report for the AAVSO Exoplanet Database,
+looking up a known planet's period, and error estimates that do not rely on the covariance (residual shifts,
+MCMC). Notes and plans: \file{docs/ideas/long\_events\_transits.md}.

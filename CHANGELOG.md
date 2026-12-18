@@ -17,6 +17,12 @@ uses [Semantic Versioning](https://semver.org/).
   several transits with the period. The model agrees with batman to 1e-7 of the flux. No real ground
   recording has been fitted yet.
 
+- **Manual: chapter "Transits (experimental)"** with two worked examples from TESS data:
+  `tests/mast_lc.py` (a light curve from MAST as a CSV, fitted and plotted; WASP-121 b) and
+  `tests/mast_lc_cubes.py` (TESS images as a test movie: reference stars from the TESS Input Catalog, a cut-out
+  that holds them, FITS frames and an aperture file, so `pystarlight transit <folder>` needs only Run; WASP-18 b).
+- **Light-curve CSV files:** a time column named `BJD...` is read as BJD_TDB, `JD` / `JD_UTC` as UTC.
+
 ### Changed
 - **The analysis window is split** for reuse: the movie window (frames, apertures, plate solve, Run and its
   exports) is `fieldview.FieldViewer`; Analyze (`viewer.Viewer`) adds the occultation result to it. Analyze
@@ -31,6 +37,8 @@ uses [Semantic Versioning](https://semver.org/).
 - **Manual:** zoom, pan and the coordinates under the mouse; the time axis explained.
 
 ### Fixed
+- **Levels slider:** on a frame whose sky is one value (e.g. clipped to 0) both knobs sat on top of each other at
+  the left; the upper level now goes to the field's brightest 0.1 %.
 - **Step fit under drifting clouds:** an occultation's D and R could be lost although the drop was deep
   (Menoetius 2026-01-04, 95 %): the clearest stretch before it was taken for a scintillation flash and
   removed together with the D. A level beside a dip deeper than its own rise is no flash any more, and a
