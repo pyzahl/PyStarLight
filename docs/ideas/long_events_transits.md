@@ -73,3 +73,44 @@ Order: model + fit on simulated data first (1–1.5 sessions); the viewer part o
 - Agol, Luger & Foreman-Mackey 2020, AJ 159, 123: exact formulas without numerical trouble, any
   polynomial limb darkening (starry, exoplanet).
 - Eastman, Gaudi & Agol 2013, PASP 125, 83: EXOFAST and fixes to the Mandel–Agol code.
+
+## How others do it, and test data (2026-12-17)
+
+- **Exoplanet Watch** (NASA citizen science,
+  https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-analyze-your-data/):
+  its pipeline is EXOTIC (https://github.com/rzellem/EXOTIC, Python, also as Colab notebooks). It starts
+  from raw FITS images: darks / flats / biases, a comparison star, aperture and sky annulus, then a
+  transit model fitted for depth and mid-transit time. Results go to the AAVSO Exoplanet Database
+  (format: https://app.aavso.org/exosite/doc). Worth reading for the fit's details (priors, detrending)
+  and as the obvious output format; running EXOTIC on one of our recordings would give a reference result.
+- **TESS light curves** (MAST, https://archive.stsci.edu/missions-and-data/tess): `*_lc.fits` files
+  of 2-minute cadence (SPOC), columns `TIME` (BTJD = BJD - 2457000), `SAP_FLUX`, `PDCSAP_FLUX`,
+  `QUALITY`. A known hot Jupiter's sector gives many real transits to test the model and fit on,
+  with published parameters to compare. They are light curves, not images: they test the fit, not our
+  photometry. Single files via the MAST Portal or astroquery; per-sector cURL scripts at
+  https://archive.stsci.edu/tess/bulk_downloads.html (whole sectors, far more than needed).
+- So the order above gets a step in between: simulated curve, then a TESS light curve, then our own
+  recording (compared with EXOTIC on the same images).
+
+## Test order (2026-12-17)
+
+The owner has no transit recordings planned; the mode is meant as an experimental option, for
+curiosity and for others who may record transits some day. So the tests must stand on public data.
+
+1. **Model against batman** (Kreidberg 2015), as a test only, never a runtime dependency: a grid of
+   radius ratio, impact parameter and limb darkening, agreement to ~1e-6, including the hard cases
+   (grazing, planet exactly over the star's centre, at the limb). TESS data cannot check this: their
+   noise (~1e-4) hides a 1e-5 model error.
+2. **Fit on TESS 2-minute light curves** of a bright hot Jupiter with published values (NASA Exoplanet
+   Archive), e.g. WASP-18 b or WASP-121 b (~1 % deep): single transits and all together. The spread of
+   single-transit results checks the error bars. The same star's 10 / 30-minute FFI light curves
+   check the exposure smearing (Kipping 2010).
+3. **TESS made to look like one night of ours:** one transit cut to ~4 h, an airmass-shaped trend and
+   our noise level added, fitted with the baseline model. TESS's `PDCSAP_FLUX` is already detrended
+   and dilution-corrected, so this is the only test of the baseline before real data exist.
+4. **A real ground recording** whenever one turns up, with EXOTIC on the same images as the cross-check.
+
+TESS differs from ours: red band (600-1000 nm, weaker limb darkening: take the published TESS
+coefficients), 21"/px (dilution already corrected), many transits. Steps 1 + 2 + 3 are ~1 session
+including the code, within the estimate above. Small TESS files (one target, one sector) could be
+kept as test data if their size allows, otherwise fetched by hand and the tests skipped without them.
