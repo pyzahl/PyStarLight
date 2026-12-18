@@ -45,3 +45,5 @@ Data
 .wcs-work/
 czfringilla*
 *.code-workspace
+# TESS / MAST downloads and their fits (tests/mast_lc.py, pystarlight transit)
+mast_data/

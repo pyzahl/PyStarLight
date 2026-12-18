@@ -118,7 +118,8 @@ def read_table(path, time_col: Optional[str] = None, flux_col: Optional[str] = N
             time / jd / bjd / hjd, else the first column.
         flux_col (str | None): flux column; None: the first named like flux / rel / norm, else the second.
         err_col (str | None): error column; None: the first named like err / sigma, else none.
-        time_system (str): 'BJD_TDB', 'JD_UTC' or '' for the time column.
+        time_system (str): 'BJD_TDB', 'JD_UTC' or '' for the time column; '': from its name (a name
+            with 'bjd' -> BJD_TDB; 'jd' / 'jd_utc' -> JD_UTC; else unknown).
 
     Returns:
         LightCurveFile: the columns as read (rows with a missing value dropped).
@@ -168,6 +169,9 @@ def read_table(path, time_col: Optional[str] = None, flux_col: Optional[str] = N
     ok = np.isfinite(a[:, 0]) & np.isfinite(a[:, 1])
     a = a[ok]
     err = a[:, 2] if ierr is not None and np.all(np.isfinite(a[:, 2])) else None
+    if not time_system:                 # from the column's name: BJD_TDB, JD_UTC
+        tn = names[it]
+        time_system = 'BJD_TDB' if 'bjd' in tn else ('JD_UTC' if tn in ('jd', 'jd_utc', 'jdutc') else '')
     return LightCurveFile(time=a[:, 0], flux=a[:, 1], err=err, time_system=time_system,
                           meta={'file': Path(path).name, 'columns': [names[it], names[iflux]]
                                 + ([names[ierr]] if ierr is not None else [])})
