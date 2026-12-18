@@ -42,7 +42,15 @@ from . import steps as st
 
 
 def _smooth(y, rows: int) -> np.ndarray:
-    """Running mean over `rows` rows (odd), NaNs bridged by interpolation, edges held."""
+    """Running mean over `rows` rows (made odd), NaNs bridged by interpolation, edges held.
+
+    Args:
+        y (array): the values.
+        rows (int): window length in rows.
+
+    Returns:
+        numpy.ndarray: the smoothed values (y as floats when all are NaN or the window is 1).
+    """
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(y)
     if not ok.any():
@@ -58,21 +66,52 @@ def _smooth(y, rows: int) -> np.ndarray:
 
 
 def _rows(seconds: float, dt: float) -> int:
+    """Rows in a time span, odd and at least 3.
+
+    Args:
+        seconds (float): the span in seconds.
+        dt (float): seconds per row; <= 0 gives 3.
+
+    Returns:
+        int: the number of rows.
+    """
     return max(3, int(round(seconds / dt)) | 1) if dt > 0 else 3
 
 
 def transmission(signals: dict, refs, rows: int) -> np.ndarray:
-    """The references' summed signal smoothed over `rows`, over its 95th percentile: about 1 in
-    the clearest stretch of the recording, lower under clouds."""
+    """The references' summed signal smoothed over `rows`, over its 95th percentile: about 1 in the
+    clearest stretch of the recording, lower under clouds.
+
+    Args:
+        signals (dict): {name: signal per row}.
+        refs (iterable of str): the references to sum.
+        rows (int): smoothing window in rows.
+
+    Returns:
+        numpy.ndarray: transmission per row (NaN when the sum is never positive).
+    """
     tot = _smooth(np.nansum([np.asarray(signals[r], dtype=float) for r in refs], axis=0), rows)
     top = np.nanpercentile(tot, 95)
     return tot / top if top > 0 else np.full(tot.shape, np.nan)
 
 
 def cloudy(signals: dict, refs, dt: float, window: int = 101, below: float = 0.8) -> bool:
-    """The references show clouds: their sum, or one of them alone (a small cloud), smoothed as
-    check_steps does (at least 5 s), is under `below` of its clear level for at least 2 % of the
-    recording, by more than 4 sigma of its smoothed noise."""
+    """Whether the references show clouds.
+
+    Their sum, or one of them alone (a small cloud), smoothed as check_steps does (at least 5 s), is
+    under `below` of its clear level for at least 2 % of the recording, by more than 4 sigma of its
+    smoothed noise.
+
+    Args:
+        signals (dict): {name: signal per row}.
+        refs (iterable of str): the references.
+        dt (float): seconds per row.
+        window (int): the ensemble's smoothing window in rows (the minimum here).
+        below (float): transmission limit ([analysis] step_cloudy_below).
+
+    Returns:
+        bool: True when clouds are seen.
+    """
     rows = max(window, _rows(5.0, dt))
     for group in [list(refs), *([r] for r in refs)] if refs else []:
         raw = np.nansum([np.asarray(signals[r], dtype=float) for r in group], axis=0)
@@ -87,9 +126,21 @@ def cloudy(signals: dict, refs, dt: float, window: int = 101, below: float = 0.8
 
 
 def reference_steps(t, signals: dict, refs, rows: int, min_drop: float = 0.0) -> list[dict]:
-    """Steps the clouds make in the references: each reference over the smoothed sum of the others
-    (leave one out) through steps.fit_steps (flashes kept: a cloud brightens one star against the
-    others as often as it dims it). [{'ref', 'time', 'drop'}]; empty with fewer than 2 references."""
+    """Steps the clouds make in the references.
+
+    Each reference over the smoothed sum of the others (leave one out) through steps.fit_steps,
+    flashes kept (a cloud brightens one star against the others as often as it dims it).
+
+    Args:
+        t (array): row times in seconds.
+        signals (dict): {name: signal per row}.
+        refs (list of str): the references.
+        rows (int): smoothing window of the others' sum in rows.
+        min_drop (float): smallest relative change fit_steps keeps.
+
+    Returns:
+        list[dict]: [{'ref', 'time', 'drop'}] per step; empty with fewer than 2 references.
+    """
     out = []
     if len(refs) < 2:
         return out
@@ -110,11 +161,28 @@ def check_steps(fit: st.StepFit, t, signals: dict, refs, *, window: int = 101, m
                 ramp_chi2: float = 9.0, cloud_window_s: float = 60.0, cloud_factor: float = 1.0,
                 cloudy_below: float = 0.8, cloudy_min_dnr: float = 2.5, cloudy_min_drop: float = 0.5,
                 ref_steps: Optional[list] = None) -> st.StepFit:
-    """fit (the target's flux over the ensemble, from steps.fit_steps) without the steps that look
-    like clouds (module doc: tests 1-3); the left-out steps in .rejected as dicts (kind, time, sigma,
-    change_fraction, dnr, reasons, ramp_s, ramp_delta_chi2, transmission, reference_step). signals:
-    {name: signal} of at least the references (as normalised); window: rows of the ensemble's
-    smoothing (the transmission is smoothed over at least 5 s)."""
+    """The step fit without the steps that look like clouds (module doc: tests 1-3).
+
+    Args:
+        fit (StepFit): the target's flux over the ensemble, from steps.fit_steps.
+        t (array): row times in seconds.
+        signals (dict): {name: signal} of at least the references (as normalised).
+        refs (list of str): the references.
+        window (int): rows of the ensemble's smoothing (the transmission: at least 5 s).
+        max_ramp_s (float): an occultation's longest ramp in seconds (test 1).
+        ramp_chi2 (float): delta chi^2 by which a ramp must fit better to count as gradual.
+        cloud_window_s (float): seconds around a step searched for reference steps (test 2).
+        cloud_factor (float): a step no larger than this x the largest reference step fails test 2.
+        cloudy_below (float): transmission below which test 3 applies.
+        cloudy_min_dnr (float): DNR a step needs under clouds (or cloudy_min_drop).
+        cloudy_min_drop (float): relative change a step needs under clouds (or cloudy_min_dnr).
+        ref_steps (list | None): reference_steps() already made; None: made here.
+
+    Returns:
+        StepFit: refitted without the failing steps (steps.refit_without); those in .rejected as
+        dicts (kind, time, sigma, change_fraction, dnr, reasons, ramp_s, ramp_delta_chi2,
+        transmission, reference_step), sorted by time. The fit itself when it has no steps.
+    """
     if not fit.transitions or fit.rows is None:
         return fit
     t = np.asarray(t, dtype=float)
@@ -157,12 +225,26 @@ def check_steps(fit: st.StepFit, t, signals: dict, refs, *, window: int = 101, m
 
 def sky_correction(lc, stars, refs, sky, target: str, dt: float, smooth_s: float = 5.0,
                    min_r: float = 0.5, min_gain: float = 0.1, min_fluctuation: float = 3.0) -> dict:
-    """The sky apertures as a tracer of the clouds (module doc). lc: the run's light curves (columns
-    'signal', 'bkavg', 'xc', 'yc'); stars: every star to correct (target, references, checks); sky:
-    the sky apertures' names. Returns {'applied': bool, 'why': str, ...}; applied: 'factors'
-    {star: per-row transmission estimate (divide the signal by it)}, 'beta' (per ADU of
-    background), 'r', 'scatter_before' / 'scatter_after' (the references against each other,
-    each corrected with a fit of the others), 'sky_aperture' (the one used for the target)."""
+    """The sky apertures as a tracer of the clouds (module doc).
+
+    Args:
+        lc (LightCurves): the run's light curves (columns 'signal', 'bkavg', 'xc', 'yc').
+        stars (list of str): every star to correct (target, references, checks).
+        refs (list of str): the references (the fit is made on them).
+        sky (list of str): the sky apertures' names.
+        target (str): the target (corrected with the nearest sky aperture's background).
+        dt (float): seconds per row.
+        smooth_s (float): smoothing in seconds.
+        min_r (float): smallest correlation of flux and background on the references.
+        min_gain (float): smallest relative drop of the references' scatter.
+        min_fluctuation (float): the sky's fluctuation must exceed this x its smoothed noise.
+
+    Returns:
+        dict: {'applied': bool, 'why': str, ...}; applied: 'factors' {star: per-row transmission
+        estimate (divide the signal by it)}, 'beta' (per ADU of background), 'r', 'scatter_before'
+        / 'scatter_after' (the references against each other, each corrected with a fit of the
+        others), 'sky_aperture' (the one used for the target), 'smooth_rows'.
+    """
     res = {'applied': False, 'sky_apertures': list(sky)}
     if not sky:
         return {**res, 'why': 'no sky aperture (k)'}
@@ -172,6 +254,15 @@ def sky_correction(lc, stars, refs, sky, target: str, dt: float, smooth_s: float
     res['smooth_rows'] = rows
 
     def col(n, c):
+        """One column of an aperture as floats.
+
+        Args:
+            n (str): aperture name.
+            c (str): column name.
+
+        Returns:
+            numpy.ndarray: the column.
+        """
         return np.asarray(lc[n][c], dtype=float)
     tc = (np.nanmedian(col(target, 'xc')), np.nanmedian(col(target, 'yc')))
     near = min(sky, key=lambda s: math.hypot(np.nanmedian(col(s, 'xc')) - tc[0],
@@ -201,6 +292,14 @@ def sky_correction(lc, stars, refs, sky, target: str, dt: float, smooth_s: float
         x[r] = x[r] - np.nanmedian(x[r])
 
     def slope(names):
+        """Slope through the origin of log flux against background, pooled over references.
+
+        Args:
+            names (list of str): the references to pool.
+
+        Returns:
+            tuple[float, float]: (slope per ADU, correlation r); NaN with fewer than 10 points.
+        """
         xx = np.concatenate([x[n] for n in names])
         yy = np.concatenate([y[n] for n in names])
         ok = np.isfinite(xx) & np.isfinite(yy)

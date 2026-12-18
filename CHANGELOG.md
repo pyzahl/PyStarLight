@@ -6,7 +6,21 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`pystarlight transit` (experimental): exoplanet transits** and other long, shallow dips. A movie opens
+  Analyze's window (apertures, roles, plate solve, Run as there); the result is a transit fit instead of the
+  step fit: limb-darkened star (uniform, linear, quadratic or Claret's four coefficients), circular orbit,
+  long exposures averaged, baseline polynomial in time plus airmass. Mid-transit time in UTC and BJD_TDB,
+  depth, Rp/R*, impact parameter, a/R*, T1-T4 and T14, errors including red noise. Figure `-transit`,
+  record `.transit.json`, settings `[transit]`, buttons for the baseline order and fitted limb darkening.
+  Light-curve files (TESS / Kepler `*_lc.fits` from MAST, CSV tables) are fitted without a window, also
+  several transits with the period. The model agrees with batman to 1e-7 of the flux. No real ground
+  recording has been fitted yet.
+
 ### Changed
+- **The analysis window is split** for reuse: the movie window (frames, apertures, plate solve, Run and its
+  exports) is `fieldview.FieldViewer`; Analyze (`viewer.Viewer`) adds the occultation result to it. Analyze
+  itself behaves as before.
 - **Cloud check of the step fit is automatic** (`[analysis] step_cloud_check = "auto"`, new default): steps
   that look like clouds are left out only when the reference stars show clouds; under a clear sky nothing is
   tested. `"on"` / `"off"` (or `true` / `false`) as before.

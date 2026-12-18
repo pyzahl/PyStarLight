@@ -35,7 +35,14 @@ class FieldStack:
 
 
 def _transforms(lc) -> Optional[dict]:
-    """{frame: (dx, dy, theta)} from a global-mode result (maps reference -> frame)."""
+    """The tracking transform per frame from a global-mode result (maps reference -> frame).
+
+    Args:
+        lc (LightCurves): the run (frame_info 'dx', 'dy', 'rot_deg').
+
+    Returns:
+        dict | None: {frame: (dx, dy, theta in radians)}; None for a PyMovie-mode run.
+    """
     fi = getattr(lc, 'frame_info', {}) or {}
     if not {'dx', 'dy', 'rot_deg'} <= set(fi):
         return None
@@ -45,6 +52,15 @@ def _transforms(lc) -> Optional[dict]:
 
 
 def _pick(frames, max_frames):
+    """At most max_frames frames, evenly spaced over the list.
+
+    Args:
+        frames (iterable of int): frame numbers.
+        max_frames (int): the most to keep; 0 / None: all.
+
+    Returns:
+        list[int]: the frames picked, in order.
+    """
     frames = list(frames)
     if max_frames and len(frames) > max_frames:
         idx = np.linspace(0, len(frames) - 1, max_frames).round().astype(int)
@@ -56,12 +72,22 @@ def remove_hot_pixels(img: np.ndarray, k: float = 6.0, k_neighbour: Optional[flo
                       neighbour_share: float = 0.0) -> np.ndarray:
     """Replace isolated single bright pixels (hot pixels, cosmic rays) by their 3x3 median.
 
-    A pixel is replaced only if it is more than k sigma above the local background and none of
-    its 8 neighbours is bright: above k_neighbour sigma (default k) and above neighbour_share of
-    the pixel's own excess. Stars (several pixels wide) always have bright neighbours and are
-    untouched: their neighbours carry 30-60 % of the peak for a FWHM of 1.5-2.5 px. A low
-    k_neighbour (e.g. 2.5) with neighbour_share 0.2 also keeps faint, sharp stars whose
-    neighbours stay under k sigma, while noise next to a strong hot pixel no longer saves it."""
+    A pixel is replaced only if it is more than k sigma above the local background and none of its 8
+    neighbours is bright: above k_neighbour sigma (default k) and above neighbour_share of the pixel's
+    own excess. Stars (several pixels wide) always have bright neighbours and are untouched: their
+    neighbours carry 30-60 % of the peak for a FWHM of 1.5-2.5 px. A low k_neighbour (e.g. 2.5) with
+    neighbour_share 0.2 also keeps faint, sharp stars whose neighbours stay under k sigma, while noise
+    next to a strong hot pixel no longer saves it.
+
+    Args:
+        img (numpy.ndarray): the image.
+        k (float): threshold of the pixel in noise sigmas.
+        k_neighbour (float | None): threshold of a bright neighbour in sigmas; None: k.
+        neighbour_share (float): a neighbour above this fraction of the pixel's excess is bright too.
+
+    Returns:
+        numpy.ndarray: float32 image with the hot pixels replaced.
+    """
     import cv2
     img = np.ascontiguousarray(img, dtype=np.float32)
     med = cv2.medianBlur(img, 3)                       # much faster than scipy for 3x3
@@ -78,9 +104,21 @@ def remove_hot_pixels(img: np.ndarray, k: float = 6.0, k_neighbour: Optional[flo
 
 
 def sensor_pattern(reader, frames, n: int = 50, preprocess=None) -> np.ndarray:
-    """Fixed sensor pattern from the recording itself: median of `n` unregistered frames, minus
-    its own median level. Stars drift across the sensor, so the median keeps the pattern (dark
-    non-uniformity, warm pixels) and drops the stars. Needs a drift of several star widths."""
+    """Fixed sensor pattern from the recording itself.
+
+    Median of `n` unregistered frames, minus its own median level. Stars drift across the sensor, so
+    the median keeps the pattern (dark non-uniformity, warm pixels) and drops the stars. Needs a drift
+    of several star widths.
+
+    Args:
+        reader (MovieReader): the open movie.
+        frames (iterable of int): frames to choose from.
+        n (int): frames used (evenly spaced).
+        preprocess (callable | None): image -> image applied first.
+
+    Returns:
+        numpy.ndarray: float32 pattern around 0.
+    """
     pick = _pick(frames, n)
     cube = []
     for f in pick:
@@ -94,15 +132,31 @@ def stack_field(reader, lc=None, frames=None, max_frames: int = 300, calibration
                 preprocess: Optional[Callable] = None, progress: Optional[Callable[[int, int], None]] = None,
                 cancel: Optional[threading.Event] = None, cosmetic: bool = True,
                 self_dark: bool = False) -> FieldStack:
-    """Mean of the registered frames. frames: frame numbers (default: those in `lc`, else all).
+    """Mean of the registered frames.
 
-    cosmetic: remove isolated hot pixels / cosmic rays before registering.
-    self_dark: subtract the fixed sensor pattern measured from the recording itself
-        (sensor_pattern), which would otherwise be smeared into streaks along the drift path.
-        Off by default: it only works when the field drifts many star widths (tens of px);
-        with a small drift the median keeps part of each star and the result shows dark
-        'shadows' next to every star. A real dark clip ([calibration] dark) is the proper fix.
-    These clean the stacked image only (display, astrometry); photometry is unaffected."""
+    Registered with the run's tracking transform (global mode), else by phase correlation on the
+    first frame. The cleaning options act on the stacked image only (display, astrometry);
+    photometry is unaffected.
+
+    Args:
+        reader (MovieReader): the open movie.
+        lc (LightCurves | None): the run: its frames and tracking transform.
+        frames (iterable of int | None): frame numbers; None: those in `lc`, else all.
+        max_frames (int): the most frames stacked (evenly spaced).
+        calibration (Calibration | None): dark / flat applied to each frame.
+        preprocess (callable | None): image -> image applied first.
+        progress (callable | None): progress(done, total) after each frame.
+        cancel (threading.Event | None): set it to stop early (the frames so far are kept).
+        cosmetic (bool): remove isolated hot pixels / cosmic rays before registering.
+        self_dark (bool): subtract the fixed sensor pattern measured from the recording itself
+            (sensor_pattern), which would otherwise be smeared into streaks along the drift path.
+            Off by default: it only works when the field drifts many star widths (tens of px); with
+            a small drift the median keeps part of each star and leaves dark 'shadows' next to every
+            star. A real dark clip ([calibration] dark) is the proper fix.
+
+    Returns:
+        FieldStack: the mean image (NaN where no frame covers it), frames used, method, times.
+    """
     tr = _transforms(lc) if lc is not None else None
     if frames is None:
         frames = ([int(f) for f in lc.columns[lc.names[0]]['frame']] if lc is not None
@@ -112,7 +166,14 @@ def stack_field(reader, lc=None, frames=None, max_frames: int = 300, calibration
     pattern = sensor_pattern(reader, frames, preprocess=preprocess) if self_dark else None
 
     def load(i):
-        """read -> preprocess -> dark/flat -> sensor pattern -> cosmetic."""
+        """One frame, cleaned: read -> preprocess -> dark/flat -> sensor pattern -> cosmetic.
+
+        Args:
+            i (int): frame number.
+
+        Returns:
+            numpy.ndarray: float32 image.
+        """
         img = reader.read(i).image
         img = preprocess(img) if preprocess else img
         img = calibration.apply(img) if calibration is not None else img
@@ -160,7 +221,16 @@ def stack_field(reader, lc=None, frames=None, max_frames: int = 300, calibration
 
 
 def attach_wcs(st: FieldStack, wcs, solved_stack: np.ndarray):
-    """Move a plate solution of `solved_stack` (e.g. the first frames) onto the field stack."""
+    """Move a plate solution of `solved_stack` (e.g. the first frames) onto the field stack.
+
+    Args:
+        st (FieldStack): the field stack (changed: wcs, shift_to_solution).
+        wcs (astropy.wcs.WCS): the plate solution of solved_stack.
+        solved_stack (numpy.ndarray): the image that was solved.
+
+    Returns:
+        FieldStack: st, with the solution moved by the measured shift.
+    """
     from skimage.registration import phase_cross_correlation
     a = np.nan_to_num(st.image, nan=float(np.nanmedian(st.image)))
     shift, _, _ = phase_cross_correlation(np.asarray(solved_stack, np.float32), a, upsample_factor=10,
@@ -174,7 +244,14 @@ def attach_wcs(st: FieldStack, wcs, solved_stack: np.ndarray):
 
 
 def reference_positions(lc) -> dict:
-    """{aperture: (x, y)} in the stack's (reference-frame) coordinates."""
+    """The apertures' positions in the stack's (reference-frame) coordinates.
+
+    Args:
+        lc (LightCurves): the run (first tracked centre of each aperture).
+
+    Returns:
+        dict: {aperture: (x, y)}; apertures never tracked are left out.
+    """
     tr = _transforms(lc)
     out = {}
     for n in lc.names:
@@ -194,10 +271,26 @@ def reference_positions(lc) -> dict:
 def save_field_stack(st: FieldStack, stem: str, apertures, lc, stars=(), ap_stars=None, title: str = '',
                      formats=('svg', 'png', 'pdf'), fits: bool = True,
                      radius: Optional[float] = None) -> list:
-    """Write <stem>.fits and the annotated figure(s). Returns the written paths.
+    """Write <stem>.fits and the annotated figure(s).
 
-    The figure is drawn with matplotlib; in the SVG the image and the annotation layers are
-    separate groups (ids 'field-image', 'apertures', 'aperture-labels', 'stars', 'compass')."""
+    The figure is drawn with matplotlib; in the SVG the image and the annotation layers are separate
+    groups (ids 'field-image', 'apertures', 'aperture-labels', 'stars', 'compass').
+
+    Args:
+        st (FieldStack): the stack.
+        stem (str): output path without extension.
+        apertures (list[Aperture]): the apertures to draw.
+        lc (LightCurves): the run (their positions, the photometry radius).
+        stars (iterable of FieldStar): other identified stars to mark.
+        ap_stars (dict | None): {aperture: FieldStar} for the aperture labels.
+        title (str): figure title (and FITS OBJECT).
+        formats (iterable of str): figure formats.
+        fits (bool): write the FITS file too.
+        radius (float | None): circle radius in px; None: the run's, else the aperture boxes.
+
+    Returns:
+        list[str]: the written paths.
+    """
     import matplotlib.pyplot as plt
     from matplotlib.patches import Circle, Rectangle
 
@@ -261,6 +354,17 @@ def save_field_stack(st: FieldStack, stem: str, apertures, lc, stars=(), ap_star
 
 
 def _compass_and_scale(ax, wcs, w, h):
+    """North / east arrows and a 1' scale bar on the stack figure.
+
+    Args:
+        ax (matplotlib.axes.Axes): the image axes.
+        wcs (astropy.wcs.WCS): the stack's plate solution.
+        w (int): image width in px.
+        h (int): image height in px.
+
+    Returns:
+        None
+    """
     x0, y0 = 0.07 * w, 0.12 * h
     ra, dec = (float(v) for v in wcs.all_pix2world(x0, y0, 0))
     L = 0.06 * w
@@ -282,6 +386,16 @@ def _compass_and_scale(ax, wcs, w, h):
 
 
 def _write_fits(st: FieldStack, path: str, title: str = '') -> str:
+    """Write the stack as a FITS image with its WCS, frame count and times.
+
+    Args:
+        st (FieldStack): the stack.
+        path (str): output file (overwritten).
+        title (str): OBJECT keyword (68 characters at most).
+
+    Returns:
+        str: path.
+    """
     from astropy.io import fits
     hdr = fits.Header()
     if st.wcs is not None:

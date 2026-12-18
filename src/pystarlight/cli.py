@@ -1,6 +1,7 @@
 """`pystarlight`: one command for all of PyStarLight's programs (also `python -m pystarlight`).
 
     pystarlight analyze FILE    analyse a recording: photometry, event timing, report (also: analyse)
+    pystarlight transit FILE    exoplanet transits (experimental): a movie, or a light-curve file
     pystarlight player FILE     play a recording with its GPS / time stamps, frame status, stack & solve
     pystarlight camera          record on the Raspberry Pi 5 (GPS-timed frames)
     pystarlight movie FILE      compressed copy: H.264 MP4 (to look at) or --lossless FFV1 MKV
@@ -22,6 +23,8 @@ import sys
 TOOLS = {
     "analyze": ("analyse a recording: photometry, event timing (D/R), astrometry, event.json",
                 "pystarlight.viewer"),
+    "transit": ("exoplanet transits (experimental): fit a movie's or a TESS / CSV light curve",
+                "pystarlight.transit_viewer"),
     "player": ("play a recording: GPS / time stamps, dropped frames, stack & plate solve",
                "pystarlight.capture.player"),
     "camera": ("record on the Raspberry Pi 5: live view, GPS-timed RAVF / SER", "pystarlight.capture.app"),

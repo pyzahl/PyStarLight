@@ -60,23 +60,50 @@ class PeakFit:
 
     @property
     def fwhm(self) -> float:
+        """Full width at half maximum of the fitted Gaussian.
+
+        Returns:
+            float: 2.3548 x sigma in px.
+        """
         return 2.3548 * self.sigma
 
     @property
     def weight(self) -> float:
-        """1 / position variance up to a constant. All stars share the PSF, so snr^2
-        (capped, so one bright star cannot dominate)."""
+        """1 / position variance up to a constant. All stars share the PSF, so snr^2 (capped, so one
+        bright star cannot dominate).
+
+        Returns:
+            float: min(snr, 100)^2 for a good fit, else 0.
+        """
         return min(self.snr, 100.0) ** 2 if self.ok else 0.0
 
 
 def _gauss(p, xx, yy):
+    """Circular Gaussian plus constant.
+
+    Args:
+        p (sequence): (x0, y0, sigma, amplitude, background).
+        xx (numpy.ndarray): pixel columns.
+        yy (numpy.ndarray): pixel rows.
+
+    Returns:
+        numpy.ndarray: model values, shape of xx.
+    """
     x0, y0, s, a, b = p
     return b + a * np.exp(-((xx - x0) ** 2 + (yy - y0) ** 2) / (2 * s * s))
 
 
 def _gauss_jac(p, xx, yy):
-    """Jacobian of _gauss (rows: pixels ravelled, columns: x0 y0 s a b): analytic, so
-    least_squares needs no finite differences (half the fit time)."""
+    """Jacobian of _gauss, analytic, so least_squares needs no finite differences (half the fit time).
+
+    Args:
+        p (sequence): (x0, y0, sigma, amplitude, background).
+        xx (numpy.ndarray): pixel columns.
+        yy (numpy.ndarray): pixel rows.
+
+    Returns:
+        numpy.ndarray: (pixels ravelled, 5) derivatives by x0, y0, sigma, amplitude, background.
+    """
     x0, y0, s, a, b = p
     dx, dy = (xx - x0).ravel(), (yy - y0).ravel()
     q = dx * dx + dy * dy
@@ -88,11 +115,24 @@ def _gauss_jac(p, xx, yy):
 def fit_peak(image: np.ndarray, x: float, y: float, search: float = 15, half: int = 7,
              min_snr: float = 5.0, calibration=None,
              sigma_range: Optional[tuple[float, float]] = None) -> PeakFit:
-    """Find the brightest star within `search` px of (x, y) and fit a circular Gaussian
-    plus constant background on a (2*half+1)^2 cut-out around it.
+    """Find the brightest star within `search` px of (x, y) and fit a circular Gaussian plus constant
+    background on a (2*half+1)^2 cut-out around it.
 
-    sigma_range: accept only fits whose width is in this range (px). With the known PSF
-    width this rejects noise spikes and cosmic rays, which fit as very narrow peaks."""
+    Args:
+        image (numpy.ndarray): the frame.
+        x (float): predicted column.
+        y (float): predicted row.
+        search (float): search radius in px (median-filtered maximum).
+        half (int): half size of the fitted cut-out.
+        min_snr (float): smallest peak / residual rms for a good fit.
+        calibration (Calibration | None): dark / flat applied to the cut-outs.
+        sigma_range (tuple[float, float] | None): accept only fits whose sigma lies in this range
+            (px). With the known PSF width this rejects noise spikes and cosmic rays, which fit as
+            very narrow peaks.
+
+    Returns:
+        PeakFit: centre, sigma, amplitude, background, SNR and ok (False: no usable fit).
+    """
     h, w = image.shape
     xs0, xs1 = max(0, int(x - search)), min(w, int(x + search) + 1)
     ys0, ys1 = max(0, int(y - search)), min(h, int(y + search) + 1)
@@ -133,12 +173,31 @@ def fit_peak(image: np.ndarray, x: float, y: float, search: float = 15, half: in
 
 
 def _gauss_xy(p, xx, yy):
+    """Axis-aligned elliptical Gaussian plus constant.
+
+    Args:
+        p (sequence): (x0, y0, sigma_x, sigma_y, amplitude, background).
+        xx (numpy.ndarray): pixel columns.
+        yy (numpy.ndarray): pixel rows.
+
+    Returns:
+        numpy.ndarray: model values, shape of xx.
+    """
     x0, y0, sx, sy, a, b = p
     return b + a * np.exp(-(((xx - x0) / sx) ** 2 + ((yy - y0) / sy) ** 2) / 2)
 
 
 def _gauss_xy_jac(p, xx, yy):
-    """Jacobian of _gauss_xy (columns: x0 y0 sx sy a b), analytic."""
+    """Jacobian of _gauss_xy, analytic.
+
+    Args:
+        p (sequence): (x0, y0, sigma_x, sigma_y, amplitude, background).
+        xx (numpy.ndarray): pixel columns.
+        yy (numpy.ndarray): pixel rows.
+
+    Returns:
+        numpy.ndarray: (pixels ravelled, 6) derivatives in the order of p.
+    """
     x0, y0, sx, sy, a, b = p
     ux, uy = ((xx - x0) / sx).ravel(), ((yy - y0) / sy).ravel()
     e = np.exp(-(ux * ux + uy * uy) / 2)
@@ -148,8 +207,17 @@ def _gauss_xy_jac(p, xx, yy):
 
 
 def savgol_2d(img: np.ndarray, window: int = 5, order: int = 2) -> np.ndarray:
-    """Separable 2-D Savitzky-Golay smoothing: rows, then columns. The window is cut to
-    the image size (odd) and the order to below the window."""
+    """Separable 2-D Savitzky-Golay smoothing: rows, then columns. The window is cut to the image size
+    (odd) and the order to below the window.
+
+    Args:
+        img (numpy.ndarray): the image.
+        window (int): window length in px.
+        order (int): polynomial order.
+
+    Returns:
+        numpy.ndarray: the smoothed image (img itself when the window would be under 3).
+    """
     w = min(window, *img.shape)
     w -= 1 - w % 2
     if w < 3:
@@ -163,12 +231,28 @@ def fit_peak_savgol(image: np.ndarray, x: float, y: float, search: float = 15, h
                     min_snr: float = 5.0, calibration=None,
                     sigma_range: Optional[tuple[float, float]] = None,
                     window: int = 5, order: int = 2) -> PeakFit:
-    """Alternative to fit_peak: the cut-out is smoothed with a 2-D Savitzky-Golay filter,
-    then fitted with an axis-aligned Gaussian (sigma_x, sigma_y) plus constant. The centre
-    is the fitted model's. Same star search as fit_peak; PeakFit.sigma is sqrt(sx * sy).
+    """Alternative to fit_peak: the cut-out is smoothed with a 2-D Savitzky-Golay filter, then fitted
+    with an axis-aligned Gaussian (sigma_x, sigma_y) plus constant. The centre is the fitted
+    model's. Same star search as fit_peak; PeakFit.sigma is sqrt(sx * sy).
 
-    The SNR uses the residuals against the unsmoothed cut-out, so it stays comparable with
-    fit_peak (residuals of the smoothed data would understate the noise)."""
+    The SNR uses the residuals against the unsmoothed cut-out, so it stays comparable with fit_peak
+    (residuals of the smoothed data would understate the noise).
+
+    Args:
+        image (numpy.ndarray): the frame.
+        x (float): predicted column.
+        y (float): predicted row.
+        search (float): search radius in px.
+        half (int): half size of the fitted cut-out.
+        min_snr (float): smallest SNR for a good fit.
+        calibration (Calibration | None): dark / flat applied to the cut-outs.
+        sigma_range (tuple[float, float] | None): accepted sigma range in px.
+        window (int): Savitzky-Golay window in px.
+        order (int): Savitzky-Golay order.
+
+    Returns:
+        PeakFit: as fit_peak.
+    """
     h, w = image.shape
     xs0, xs1 = max(0, int(x - search)), min(w, int(x + search) + 1)
     ys0, ys1 = max(0, int(y - search)), min(h, int(y + search) + 1)
@@ -211,7 +295,16 @@ def fit_peak_savgol(image: np.ndarray, x: float, y: float, search: float = 15, h
 
 
 def peak_fitter(savgol: bool = False, window: int = 5, order: int = 2) -> Callable[..., PeakFit]:
-    """fit_peak, or fit_peak_savgol with the given filter, as one call signature."""
+    """fit_peak, or fit_peak_savgol with the given filter, as one call signature.
+
+    Args:
+        savgol (bool): use fit_peak_savgol.
+        window (int): its Savitzky-Golay window.
+        order (int): its order.
+
+    Returns:
+        callable: (image, x, y, search, ...) -> PeakFit.
+    """
     if not savgol:
         return fit_peak
     return lambda *args, **kw: fit_peak_savgol(*args, window=window, order=order, **kw)
@@ -227,12 +320,31 @@ class Rigid:
     theta: float = 0.0   # radians
 
     def apply(self, x, y):
+        """Transform points: p = R(theta) @ q + (dx, dy).
+
+        Args:
+            x (float | numpy.ndarray): x of the points.
+            y (float | numpy.ndarray): y of the points.
+
+        Returns:
+            tuple: (x', y') of the transformed points.
+        """
         c, s = math.cos(self.theta), math.sin(self.theta)
         return c * x - s * y + self.dx, s * x + c * y + self.dy
 
 
 def fit_rigid(ref: np.ndarray, cur: np.ndarray, w: np.ndarray, rotation: bool = True) -> Rigid:
-    """Weighted least-squares rigid transform taking ref points (n,2) to cur points."""
+    """Weighted least-squares rigid transform taking ref points to cur points.
+
+    Args:
+        ref (numpy.ndarray): (n, 2) reference positions.
+        cur (numpy.ndarray): (n, 2) current positions.
+        w (numpy.ndarray): weights per point (normalised here).
+        rotation (bool): fit a rotation too (needs 2 points); else a shift only.
+
+    Returns:
+        Rigid: the transform.
+    """
     w = w / w.sum()
     rc = (w[:, None] * ref).sum(0)
     cc = (w[:, None] * cur).sum(0)
@@ -247,9 +359,24 @@ def fit_rigid(ref: np.ndarray, cur: np.ndarray, w: np.ndarray, rotation: bool = 
 
 
 def robust_rigid(ref, cur, w, rotation=True, clip=4.0, min_tol=1.0, prior: Optional[Rigid] = None):
-    """fit_rigid with outlier rejection. Starts from the prior transform shifted by the
-    median star displacement (a single wrong star cannot pull this), drops stars far
-    from it, then refines with weighted fits. Returns (transform, used, rms)."""
+    """fit_rigid with outlier rejection.
+
+    Starts from the prior transform shifted by the median star displacement (a single wrong star
+    cannot pull this), drops stars far from it, then refines with weighted fits.
+
+    Args:
+        ref (numpy.ndarray): (n, 2) reference positions.
+        cur (numpy.ndarray): (n, 2) current positions.
+        w (numpy.ndarray): weights per point; 0 = not used.
+        rotation (bool): fit a rotation too.
+        clip (float): outlier limit in robust sigmas of the residuals.
+        min_tol (float): residuals below this many px are never outliers.
+        prior (Rigid | None): last frame's transform; None: identity.
+
+    Returns:
+        tuple[Rigid | None, numpy.ndarray, float]: (transform, None when no point has weight; boolean
+        mask of the points used; rms residual of those in px).
+    """
     use = w > 0
     if not use.any():
         return None, use, float('nan')
@@ -280,8 +407,21 @@ def robust_rigid(ref, cur, w, rotation=True, clip=4.0, min_tol=1.0, prior: Optio
 # --------------------------------------------------------------------------- photometry
 
 def aperture_weights(cx: float, cy: float, radius: float, x0: int, y0: int, shape, ss: int = 5):
-    """Fraction of each pixel of a cut-out (top-left x0, y0) inside a circle, by
-    ss x ss sub-sampling. Pixel (r, c) covers [c-0.5, c+0.5] x [r-0.5, r+0.5]."""
+    """Fraction of each pixel of a cut-out inside a circle, by ss x ss sub-sampling.
+    Pixel (r, c) covers [c-0.5, c+0.5] x [r-0.5, r+0.5].
+
+    Args:
+        cx (float): circle centre column (image coordinates).
+        cy (float): circle centre row.
+        radius (float): radius in px.
+        x0 (int): the cut-out's left column.
+        y0 (int): its top row.
+        shape (tuple[int, int]): its (height, width).
+        ss (int): sub-samples per pixel side.
+
+    Returns:
+        numpy.ndarray: weights 0..1, shape of the cut-out.
+    """
     h, w = shape
     sub = (np.arange(ss) + 0.5) / ss - 0.5
     yy = (np.arange(h) + y0)[:, None, None, None] + sub[None, None, :, None]
@@ -291,14 +431,36 @@ def aperture_weights(cx: float, cy: float, radius: float, x0: int, y0: int, shap
 
 
 def circle_sum(image, cx, cy, radius, calibration=None):
-    """(sum of pixel values inside the circle, effective pixel count)."""
+    """Sum of pixel values inside a circle with exact sub-pixel weights.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        cx (float): centre column.
+        cy (float): centre row.
+        radius (float): radius in px.
+        calibration (Calibration | None): dark / flat applied to the cut-out.
+
+    Returns:
+        tuple[float, float]: (sum, effective pixel count).
+    """
     s, area, _, _ = circle_stats(image, cx, cy, radius, calibration)
     return s, area
 
 
 def circle_stats(image, cx, cy, radius, calibration=None):
-    """(sum inside the circle, effective pixel count, brightest pixel touched by the circle,
-    number of defect pixels touched (from the calibration's defect map))."""
+    """Circle photometry with the values the light curves keep.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        cx (float): centre column.
+        cy (float): centre row.
+        radius (float): radius in px.
+        calibration (Calibration | None): dark / flat applied; its defect map counted.
+
+    Returns:
+        tuple[float, float, float, int]: (sum inside the circle, effective pixel count, brightest
+        pixel touched by the circle, number of defect pixels touched).
+    """
     hh, ww = image.shape
     r = int(math.ceil(radius)) + 1
     x0, x1 = max(0, int(round(cx)) - r), min(ww, int(round(cx)) + r + 1)
@@ -316,12 +478,34 @@ def circle_stats(image, cx, cy, radius, calibration=None):
 
 
 def pixel_gaussian(cx: float, cy: float, fwhm: float, x0: int, y0: int, shape) -> np.ndarray:
-    """A circular Gaussian of unit total flux centred at (cx, cy), integrated over each pixel
-    of a cut-out (top-left x0, y0). Pixel (r, c) covers [c-0.5, c+0.5] x [r-0.5, r+0.5]."""
+    """A circular Gaussian of unit total flux centred at (cx, cy), integrated over each pixel of a
+    cut-out. Pixel (r, c) covers [c-0.5, c+0.5] x [r-0.5, r+0.5].
+
+    Args:
+        cx (float): centre column (image coordinates).
+        cy (float): centre row.
+        fwhm (float): full width at half maximum in px.
+        x0 (int): the cut-out's left column.
+        y0 (int): its top row.
+        shape (tuple[int, int]): its (height, width).
+
+    Returns:
+        numpy.ndarray: flux fraction per pixel.
+    """
     h, w = shape
     s = math.sqrt(2.0) * fwhm / 2.3548
 
     def edges(n, start, c):
+        """1-D pixel integrals of the Gaussian along one axis (error-function differences).
+
+        Args:
+            n (int): pixels along the axis.
+            start (int): the first pixel's index.
+            c (float): the centre on this axis.
+
+        Returns:
+            numpy.ndarray: flux fraction per pixel along the axis.
+        """
         e = (np.arange(n + 1) + start - 0.5 - c) / s
         return 0.5 * np.diff(erf(e))
     return np.outer(edges(h, y0, cy), edges(w, x0, cx))
@@ -330,15 +514,26 @@ def pixel_gaussian(cx: float, cy: float, fwhm: float, x0: int, y0: int, shape) -
 def optimal_stats(image, cx, cy, fwhm, extent: float = 3.0, calibration=None):
     """Naylor (1998, MNRAS 296, 339) optimal extraction at a known position.
 
-    Weights W = P / sum(P^2) with P the pixel-integrated star profile (circular Gaussian,
-    `fwhm`, unit flux) out to extent x FWHM: the weights of a sky-limited star. The same
-    profile shape for every star (target and references) makes profile errors cancel in the
-    ratio. Then sum(W * D) estimates the star's total flux, unbiased and linear in the data
-    (a deep drop is not biased as a fit would be). Defect pixels get no weight; the others
-    are renormalised, which keeps the estimate unbiased.
-    Returns (sum(W*D), sum(W), brightest pixel, defect pixels): as circle_stats, so the
-    signal is sum - area * background and the background-only noise bkstd * sqrt(area)
-    (sum(W^2) = sum(W) here)."""
+    Weights W = P / sum(P^2) with P the pixel-integrated star profile (circular Gaussian, `fwhm`,
+    unit flux) out to extent x FWHM: the weights of a sky-limited star. The same profile shape for
+    every star (target and references) makes profile errors cancel in the ratio. Then sum(W * D)
+    estimates the star's total flux, unbiased and linear in the data (a deep drop is not biased as a
+    fit would be). Defect pixels get no weight; the others are renormalised, which keeps the
+    estimate unbiased.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        cx (float): star column.
+        cy (float): star row.
+        fwhm (float): the frame's seeing FWHM in px.
+        extent (float): profile radius in FWHM.
+        calibration (Calibration | None): dark / flat applied; defect pixels weighted 0.
+
+    Returns:
+        tuple[float, float, float, int]: (sum(W*D), sum(W), brightest pixel, defect pixels): as
+        circle_stats, so the signal is sum - area * background and the background-only noise
+        bkstd * sqrt(area) (sum(W^2) = sum(W) here). NaN values when no weight is left.
+    """
     hh, ww = image.shape
     r = extent * fwhm
     k = int(math.ceil(r)) + 1
@@ -366,7 +561,19 @@ def optimal_stats(image, cx, cy, fwhm, extent: float = 3.0, calibration=None):
 
 
 def box_background(image, cx, cy, size, calibration=None, lunar=False):
-    """PyMovie's robust (star-masked) background of a size x size box centred at (cx, cy)."""
+    """PyMovie's robust (star-masked) background of a size x size box centred at (cx, cy).
+
+    Args:
+        image (numpy.ndarray): the frame.
+        cx (float): box centre column.
+        cy (float): box centre row.
+        size (int): box size in px (kept inside the image).
+        calibration (Calibration | None): dark / flat applied to the box.
+        lunar (bool): lunar background (photometry.robust_mean_std).
+
+    Returns:
+        tuple[float, float]: (background per pixel, its noise).
+    """
     hh, ww = image.shape
     x0 = int(np.clip(round(cx) - size // 2, 0, ww - size))
     y0 = int(np.clip(round(cy) - size // 2, 0, hh - size))
@@ -387,6 +594,24 @@ class GlobalTracker:
     def __init__(self, apertures: list[Aperture], search: float = 15, rotation: bool = True,
                  min_snr: float = 5.0, calibration=None, dim_fraction: float = 0.4,
                  fitter: Optional[Callable[..., PeakFit]] = None):
+        """Track all star apertures together.
+
+        dim_fraction: a star whose peak SNR falls below this fraction of its own recent level,
+        *relative to how the other stars changed*, is left out of the tracking fit. Clouds dim all stars
+        alike and do not trigger it; an occultation dims only the target.
+
+        Args:
+            apertures (list[Aperture]): apertures with roles (target, reference, check, sky).
+            search (float): search radius in px around the predicted position.
+            rotation (bool): fit a field rotation too.
+            min_snr (float): smallest SNR of a good peak fit.
+            calibration (Calibration | None): dark / flat for the fits.
+            dim_fraction (float): see above.
+            fitter (callable | None): peak fit (peak_fitter); None: fit_peak.
+
+        Raises:
+            ValueError: no aperture has a star role.
+        """
         self.apertures = apertures
         self.fitter = fitter or fit_peak
         self.search = search
@@ -404,8 +629,15 @@ class GlobalTracker:
         self.snr_hist = {a.name: deque(maxlen=50) for a in self.stars}
 
     def initialize(self, image):
-        """Reference positions: peak fits on the first frame (box centre if a fit fails).
-        The median star width sets the accepted width range for later fits."""
+        """Reference positions: peak fits on the first frame (box centre if a fit fails). The median star
+        width sets the accepted width range for later fits.
+
+        Args:
+            image (numpy.ndarray): the first frame.
+
+        Returns:
+            None
+        """
         sig = []
         for a in self.apertures:
             cx, cy = a.x0 + a.size / 2 - 0.5, a.y0 + a.size / 2 - 0.5
@@ -421,8 +653,18 @@ class GlobalTracker:
         self.transform = Rigid()
 
     def step(self, image, exclude=()):
-        """exclude: star names not to use for tracking in this frame (e.g. the target
-        during a known event). Returns ({name: (x, y)} centres, {name: PeakFit}, info)."""
+        """Fit the stars on a frame and place every aperture by one robust rigid transform.
+
+        Args:
+            image (numpy.ndarray): the frame.
+            exclude (iterable of str): star names not to use for tracking in this frame (e.g. the
+                target during a known event).
+
+        Returns:
+            tuple[dict, dict, dict]: ({name: (x, y)} centres of all apertures, {name: PeakFit} of the
+            stars (with .dimmed, .excluded, .used), info {'dx', 'dy', 'rot_deg', 'n_stars',
+            'track_rms', 'lost'}).
+        """
         prev = self.transform
         fits = {}
         for search in (self.search, 2 * self.search):
@@ -468,9 +710,16 @@ SKY_COLUMNS = ('frame', 'bkavg', 'bkstd', 'xc', 'yc')
 
 
 def seeing_fwhm(fits) -> Optional[float]:
-    """The seeing from several stars' peak fits: their FWHM's median weighted by the fits'
-    SNR^2 (PeakFit.weight, capped), so faint stars, whose fitted widths scatter (and come out
-    narrow on noise), hardly move it. None without a good fit."""
+    """The seeing from several stars' peak fits: their FWHM's median weighted by the fits' SNR^2
+    (PeakFit.weight, capped), so faint stars, whose fitted widths scatter (and come out narrow on
+    noise), hardly move it.
+
+    Args:
+        fits (iterable of PeakFit): the fits.
+
+    Returns:
+        float | None: the weighted median FWHM in px; None without a good fit.
+    """
     good = [(f.fwhm, f.weight) for f in fits if f.ok and np.isfinite(f.fwhm) and f.weight > 0]
     if not good:
         return None
@@ -480,10 +729,20 @@ def seeing_fwhm(fits) -> Optional[float]:
 
 
 def reference_scatter(cols: dict, names) -> Optional[float]:
-    """How well a photometry measures the references: the median over the stars `names` of
-    the robust scatter (1.4826 MAD) of each one's signal divided by the sum of the others,
-    relative to its median. The target is not involved, so an event cannot sway it. None with
-    fewer than two stars or no common good rows."""
+    """How well a photometry measures the references.
+
+    The median over the stars `names` of the robust scatter (1.4826 MAD) of each one's signal divided
+    by the sum of the others, relative to its median. The target is not involved, so an event cannot
+    sway it.
+
+    Args:
+        cols (dict): {name: {'signal': values per row, ...}}.
+        names (iterable of str): the stars compared.
+
+    Returns:
+        float | None: the scatter (relative); None with fewer than two stars or fewer than 5 common
+        good rows.
+    """
     names = list(names)
     if len(names) < 2:
         return None
@@ -506,10 +765,17 @@ TARGET_RADII_FWHM = (0.6, 0.8, 1.0, 1.2, 1.5)     # target_photometry='auto': ci
 
 
 def auto_radius(fwhms, factor: float = 1.5) -> float:
-    """Photometry radius from the measured star widths: factor x median FWHM (at least
-    1.5 px; 4 px without any fit). The FWHM is set by the seeing, so this adapts to it.
-    1.5 keeps nearly all the light; about 0.85 maximises the SNR of a faint star when the
-    sky noise dominates."""
+    """Photometry radius from the measured star widths: factor x median FWHM (at least 1.5 px; 4 px
+    without any fit). The FWHM is set by the seeing, so this adapts to it. 1.5 keeps nearly all the
+    light; about 0.85 maximises the SNR of a faint star when the sky noise dominates.
+
+    Args:
+        fwhms (iterable of float): measured FWHMs in px (NaN ignored).
+        factor (float): radius in FWHM.
+
+    Returns:
+        float: the radius in px.
+    """
     fw = [f for f in fwhms if np.isfinite(f)]
     return max(1.5, factor * float(np.median(fw))) if fw else 4.0
 
@@ -528,56 +794,72 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
                    target_radii_fwhm=TARGET_RADII_FWHM,
                    progress: Optional[Callable[[int, dict], None]] = None,
                    cancel: Optional[threading.Event] = None) -> LightCurves:
-    """Track all star apertures together and measure with sub-pixel circular apertures.
+    """Track all star apertures together and measure with sub-pixel circular apertures (or optimal
+    extraction).
 
-    radius: photometry radius in px; default radius_fwhm x the seeing on the first frame
-        (seeing_fwhm: the stars' FWHM, median weighted by SNR^2).
-    background: 'local' (robust mean of each aperture's box, as PyMovie), or 'sky'
-        (robust mean over the sky apertures; needs at least one).
-    search: px around the predicted position to look for each star (doubled once
-        automatically when most stars are not found, e.g. after a jolt).
-    event: (first, last) frame of a known occultation; the target is not used for
-        tracking there. Without it the target is still dropped automatically whenever
-        its fit fails or it dims relative to the other stars (dim_fraction).
-    target_drift: the target aperture follows the global solution plus the target's own
-        small offset from it (refraction, field distortion). That offset is measured on
-        frames where the target is well seen, smoothed, and linearly interpolated across
-        the event. This needs a second pass over the frames (about doubles the time).
-    savgol_fit: alternative peak fit (fit_peak_savgol): Savitzky-Golay smoothing
-        (savgol_window, savgol_order) and a 2-D Gaussian fit, used for tracking; each
-        star's circle is centred on its own fitted centre wherever that fit is good (ok,
-        not faded or excluded, within `radius` of the global solution). Elsewhere, e.g.
-        the target during the event, the global solution places it as before (with
-        target_drift: plus the target's interpolated own offset).
-    photometry: 'aperture' (circle of `radius`), 'auto' or 'optimal': Naylor's optimal extraction
-        (optimal_stats) at the tracked centre, out to optimal_radius_fwhm x FWHM. The
-        profile FWHM is the frame's seeing: the FWHM of the reference and check stars' fits
-        (not faded), their median weighted by SNR^2 (seeing_fwhm: faint stars' noisy widths
-        barely count), running median over seeing_frames frames; so the target's
-        own (faint, during the event) fit is never needed. Per row in frame_info['psf_fwhm'];
-        frame_info['radius'] then holds the FWHM (the zoom views draw it).
-        With 'optimal', sum is sum(W*D) and area sum(W) (the effective number of pixels).
-        'auto' measures every star both ways (tracking and background shared) and keeps the
-        one whose references scatter less against each other (reference_scatter; the
-        target is not looked at); lc.photometry holds the choice and both scatters. Bright
-        stars and short exposures (scintillation) favour the circle, faint sky-limited stars
-        the optimal extraction.
-    target_photometry: EXPERIMENTAL. 'off' (the target measured as every star), or 'auto': the
-        target is also measured with circles that follow each frame's seeing (target_radii_fwhm x
-        the seeing FWHM) and with the optimal extraction, and keeps the one with the lowest
-        point-to-point noise (target_noise: its frame-to-frame differences, which an
-        occultation's two edges hardly change, relative to its bright level) when that beats the
-        run's own photometry. Its signal and noise are then divided by the aperture correction:
-        the median ratio of that measurement to the run's on the reference and check stars, so
-        magnitudes and depths stay on the stars' scale. A faint, sky-limited target gains most
-        from a small circle (about 0.7 FWHM in theory); the references keep the run's
-        photometry. lc.photometry['target'] holds the choice, every candidate's noise and the
-        correction.
-    Columns per star: signal (sum - area*bkavg), sum, area, bkavg, bkstd,
-        noise (bkstd*sqrt(area), background-only), xc/yc (aperture centre used),
-        x_fit/y_fit/fwhm/peak_snr (this star's own fit), used (1 if it steered tracking),
-        dimmed (1 if left out for fading relative to the others).
-    Per row (lc.frame_info): dx, dy, rot_deg, n_stars, track_rms, lost.
+    Args:
+        reader (MovieReader): the open movie.
+        apertures (list[Aperture]): apertures with roles (target, reference, check, sky).
+        start (int): first frame.
+        stop (int | None): last frame (inclusive); None: the movie's last; < start runs backwards.
+        radius (float | None): photometry radius in px; None: radius_fwhm x the seeing on the first
+            frame (seeing_fwhm: the stars' FWHM, median weighted by SNR^2).
+        radius_fwhm (float): radius in FWHM when radius is None.
+        background (str): 'local' (robust mean of each aperture's box, as PyMovie) or 'sky' (robust
+            mean over the sky apertures; needs at least one).
+        search (float): px around the predicted position to look for each star (doubled once
+            automatically when most stars are not found, e.g. after a jolt).
+        rotation (bool): fit a field rotation too.
+        min_snr (float): smallest SNR of a good peak fit.
+        calibration (Calibration | None): dark / flat (and defects) per cut-out.
+        preprocess (callable | None): image -> image applied to each frame first.
+        lunar (bool): lunar background.
+        event (tuple[int, int] | None): (first, last) frame of a known occultation; the target is not
+            used for tracking there. Without it the target is still dropped automatically whenever
+            its fit fails or it dims relative to the other stars (dim_fraction).
+        target_drift (bool): the target aperture follows the global solution plus the target's own
+            small offset from it (refraction, field distortion), measured on frames where the target
+            is well seen, smoothed, and linearly interpolated across the event. A second pass over
+            the frames (about doubles the time).
+        dim_fraction (float): see GlobalTracker.
+        savgol_fit (bool): alternative peak fit (fit_peak_savgol), used for tracking; each star's
+            circle is centred on its own fitted centre wherever that fit is good (ok, not faded or
+            excluded, within `radius` of the global solution); elsewhere, e.g. the target during the
+            event, the global solution places it (with target_drift: plus its own offset).
+        savgol_window (int): its Savitzky-Golay window.
+        savgol_order (int): its order.
+        photometry (str): 'aperture' (circle of `radius`), 'optimal' or 'auto'. 'optimal': Naylor's
+            optimal extraction (optimal_stats) at the tracked centre, out to optimal_radius_fwhm x
+            FWHM; the profile FWHM is the frame's seeing from the reference and check stars' fits
+            (not faded), SNR^2-weighted median, running median over seeing_frames frames, so the
+            target's own fit is never needed; sum is sum(W*D) and area sum(W). 'auto' measures every
+            star both ways (tracking and background shared) and keeps the one whose references
+            scatter less against each other (reference_scatter; the target is not looked at).
+            Bright stars and short exposures (scintillation) favour the circle, faint sky-limited
+            stars the optimal extraction.
+        optimal_radius_fwhm (float): extent of the optimal extraction in FWHM.
+        seeing_frames (int): running-median length of the seeing in frames.
+        target_photometry (str): EXPERIMENTAL. 'off' (the target measured as every star) or 'auto':
+            the target is also measured with circles that follow each frame's seeing
+            (target_radii_fwhm x FWHM) and with the optimal extraction, and keeps the one with the
+            lowest point-to-point noise (target_noise) when that beats the run's own photometry; its
+            signal and noise are then divided by the aperture correction (the median ratio of that
+            measurement to the run's on the reference and check stars).
+        target_radii_fwhm (sequence of float): the circles tried for the target, in FWHM.
+        progress (callable | None): progress(frame_index, {name: values}) after each frame.
+        cancel (threading.Event | None): set it to stop early.
+
+    Returns:
+        LightCurves: mode 'global'. Columns per star: signal (sum - area*bkavg), sum, area, bkavg,
+        bkstd, noise (bkstd*sqrt(area), background-only), xc/yc (aperture centre used),
+        x_fit/y_fit/fwhm/peak_snr (this star's own fit), used (1 if it steered tracking), dimmed (1
+        if left out for fading relative to the others), maxpx, hit_defect; sky apertures: bkavg,
+        bkstd, xc, yc. Per row (lc.frame_info): dx, dy, rot_deg, n_stars, track_rms, lost, psf_fwhm,
+        radius, optimal. lc.photometry: the method used, both scatters ('auto'), the target's choice.
+
+    Raises:
+        ValueError: an unknown background / photometry / target_photometry, or background 'sky'
+        without a sky aperture.
     """
     if background not in ('local', 'sky'):
         raise ValueError("background must be 'local' or 'sky'")
@@ -606,7 +888,26 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
     comparison = [a.name for a in tr.stars if a.role in ('reference', 'check')] or [a.name for a in tr.stars]
 
     def measure_with(method):
+        """The photometry function of one method.
+
+        Args:
+            method (str): 'aperture' or 'optimal'.
+
+        Returns:
+            callable: measure(img, cx, cy, fwhm) -> (sum, area, brightest pixel, defects).
+        """
         def measure(img, cx, cy, fwhm):
+            """Measure one star with the method chosen.
+
+            Args:
+                img (numpy.ndarray): the frame.
+                cx (float): centre column.
+                cy (float): centre row.
+                fwhm (float): the frame's seeing FWHM in px.
+
+            Returns:
+                tuple[float, float, float, int]: (sum, area, brightest pixel, defect pixels).
+            """
             if method == 'optimal':
                 return optimal_stats(img, cx, cy, fwhm, optimal_radius_fwhm, calibration)
             return circle_stats(img, cx, cy, radius, calibration)
@@ -732,18 +1033,43 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
 
 
 def circle_measure(k: float, calibration=None):
-    """measure(img, cx, cy, fwhm) of a circle of k x the frame's seeing FWHM (follows the seeing)."""
+    """A circle photometry of k x the frame's seeing FWHM (follows the seeing).
+
+    Args:
+        k (float): radius in FWHM (at least 1 px).
+        calibration (Calibration | None): dark / flat.
+
+    Returns:
+        callable: measure(img, cx, cy, fwhm) -> (sum, area, brightest pixel, defects).
+    """
     def measure(img, cx, cy, fwhm):
+        """Measure one star with a circle of k x fwhm.
+
+        Args:
+            img (numpy.ndarray): the frame.
+            cx (float): centre column.
+            cy (float): centre row.
+            fwhm (float): the frame's seeing FWHM in px.
+
+        Returns:
+            tuple[float, float, float, int]: (sum, area, brightest pixel, defect pixels).
+        """
         return circle_stats(img, cx, cy, max(1.0, k * fwhm), calibration)
     return measure
 
 
 def target_noise(signal) -> Optional[float]:
     """Point-to-point noise of a light curve relative to its bright level: 1.4826 MAD of the
-    frame-to-frame differences / sqrt(2), over the 75th percentile of the signal. An
-    occultation adds only its two edges to the differences (the MAD ignores them) and leaves
-    the 75th percentile on the baseline while it covers less than a quarter of the rows. None
-    for fewer than 10 good rows or no bright level."""
+    frame-to-frame differences / sqrt(2), over the 75th percentile of the signal. An occultation
+    adds only its two edges to the differences (the MAD ignores them) and leaves the 75th percentile
+    on the baseline while it covers less than a quarter of the rows.
+
+    Args:
+        signal (array): the signal per row.
+
+    Returns:
+        float | None: the relative noise; None for fewer than 10 good rows or no bright level.
+    """
     y = np.asarray(signal, dtype=float)
     y = y[np.isfinite(y)]
     if y.size < 10:
@@ -755,10 +1081,24 @@ def target_noise(signal) -> Optional[float]:
 
 
 def _choose_target_photometry(cols, target, comparison, cand_vals, candidates, order, run_measure):
-    """target_photometry='auto' (experimental): the candidate with the lowest target_noise, if it
-    beats the run's own photometry of the target by more than 2 %; its values replace the
-    target's columns (before the drift pass, which then measures with it). Returns (choice dict,
-    the target's measure function, aperture correction)."""
+    """target_photometry='auto' (experimental): the candidate with the lowest target_noise, if it beats
+    the run's own photometry of the target by more than 2 %; its values replace the target's columns
+    (before the drift pass, which then measures with it).
+
+    Args:
+        cols (dict): the run's columns per aperture (the target's are replaced).
+        target (str): the target's name.
+        comparison (list of str): reference and check stars for the aperture correction.
+        cand_vals (dict): {star: {candidate: rows of (frame, signal, sum, area, maxpx, defects,
+            noise)}}.
+        candidates (dict): {candidate name: measure function}.
+        order (numpy.ndarray): row order (frames ascending).
+        run_measure (callable): the run's own measure function.
+
+    Returns:
+        tuple[dict, callable, float]: (choice dict for lc.photometry['target'], the target's measure
+        function, aperture correction).
+    """
     tc = cols[target]
     run_noise = target_noise(tc['signal'])
     noise, series = {}, {}
@@ -795,6 +1135,15 @@ def _choose_target_photometry(cols, target, comparison, cand_vals, candidates, o
 
 
 def _running_median(y, window):
+    """Running median, the window cut at the ends.
+
+    Args:
+        y (numpy.ndarray): the values.
+        window (int): window length in points.
+
+    Returns:
+        numpy.ndarray: the smoothed values.
+    """
     h = window // 2
     return np.array([np.median(y[max(0, i - h):i + h + 1]) for i in range(len(y))])
 
@@ -802,13 +1151,31 @@ def _running_median(y, window):
 def _apply_target_drift(reader, tc, target, background, cols, sky, calibration,
                         preprocess, lunar, cancel, measure, psf, window: int = 25, min_shift: float = 0.02,
                         global_xy=None, keep=None):
-    """Move the target aperture by its own (smoothed, gap-interpolated) offset from the
-    global solution and re-measure it. Updates the target's columns in place.
+    """Move the target aperture by its own (smoothed, gap-interpolated) offset from the global
+    solution and re-measure it. Updates the target's columns in place.
 
-    measure(img, cx, cy, fwhm): the photometry of the run; psf: its FWHM per row.
+    Args:
+        reader (MovieReader): the open movie (a second pass over the frames).
+        tc (dict): the target's columns.
+        target (Aperture): the target aperture (its box size for the background).
+        background (str): 'local' or 'sky'.
+        cols (dict): all columns (the sky apertures' backgrounds).
+        sky (list[Aperture]): the sky apertures.
+        calibration (Calibration | None): dark / flat.
+        preprocess (callable | None): image -> image.
+        lunar (bool): lunar background.
+        cancel (threading.Event | None): set it to stop early.
+        measure (callable): measure(img, cx, cy, fwhm), the photometry of the run.
+        psf (numpy.ndarray): the seeing FWHM per row.
+        window (int): running-median length of the offsets in rows.
+        min_shift (float): no second pass when the offset never exceeds this many px.
+        global_xy (tuple | None): the global-solution centres when xc / yc are not (savgol_fit
+            centres them on the fit).
+        keep (numpy.ndarray | None): rows left as measured (already on the fitted centre).
 
-    global_xy: the global-solution centres when xc/yc are not (savgol_fit centres them on
-    the fit); keep: rows left as measured (already on the fitted centre)."""
+    Returns:
+        None
+    """
     gx, gy = global_xy if global_xy is not None else (tc['xc'].copy(), tc['yc'].copy())
     # well seen = fitted and not faded; it need not have steered the tracking (a drifting
     # target is rejected from the global fit as an outlier, which is fine)

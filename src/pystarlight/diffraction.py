@@ -53,12 +53,28 @@ MAS_RAD = math.pi / 180 / 3600 / 1000
 
 
 def fresnel_scale_km(wavelength_nm: float, distance_au: float) -> float:
-    """sqrt(lambda Z / 2): the width of the first Fresnel zone (km)."""
+    """sqrt(lambda Z / 2): the width of the first Fresnel zone.
+
+    Args:
+        wavelength_nm (float): wavelength in nm.
+        distance_au (float): distance of the occulting body in AU.
+
+    Returns:
+        float: the Fresnel scale in km.
+    """
     return math.sqrt(wavelength_nm * 1e-12 * distance_au * AU_KM / 2)
 
 
 def star_diameter_km(diameter_mas: float, distance_au: float) -> float:
-    """The star's angular diameter projected to the distance of the occulting body (km)."""
+    """The star's angular diameter projected to the distance of the occulting body.
+
+    Args:
+        diameter_mas (float): angular diameter in mas.
+        distance_au (float): distance of the occulting body in AU.
+
+    Returns:
+        float: the projected diameter in km.
+    """
     return diameter_mas * MAS_RAD * distance_au * AU_KM
 
 
@@ -74,14 +90,33 @@ class Band:
 
     @classmethod
     def monochromatic(cls, wavelength_nm: float = 600.0) -> Band:
-        """A single effective wavelength (600 nm suits unfiltered mono CMOS sensors)."""
+        """A single effective wavelength (600 nm suits unfiltered mono CMOS sensors).
+
+        Args:
+            wavelength_nm (float): the wavelength in nm.
+
+        Returns:
+            Band: one wavelength with weight 1.
+        """
         return cls(np.array([float(wavelength_nm)]), np.array([1.0]))
 
     @classmethod
     def from_table(cls, table, teff: float | None = None, step_nm: float = 20.0) -> Band:
-        """A sensor QE curve: a file or array of (wavelength_nm, QE) rows (any QE scale; '#'
-        comments, commas or blanks), resampled every `step_nm`. With `teff` (K) the weights are QE
-        times the star's photon spectrum (black body); without, QE alone (a flat star spectrum)."""
+        """A sensor QE curve, resampled every `step_nm`. With `teff` the weights are QE times the star's
+        photon spectrum (black body); without, QE alone (a flat star spectrum).
+
+        Args:
+            table (str | Path | array): a file or array of (wavelength_nm, QE) rows (any QE scale; '#'
+                comments, commas or blanks in a file).
+            teff (float | None): the star's temperature in K.
+            step_nm (float): resampling step in nm.
+
+        Returns:
+            Band: wavelengths and normalised weights (weights below 1e-4 of the peak dropped).
+
+        Raises:
+            ValueError: fewer than two rows.
+        """
         if isinstance(table, (str, bytes)) or hasattr(table, '__fspath__'):
             rows = []
             with open(table) as fh:
@@ -108,6 +143,11 @@ class Band:
 
     @property
     def effective_nm(self) -> float:
+        """The band's weighted mean wavelength.
+
+        Returns:
+            float: in nm.
+        """
         return float(np.sum(self.wavelengths_nm * self.weights))
 
 
@@ -116,8 +156,19 @@ class Band:
 # ---------------------------------------------------------------------------------------------
 
 def _aperture_field(x, a, b, wavelength_km, z_km):
-    """Field through an open strip a < x' < b seen at x (unit incident wave, far-field phase
-    dropped): (1 - i)/2 [F(v_b) - F(v_a)], F = C + iS, v = (edge - x) sqrt(2 / (lambda Z))."""
+    """Field through an open strip a < x' < b seen at x (unit incident wave, far-field phase dropped):
+    (1 - i)/2 [F(v_b) - F(v_a)], F = C + iS, v = (edge - x) sqrt(2 / (lambda Z)).
+
+    Args:
+        x (numpy.ndarray): observer positions in km.
+        a (float): strip start in km.
+        b (float): strip end in km.
+        wavelength_km (float): wavelength in km.
+        z_km (float): distance in km.
+
+    Returns:
+        numpy.ndarray: complex field per position.
+    """
     s = math.sqrt(2.0 / (wavelength_km * z_km))
     sb, cb = fresnel((b - x) * s)
     sa, ca = fresnel((a - x) * s)
@@ -125,8 +176,18 @@ def _aperture_field(x, a, b, wavelength_km, z_km):
 
 
 def bar_intensity(x_km, strips_km, wavelength_nm: float, distance_au: float) -> np.ndarray:
-    """Monochromatic intensity (unocculted = 1) of a point star behind opaque strips
-    [(a, b), ...] (km along the edge normal), observer at x_km."""
+    """Monochromatic intensity (unocculted = 1) of a point star behind opaque strips (km along the edge
+    normal), observer at x_km.
+
+    Args:
+        x_km (array): observer positions in km.
+        strips_km (list of tuple): [(a, b), ...] opaque strips in km.
+        wavelength_nm (float): wavelength in nm.
+        distance_au (float): distance in AU.
+
+    Returns:
+        numpy.ndarray: intensity per position.
+    """
     x = np.asarray(x_km, dtype=float)
     lam, z = wavelength_nm * 1e-12, distance_au * AU_KM
     e = np.ones(x.shape, dtype=complex)
@@ -136,8 +197,17 @@ def bar_intensity(x_km, strips_km, wavelength_nm: float, distance_au: float) -> 
 
 
 def strip_profile(diameter_km: float, limb: float, dx: float) -> np.ndarray:
-    """Normalised 1-D brightness of a limb-darkened disk integrated along a straight edge
-    (linear law 1 - u (1 - mu)), sampled every dx km; [1.0] for a point star."""
+    """Normalised 1-D brightness of a limb-darkened disk integrated along a straight edge (linear law
+    1 - u (1 - mu)).
+
+    Args:
+        diameter_km (float): projected star diameter in km.
+        limb (float): linear limb-darkening coefficient u.
+        dx (float): sample spacing in km.
+
+    Returns:
+        numpy.ndarray: weights summing to 1; [1.0] for a point star.
+    """
     r = diameter_km / 2
     if r <= dx / 2:
         return np.array([1.0])
@@ -159,9 +229,21 @@ class Component:
 
 def transmission(t, components: list[Component], distance_au: float, v_perp: float,
                  band: Band | None = None, exposure: float = 0.0, oversample: int = 10) -> np.ndarray:
-    """Share of the starlight received (1 = all) at mid-exposure times t (s) for a (double) star
-    behind opaque strips crossed at v_perp km/s: Fresnel diffraction summed over the band, the
-    star's strip brightness, a box exposure of `exposure` s."""
+    """Share of the starlight received (1 = all) for a (double) star behind opaque strips crossed at
+    v_perp km/s: Fresnel diffraction summed over the band, the star's strip brightness, a box exposure.
+
+    Args:
+        t (array): mid-exposure times in s.
+        components (list[Component]): the star(s): edge times, light share, diameter, limb darkening.
+        distance_au (float): distance of the occulting body in AU.
+        v_perp (float): shadow speed perpendicular to the edges in km/s.
+        band (Band | None): camera band; None: 600 nm.
+        exposure (float): exposure in s (box average).
+        oversample (int): grid density over the Fresnel fringes.
+
+    Returns:
+        numpy.ndarray: received share per time.
+    """
     band = band or Band.monochromatic()
     t = np.asarray(t, dtype=float)
     z = distance_au
@@ -259,11 +341,14 @@ class DiffractionFit:
     steps: list | None = None                           # from_steps: the step fit's transitions fitted
 
     def components(self) -> list[dict]:
-        """Per component of a double star (one entry for a single star): its D, R, duration and
-        chord (duration x v_perp, km). For a double star whose light share is within
-        max(3 sigma, 0.05) of 0.5 the D-R pairing cannot be told from this light curve (swapping
-        the R times gives the same curve): 'ambiguous' and the other pairing's durations / chords
-        under 'alternative'."""
+        """Per component of a double star (one entry for a single star): its D, R, duration and chord
+        (duration x v_perp, km). For a double star whose light share is within max(3 sigma, 0.05) of 0.5
+        the D-R pairing cannot be told from this light curve (swapping the R times gives the same curve):
+        'ambiguous' and the other pairing's durations / chords under 'alternative'.
+
+        Returns:
+            list[dict]: name, share, D, R, duration_s, chord_km, ambiguous (, alternative).
+        """
         vp = self.v_perp[0]
         if self.flux_ratio is None:
             d, r = self.times['D'][0], self.times['R'][0]
@@ -281,6 +366,11 @@ class DiffractionFit:
         return out
 
     def report(self) -> str:
+        """The fit as text: times with errors, levels, share, diameter, speed, chi^2 / dof.
+
+        Returns:
+            str: one value per line.
+        """
         lines = [f"{k}: {v[0]:.4f} +- {v[1]:.4f} s" for k, v in self.times.items()]
         lines.append(f"baseline {self.baseline[0]:.4g} +- {self.baseline[1]:.2g}, bottom "
                      f"{self.bottom[0]:.4g} +- {self.bottom[1]:.2g}")
@@ -294,12 +384,32 @@ class DiffractionFit:
 
 
 def _noise(y):
+    """Point-to-point noise: robust rms of the differences / sqrt 2.
+
+    Args:
+        y (numpy.ndarray): the flux.
+
+    Returns:
+        float: the noise (the plain std when the MAD is 0, else 1.0).
+    """
     d = np.diff(y)
     return float(1.4826 * np.median(np.abs(d - np.median(d))) / math.sqrt(2)) or float(np.std(y)) or 1.0
 
 
 def _initial(t, y, double):
-    """Starting values from the multi-step fit: (baseline, bottom, [(tD, tR)] per component)."""
+    """Starting values from the multi-step fit.
+
+    Args:
+        t (numpy.ndarray): times in s.
+        y (numpy.ndarray): flux.
+        double (bool): start a double star.
+
+    Returns:
+        tuple: (baseline, bottom, [(tD, tR)] per component, primary's share).
+
+    Raises:
+        ValueError: no D or no R found.
+    """
     from . import steps
     fit = steps.fit_steps(t, y)
     lv = [lev.value for lev in fit.levels]
@@ -319,11 +429,30 @@ def fit_event(t, flux, distance_au: float, v_perp: float, exposure: float = 0.0,
               double: bool = False, diameter_km: float = 0.0, limb: float = 0.6, fit_diameter: bool = False,
               fit_speed: bool = False, sigma: float | None = None, initial=None) -> DiffractionFit:
     """Least-squares fit of one occultation (one strip) with diffraction, finite star, band and
-    exposure. Free: baseline, bottom, D and R time (per component for a double star), the
-    primary's share of the light (double), optionally the star diameter (km, both components) and
-    the perpendicular shadow speed. `initial` = (baseline, bottom, [(tD, tR), ...], f) overrides the
-    start from steps.fit_steps. Errors: from the Jacobian, scaled by the noise (`sigma` or the
-    point-to-point scatter)."""
+    exposure. Free: baseline, bottom, D and R time (per component for a double star), the primary's
+    share of the light (double), optionally the star diameter (km, both components) and the
+    perpendicular shadow speed. Errors: from the Jacobian, scaled by the noise.
+
+    Args:
+        t (array): mid-exposure times in s.
+        flux (array): flux.
+        distance_au (float): distance of the occulting body in AU.
+        v_perp (float): perpendicular shadow speed in km/s.
+        exposure (float): exposure in s.
+        band (Band | None): camera band; None: 600 nm.
+        double (bool): fit a double star.
+        diameter_km (float): projected star diameter in km (start value when fitted).
+        limb (float): linear limb darkening.
+        fit_diameter (bool): fit the diameter.
+        fit_speed (bool): fit the speed.
+        sigma (float | None): noise per point; None: the point-to-point scatter.
+        initial (tuple | None): (baseline, bottom, [(tD, tR), ...], f) instead of the start from
+            steps.fit_steps.
+
+    Returns:
+        DiffractionFit: times, levels, share, diameter, speed with errors, chi^2, the model, and
+        curve / refit functions.
+    """
     t = np.asarray(t, dtype=float)
     y = np.asarray(flux, dtype=float)
     sig = float(sigma) if sigma else _noise(y)
@@ -347,6 +476,15 @@ def fit_event(t, flux, distance_au: float, v_perp: float, exposure: float = 0.0,
     idx = {n: i for i, n in enumerate(names)}
 
     def model(p, tt=t):
+        """The model flux for a parameter vector.
+
+        Args:
+            p (numpy.ndarray): parameters in the order of `names`.
+            tt (numpy.ndarray): times in s.
+
+        Returns:
+            numpy.ndarray: baseline x transmission + bottom x (1 - transmission).
+        """
         dia = abs(p[idx['diameter']]) if fit_diameter else diameter_km
         vp = abs(p[idx['v_perp']]) if fit_speed else v_perp
         if double:
@@ -398,7 +536,16 @@ def fit_event(t, flux, distance_au: float, v_perp: float, exposure: float = 0.0,
 
 
 def _initial_from(p, idx, double):
-    """fit_event's `initial` from fitted parameters (a refit starts at the best fit)."""
+    """fit_event's `initial` from fitted parameters (a refit starts at the best fit).
+
+    Args:
+        p (numpy.ndarray): fitted parameters.
+        idx (dict): {name: index into p}.
+        double (bool): a double-star fit.
+
+    Returns:
+        tuple: (baseline, bottom, [(tD, tR), ...], f).
+    """
     if double:
         ev = [(p[idx['D1']], p[idx['R1']]), (p[idx['D2']], p[idx['R2']])]
         return p[0], p[1], ev, p[idx['f']]
@@ -406,11 +553,20 @@ def _initial_from(p, idx, double):
 
 
 def monte_carlo(dfit: DiffractionFit, trials: int = 100, seed: int = 0, progress=None) -> DiffractionFit:
-    """Monte-Carlo errors: the fitted model plus simulated noise like the residuals (their rms and
-    their frame-to-frame correlation, AR(1) coefficient phi), refitted `trials` times. Per time the MC
-    sigma is the 16-84 % half width of the refitted values (robust, catches a step landing a frame
-    off); the quoted sigma becomes max(covariance sigma, MC sigma), as in steps.fit_steps. Fills
-    dfit.mc and updates dfit.times (sigma_fit keeps the covariance part). progress(k, trials)."""
+    """Monte-Carlo errors: the fitted model plus simulated noise like the residuals (their rms and their
+    frame-to-frame correlation, AR(1) coefficient phi), refitted `trials` times. Per time the MC sigma
+    is the 16-84 % half width of the refitted values (robust, catches a step landing a frame off);
+    the quoted sigma becomes max(covariance sigma, MC sigma), as in steps.fit_steps.
+
+    Args:
+        dfit (DiffractionFit): the fit (changed: mc, times, flux_ratio).
+        trials (int): refits.
+        seed (int): random seed.
+        progress (callable | None): progress(k, trials) after each refit.
+
+    Returns:
+        DiffractionFit: dfit, with dfit.mc = {trials, failed, phi, noise_rms, sigma (, share_sigma)}.
+    """
     t, y = dfit.data
     res = y - dfit.model
     sd = float(np.std(res))
@@ -451,10 +607,21 @@ def monte_carlo(dfit: DiffractionFit, trials: int = 100, seed: int = 0, progress
 
 
 def event_steps(stepfit, double='auto') -> tuple[list, list, bool]:
-    """(D steps, R steps, double) of the event to fit: the two stars' first D and R when the steps are
-    a double star's (stepfit.stars, else doublestar.label, consistent), otherwise the main event's
-    (steps.main_event, the deepest) alone: other dips, e.g. waves of patchy clouds, are not part of
-    it. double=True without known stars: the first two D and the last two R."""
+    """The steps of the event to fit: the two stars' first D and R when the steps are a double star's
+    (stepfit.stars, else doublestar.label, consistent), otherwise the main event's (steps.main_event,
+    the deepest) alone: other dips, e.g. waves of patchy clouds, are not part of it.
+
+    Args:
+        stepfit (StepFit): the step fit.
+        double (bool | str): True, False or 'auto'; True without known stars: the first two D and the
+            last two R.
+
+    Returns:
+        tuple[list, list, bool]: (D transitions, R transitions, double).
+
+    Raises:
+        ValueError: the step fit has no D followed by an R.
+    """
     from . import doublestar
     from . import steps as st
     tr = stepfit.transitions
@@ -487,12 +654,27 @@ def event_steps(stepfit, double='auto') -> tuple[list, list, bool]:
 def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | None = None,
                band: Band | None = None, double='auto', diameter_km: float = 0.0, limb: float = 0.6,
                fit_diameter: bool = False, pad_frames: int = 25) -> DiffractionFit:
-    """The diffraction fit of the main event of a steps.StepFit (event_steps), on its data (stepfit.t,
-    .y) within pad_frames of the event and short of other steps, started from its levels and times.
-    exposure: default the frame interval (as the step fit assumes). double: True / False / 'auto'
-    (two D and two R steps, or two stars in stepfit.stars). For a double star the steps are paired
-    into components as stepfit.stars (doublestar.label) says, else by the light each one takes away
-    / brings back (first two D, last two R). Component 1 = star 1, the first to disappear."""
+    """The diffraction fit of the main event of a steps.StepFit (event_steps), on its data within
+    pad_frames of the event and short of other steps, started from its levels and times. For a double
+    star the steps are paired into components as stepfit.stars (doublestar.label) says, else by the
+    light each one takes away / brings back. Component 1 = star 1, the first to disappear.
+
+    Args:
+        stepfit (StepFit): the step fit.
+        distance_au (float): distance of the occulting body in AU.
+        v_perp (float): perpendicular shadow speed in km/s.
+        exposure (float | None): exposure in s; None: the frame interval (as the step fit assumes).
+        band (Band | None): camera band.
+        double (bool | str): True / False / 'auto' (two D and two R steps, or two stars in
+            stepfit.stars).
+        diameter_km (float): projected star diameter in km.
+        limb (float): linear limb darkening.
+        fit_diameter (bool): fit the diameter.
+        pad_frames (int): frames of data either side of the event.
+
+    Returns:
+        DiffractionFit: the fit, with .steps = the step fit's transitions used.
+    """
     tr = stepfit.transitions
     ds, rs, double = event_steps(stepfit, double)
     dt = float(stepfit.dt)
@@ -535,9 +717,16 @@ def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | Non
 
 
 def compare(stepfit, dfit: DiffractionFit) -> list[dict]:
-    """The event times of both fits side by side: [{'kind', 'step', 'step_sigma', 'diffraction',
-    'diffraction_sigma', 'difference'}] in time order (seconds as fitted; difference =
-    diffraction - step)."""
+    """The event times of both fits side by side, in time order (seconds as fitted).
+
+    Args:
+        stepfit (StepFit): the step fit.
+        dfit (DiffractionFit): the diffraction fit (its .steps when set).
+
+    Returns:
+        list[dict]: [{'kind', 'step', 'step_sigma', 'diffraction', 'diffraction_sigma', 'difference'
+        (diffraction - step), 'diffraction_sigma_fit', 'diffraction_sigma_mc'}].
+    """
     out = []
     for kind in ('D', 'R'):
         steps_k = sorted((x for x in (dfit.steps or stepfit.transitions) if x.kind == kind),
@@ -560,8 +749,17 @@ def compare(stepfit, dfit: DiffractionFit) -> list[dict]:
 # ---------------------------------------------------------------------------------------------
 
 def sinc_weights_row(n: int, width_km: float, wavelength_nm: float, distance_au: float) -> np.ndarray:
-    """Top row of the symmetric Toeplitz Fresnel-weight matrix W (n x n) for a square plane of
-    width_km (sample spacing width_km / n)."""
+    """Top row of the symmetric Toeplitz Fresnel-weight matrix W (n x n) for a square plane of width_km.
+
+    Args:
+        n (int): samples per side (spacing width_km / n).
+        width_km (float): plane width in km.
+        wavelength_nm (float): wavelength in nm.
+        distance_au (float): distance in AU.
+
+    Returns:
+        numpy.ndarray: complex row of length n.
+    """
     z = distance_au * AU_KM
     lam = wavelength_nm * 1e-12
     dx = width_km / n
@@ -579,23 +777,52 @@ def sinc_weights_row(n: int, width_km: float, wavelength_nm: float, distance_au:
 
 
 def _toeplitz(row):
+    """The symmetric Toeplitz matrix of a first row.
+
+    Args:
+        row (numpy.ndarray): the first row.
+
+    Returns:
+        numpy.ndarray: (n, n) matrix M[i, j] = row[|i - j|].
+    """
     n = len(row)
     i = np.arange(n)
     return row[np.abs(i[:, None] - i[None, :])]
 
 
 def sinc_field(source: np.ndarray, width_km: float, wavelength_nm: float, distance_au: float) -> np.ndarray:
-    """Field (unit incident wave) behind an n x n source plane of width_km; source = 1 where the
-    plane is OPEN (an aperture). For an occulting body pass its silhouette (1 = body) and use
-    I = |1 - E|^2 (Babinet), as sinc_intensity does."""
+    """Field (unit incident wave) behind an n x n source plane; source = 1 where the plane is OPEN (an
+    aperture). For an occulting body pass its silhouette (1 = body) and use I = |1 - E|^2 (Babinet),
+    as sinc_intensity does.
+
+    Args:
+        source (numpy.ndarray): (n, n) plane, 1 = open.
+        width_km (float): plane width in km.
+        wavelength_nm (float): wavelength in nm.
+        distance_au (float): distance in AU.
+
+    Returns:
+        numpy.ndarray: complex (n, n) field.
+    """
     w = _toeplitz(sinc_weights_row(source.shape[0], width_km, wavelength_nm, distance_au))
     return w @ source.astype(complex) @ w
 
 
 def sinc_intensity(body: np.ndarray, width_km: float, band: Band | None = None, distance_au: float = 1.0,
                    row: int | None = None) -> np.ndarray:
-    """Intensity behind an occulting silhouette (body = 1 inside), summed over the band
-    (incoherently); the full plane, or one row (cheap: O(n^2) per wavelength)."""
+    """Intensity behind an occulting silhouette, summed over the band (incoherently); the full plane, or
+    one row (cheap: O(n^2) per wavelength).
+
+    Args:
+        body (numpy.ndarray): (n, n) silhouette, 1 inside the body.
+        width_km (float): plane width in km.
+        band (Band | None): camera band; None: 600 nm.
+        distance_au (float): distance in AU.
+        row (int | None): one row only; None: the full plane.
+
+    Returns:
+        numpy.ndarray: intensity, (n, n) or (n,).
+    """
     band = band or Band.monochromatic()
     n = body.shape[0]
     out = None

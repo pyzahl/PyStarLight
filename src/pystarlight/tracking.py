@@ -54,6 +54,11 @@ class Aperture:
     background_count: int = 0
 
     def __post_init__(self):
+        """Make the default mask when none is given; a name starting with 'TME' selects the TME method.
+
+        Returns:
+            None
+        """
         if self.default_mask is None:
             self.default_mask, _ = circular_mask(self.size, self.default_mask_radius)
         if self.name.startswith('TME'):
@@ -61,19 +66,53 @@ class Aperture:
 
     @classmethod
     def centered_at(cls, name: str, x: int, y: int, size: int = 51, **kw) -> 'Aperture':
+        """An aperture whose box is centred on (x, y).
+
+        Args:
+            name (str): aperture name.
+            x (int): centre column.
+            y (int): centre row.
+            size (int): box size in px.
+            **kw: further Aperture fields (color, role, thresh ...).
+
+        Returns:
+            Aperture: the new aperture.
+        """
         c = int(size / 2)
         return cls(name, x - c, y - c, size, **kw)
 
     @property
     def center(self) -> tuple[int, int]:
+        """The box centre in image coordinates.
+
+        Returns:
+            tuple[int, int]: (x, y) of the box centre.
+        """
         return self.x0 + int(self.size / 2), self.y0 + int(self.size / 2)
 
     def clamp(self, width: int, height: int):
+        """Keep the box inside the image.
+
+        Args:
+            width (int): image width in px.
+            height (int): image height in px.
+
+        Returns:
+            None
+        """
         self.x0 = int(min(max(self.x0, 0), width - self.size))
         self.y0 = int(min(max(self.y0, 0), height - self.size))
 
     def update_background(self, sample: float, smoothing_count: int):
-        """Exponential smoother with fast warm-up (MeasurementAperture.addData)."""
+        """Exponential smoother with fast warm-up (MeasurementAperture.addData).
+
+        Args:
+            sample (float): this frame's background value.
+            smoothing_count (int): time constant in frames; 0: no smoothing (the sample is kept).
+
+        Returns:
+            None
+        """
         self.background_count += 1
         if smoothing_count:
             tau = min(smoothing_count, self.background_count)
@@ -93,6 +132,17 @@ class TrackPath:
     late: tuple[int, int, int]
 
     def center(self, frame: int) -> tuple[int, int]:
+        """Yellow #1's centre at a frame, on the straight line through the two points.
+
+        Args:
+            frame (int): frame number.
+
+        Returns:
+            tuple[int, int]: (x, y), rounded.
+
+        Raises:
+            ValueError: both points have the same frame number.
+        """
         (xe, ye, fe), (xl, yl, fl) = self.early, self.late
         if fe == fl:
             raise ValueError('track path points need different frame numbers')
@@ -102,7 +152,15 @@ class TrackPath:
 
 
 def angle(dx: float, dy: float) -> float:
-    """Angle of (dx, dy) in 0..2pi (PyMovie calcTheta)."""
+    """Angle of (dx, dy) in 0..2pi (PyMovie calcTheta).
+
+    Args:
+        dx (float): x component.
+        dy (float): y component.
+
+    Returns:
+        float: the angle in radians.
+    """
     return math.atan2(dy, dx) % (2 * math.pi)
 
 
@@ -123,6 +181,21 @@ class Tracker:
                  defect_frame: Optional[np.ndarray] = None,
                  fields: bool = False,
                  calibration=None):
+        """Set up the tracking of a run.
+
+        Args:
+            apertures (list[Aperture]): the apertures (moved in place).
+            image_shape (tuple[int, int]): (height, width) of the frames.
+            cfg (PhotometryConfig): PyMovie's photometry settings.
+            track_path (TrackPath | None): drives yellow #1 instead of its star.
+            use_yellow_mask (bool): measure every aperture with yellow #1's blob mask.
+            defect_frame (numpy.ndarray | None): bad-pixel map.
+            fields (bool): also measure the video fields.
+            calibration (Calibration | None): dark / flat per aperture box.
+
+        Raises:
+            ValueError: more than two yellow apertures.
+        """
         self.apertures = apertures
         self.height, self.width = image_shape
         self.cfg = cfg
@@ -147,6 +220,16 @@ class Tracker:
     # ---------------------------------------------------------------- helpers
 
     def measure(self, image, ap: Aperture, use_mask: bool = True) -> Measurement:
+        """Measure one aperture where it stands (photometry.measure_aperture with its settings).
+
+        Args:
+            image (numpy.ndarray): the frame.
+            ap (Aperture): the aperture.
+            use_mask (bool): use the yellow mask when that option is on.
+
+        Returns:
+            Measurement: the measurement.
+        """
         return measure_aperture(
             image, ap.x0, ap.y0, ap.size, color=ap.color, thresh=ap.thresh, name=ap.name,
             default_mask=ap.default_mask, default_mask_radius=ap.default_mask_radius,
@@ -156,19 +239,46 @@ class Tracker:
             calibration=self.calibration)
 
     def _jog(self, ap: Aperture, dx: int, dy: int):
-        """Move the aperture by (-dx, -dy) (PyMovie jogAperture sign convention)."""
+        """Move the aperture by (-dx, -dy) (PyMovie jogAperture sign convention), kept inside the image.
+
+        Args:
+            ap (Aperture): the aperture (moved; xc, yc set to its new centre).
+            dx (int): columns to move back.
+            dy (int): rows to move back.
+
+        Returns:
+            None
+        """
         ap.x0 -= dx
         ap.y0 -= dy
         ap.clamp(self.width, self.height)
         ap.xc, ap.yc = ap.center
 
     def _place_at(self, ap: Aperture, xc: float, yc: float):
+        """Centre the aperture's box on (xc, yc), kept inside the image.
+
+        Args:
+            ap (Aperture): the aperture (moved).
+            xc (float): centre column.
+            yc (float): centre row.
+
+        Returns:
+            None
+        """
         c = int(ap.size / 2)
         ap.x0 = int(round(xc - c))
         ap.y0 = int(round(yc - c))
         ap.clamp(self.width, self.height)
 
     def _save_yellow_mask(self, image):
+        """Keep yellow #1's blob mask for 'use yellow mask' (empty when no blob was found, as PyMovie).
+
+        Args:
+            image (numpy.ndarray): the frame.
+
+        Returns:
+            None
+        """
         if self.use_yellow_mask and self.y1 is not None:
             # PyMovie keeps the blob mask, which is empty if no blob was found.
             self.yellow_mask = self.measure(image, self.y1, use_mask=False).blob_mask
@@ -176,7 +286,14 @@ class Tracker:
     # ---------------------------------------------------------------- run
 
     def initialize(self, image: np.ndarray):
-        """Record start-of-run geometry (needed for 2-yellow rotation tracking)."""
+        """Record start-of-run geometry (needed for 2-yellow rotation tracking).
+
+        Args:
+            image (numpy.ndarray): the first frame.
+
+        Returns:
+            None
+        """
         self._save_yellow_mask(image)
         if self.y1 is None or self.y2 is None:
             return
@@ -200,7 +317,15 @@ class Tracker:
                 ap.theta = None
 
     def step(self, image: np.ndarray, frame: int) -> dict[str, Measurement]:
-        """Re-position all apertures for this image, then measure them all."""
+        """Re-position all apertures for this image, then measure them all.
+
+        Args:
+            image (numpy.ndarray): the frame.
+            frame (int): its frame number (for a TrackPath).
+
+        Returns:
+            dict[str, Measurement]: {aperture name: measurement}.
+        """
         if self.y1 is not None:
             self._track_yellow(image, frame)
         else:
@@ -220,6 +345,16 @@ class Tracker:
         return results
 
     def _track_yellow(self, image, frame):
+        """Move the apertures with the yellow tracking star(s): one yellow shifts the red / green ones by
+        its own shift, two yellows also rotate them about yellow #1.
+
+        Args:
+            image (numpy.ndarray): the frame.
+            frame (int): its frame number (for a TrackPath).
+
+        Returns:
+            None
+        """
         y1, y2 = self.y1, self.y2
         c = int(y1.size / 2)
 

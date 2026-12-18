@@ -252,6 +252,20 @@ star_teff = 0.0            # optional star temperature in K to weight the band; 
 mc_trials = 100            # Monte-Carlo error trials (refits of the model plus noise like the residuals,
                            # incl. their frame-to-frame correlation); 0: covariance errors only
 
+[transit]
+# EXPERIMENTAL: exoplanet transits and other long, shallow dips (pystarlight transit, transit.py):
+# the target / references light curve fitted with a transit model (limb-darkened star, circular orbit,
+# exposure averaged) times a baseline. Writes <movie>-transit (pdf/png) and <movie>.transit.json.
+period_days = 0.0          # orbital period; 0: unknown (3 d is used; a single transit cannot tell
+                           # it: a/R* then belongs to 3 d, the times, depth and durations do not)
+limb_darkening_law = "quadratic"   # "uniform", "linear", "quadratic" or "nonlinear" (Claret's 4)
+limb_darkening = [0.4, 0.26]       # its coefficients (for the camera band and the star's temperature)
+fit_limb_darkening = false # fit them too (linear / quadratic; needs a very good light curve)
+baseline_order = 1         # polynomial order of the baseline in time (0: a constant level)
+airmass = true             # add airmass to the baseline (needs the site and the target's RA/Dec)
+bin_minutes = 5.0          # binned points in the figure
+window_durations = 3.0     # light curves with several transits: points within this x the duration
+
 [pymovie]
 # Used when analysis.mode = "pymovie"
 default_mask_radius = 3.2

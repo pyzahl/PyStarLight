@@ -23,9 +23,18 @@ MAX_FRACTION = 0.01     # a star saturated in more frames than this is left out 
 
 
 def full_scale(metadata: Optional[dict], max_value=None) -> tuple[Optional[float], str]:
-    """(full-scale pixel value, how it is known) from the recording itself: its bit depth (RAVF
-    IMAGE-BIT-DEPTH, SER PixelDepthPerPlane) or the reader's max_value (ADV MaxPixelValue);
-    (None, '') when it does not say (ASTRID RAVF: 10 bit left-aligned in 16, no depth)."""
+    """The full-scale pixel value as the recording itself states it.
+
+    From its bit depth (RAVF IMAGE-BIT-DEPTH, SER PixelDepthPerPlane, FITS BITPIX ...) or the
+    reader's max_value (ADV MaxPixelValue). ASTRID RAVF (10 bit left-aligned in 16) states none.
+
+    Args:
+        metadata (dict | None): the recording's header values (keys in any case).
+        max_value (float | None): the reader's maximum pixel value, if it has one.
+
+    Returns:
+        tuple[float | None, str]: (full scale, how it is known), (None, '') when not stated.
+    """
     if max_value:
         return float(max_value), 'MaxPixelValue'
     m = {str(k).upper(): v for k, v in (metadata or {}).items()}
@@ -40,8 +49,16 @@ def full_scale(metadata: Optional[dict], max_value=None) -> tuple[Optional[float
 
 
 def ceiling(peaks: np.ndarray, min_repeats: int = 5) -> Optional[float]:
-    """A clip level seen in the data: the highest brightest-pixel value, when it occurs exactly
-    in at least min_repeats frames (a clipped star hits the same number again and again)."""
+    """A clip level seen in the data: the highest brightest-pixel value, when it occurs exactly in at
+    least min_repeats frames (a clipped star hits the same number again and again).
+
+    Args:
+        peaks (numpy.ndarray): brightest-pixel values (any apertures, any frames).
+        min_repeats (int): how often the top value must occur.
+
+    Returns:
+        float | None: the ceiling, None when there is none.
+    """
     p = np.asarray(peaks, dtype=float)
     p = p[np.isfinite(p)]
     if not p.size:
@@ -51,9 +68,21 @@ def ceiling(peaks: np.ndarray, min_repeats: int = 5) -> Optional[float]:
 
 
 def level_of(lc, metadata=None, dtype=None, max_value=None) -> tuple[Optional[float], str]:
-    """The saturation level for a run: the recording's full scale (full_scale), else a ceiling
-    the apertures' brightest pixels keep hitting (right-aligned data without a depth), else the
-    data type's (255 for 8 bit, 65535 for 16: left-aligned data, e.g. ASTRID), else (None, '')."""
+    """The saturation level for a run.
+
+    The recording's full scale (full_scale), else a ceiling the apertures' brightest pixels keep
+    hitting (right-aligned data without a depth), else the data type's (255 for 8 bit, 65535 for 16:
+    left-aligned data, e.g. ASTRID).
+
+    Args:
+        lc (LightCurves): the run (its 'maxpx' columns).
+        metadata (dict | None): header values; None: lc.metadata.
+        dtype (numpy.dtype | None): the frames' data type.
+        max_value (float | None): the reader's maximum pixel value.
+
+    Returns:
+        tuple[float | None, str]: (level, how it is known), (None, '') when unknown.
+    """
     level, how = full_scale(metadata if metadata is not None else getattr(lc, 'metadata', {}), max_value)
     if level is not None:
         return level, how
@@ -68,8 +97,17 @@ def level_of(lc, metadata=None, dtype=None, max_value=None) -> tuple[Optional[fl
 
 
 def report(lc, level: Optional[float], names=None, fraction: float = FRACTION) -> dict:
-    """{aperture: fraction of its frames with the brightest pixel >= fraction x level}; {} when
-    the level is not known."""
+    """How often each aperture's brightest pixel reaches the saturation level.
+
+    Args:
+        lc (LightCurves): the run (its 'maxpx' columns).
+        level (float | None): the saturation level (level_of); None / 0: not known.
+        names (iterable of str | None): apertures to report; None: all.
+        fraction (float): a pixel at >= fraction x level counts as saturated.
+
+    Returns:
+        dict: {aperture: fraction of its frames saturated}; {} when the level is not known.
+    """
     if not level:
         return {}
     out = {}
@@ -83,12 +121,29 @@ def report(lc, level: Optional[float], names=None, fraction: float = FRACTION) -
 
 
 def split(names, rep: dict, max_fraction: float = MAX_FRACTION) -> tuple[list, list]:
-    """(names kept, names left out: saturated in more than max_fraction of their frames)."""
+    """Split apertures into kept and left out (saturated in too many frames).
+
+    Args:
+        names (iterable of str): aperture names.
+        rep (dict): report()'s {aperture: fraction of frames saturated}.
+        max_fraction (float): left out when saturated in more than this fraction of frames.
+
+    Returns:
+        tuple[list, list]: (names kept, names left out), each in the given order.
+    """
     bad = [n for n in names if rep.get(n, 0.0) > max_fraction]
     return [n for n in names if n not in bad], bad
 
 
 def describe(rep: dict, names=None) -> str:
-    """'ref2 72 %, check1 3 %' for the apertures with saturated frames."""
+    """'ref2 72 %, check1 3 %' for the apertures with saturated frames.
+
+    Args:
+        rep (dict): report()'s {aperture: fraction of frames saturated}.
+        names (iterable of str | None): only these apertures; None: all.
+
+    Returns:
+        str: the list, '' when none is saturated.
+    """
     return ', '.join(f'{n} {100 * f:.0f} %' for n, f in rep.items()
                      if f > 0 and (names is None or n in names))

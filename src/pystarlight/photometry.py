@@ -33,14 +33,33 @@ class RobustStats:
 
 
 def _blur_threshold(img: np.ndarray, ksize, cut) -> np.ndarray:
-    """Gaussian blur (sigma 1.1) as uint16, then binary threshold > cut."""
+    """Gaussian blur (sigma 1.1) as uint16, then binary threshold > cut.
+
+    Args:
+        img (numpy.ndarray): the thumbnail.
+        ksize (tuple[int, int]): Gaussian kernel size.
+        cut (float): threshold on the blurred image.
+
+    Returns:
+        numpy.ndarray: uint16 0 / 1 mask.
+    """
     blurred = cv2.GaussianBlur(img.astype('uint16'), ksize=ksize, sigmaX=1.1)
     _, t_mask = cv2.threshold(blurred, cut, 1, cv2.THRESH_BINARY)
     return t_mask
 
 
 def star_pixel_mask(img: np.ndarray, cut: float, ksize=(5, 5), min_pixels: int = 5) -> np.ndarray:
-    """True where a blob of at least min_pixels lies above cut (PyMovie remove_stars)."""
+    """True where a blob of at least min_pixels lies above cut (PyMovie remove_stars).
+
+    Args:
+        img (numpy.ndarray): the thumbnail.
+        cut (float): threshold on the blurred image.
+        ksize (tuple[int, int]): Gaussian kernel size of the blur.
+        min_pixels (int): smallest blob counted as a star.
+
+    Returns:
+        numpy.ndarray: boolean mask of the star pixels.
+    """
     labels = measure.label(_blur_threshold(img, ksize, cut), connectivity=1, background=0)
     areas = np.bincount(labels.ravel())
     big = areas >= min_pixels
@@ -56,7 +75,13 @@ def robust_mean_std(data: np.ndarray, lunar: bool = False) -> RobustStats:
     3. find stars (blobs above mean + 2*std) and drop them
     4. background = mean of the star-free pixels
 
-    lunar=True: background = mean of the pixels below the overall mean (bright limb)."""
+    Args:
+        data (numpy.ndarray): the thumbnail.
+        lunar (bool): background = mean of the pixels below the overall mean (bright limb).
+
+    Returns:
+        RobustStats: background mean, noise, brightest pixel, the background pixels.
+    """
     flat = data.ravel()
     if lunar:
         s = np.sort(flat)
@@ -107,9 +132,20 @@ def blob_mask(img: np.ndarray, cut: float, ksize=(5, 5), min_pixels: int = 9,
               bkavg: Optional[float] = None) -> Blob:
     """Pick the blob with the largest net signal above cut (PyMovie get_mask).
 
-    max_centroid_distance: ignore blobs whose centroid is further than this from the
-    thumbnail centre (used for red/green apertures, not yellow).
-    bkavg: background of img if already known (saves recomputing robust_mean_std)."""
+    Args:
+        img (numpy.ndarray): the thumbnail.
+        cut (float): threshold on the blurred image (background + offset).
+        ksize (tuple[int, int]): Gaussian kernel size of the blur.
+        min_pixels (int): a smaller chosen blob gives area 0 (the default mask is used then).
+        max_centroid_distance (float | None): ignore blobs whose centroid is further than this from
+            the thumbnail centre (red / green apertures, not yellow).
+        lunar (bool): lunar background (robust_mean_std).
+        bkavg (float | None): background of img if already known (saves robust_mean_std).
+
+    Returns:
+        Blob: area, 0 / 1 mask, centroid (row, col), convex area, number of blobs, extent;
+        area 0 and centroid (None, None) when no blob qualifies.
+    """
     labels = measure.label(_blur_threshold(img, ksize, cut), connectivity=1, background=0)
     n_blobs = int(labels.max())
     empty = Blob(0, np.zeros(img.shape, 'int16'), (None, None), 0, n_blobs, 0)
@@ -148,7 +184,14 @@ def blob_mask(img: np.ndarray, cut: float, ksize=(5, 5), min_pixels: int = 9,
 # --------------------------------------------------------------------------- centroids
 
 def centre_of_gravity(img: np.ndarray) -> np.ndarray:
-    """Intensity-weighted centroid, returned as [x (col), y (row)]."""
+    """Intensity-weighted centroid.
+
+    Args:
+        img (numpy.ndarray): the weights (e.g. background-subtracted pixels).
+
+    Returns:
+        numpy.ndarray: [x (col), y (row)]; NaN when the weights sum to 0.
+    """
     y, x = np.indices(img.shape)
     s = img.sum()
     with np.errstate(invalid='ignore', divide='ignore'):
@@ -156,8 +199,16 @@ def centre_of_gravity(img: np.ndarray) -> np.ndarray:
 
 
 def brightest_pixel(img: np.ndarray, n_pixels: int = 9) -> np.ndarray:
-    """Brightest-pixel centroid (Basden et al. 2011): subtract the n-th brightest value,
-    clip at 0, take the centre of gravity. Returns [x, y]."""
+    """Brightest-pixel centroid (Basden et al. 2011): subtract the n-th brightest value, clip at 0,
+    take the centre of gravity.
+
+    Args:
+        img (numpy.ndarray): the thumbnail.
+        n_pixels (int): the n-th brightest value is the threshold.
+
+    Returns:
+        numpy.ndarray: [x, y] in thumbnail pixels.
+    """
     img = img.astype(np.float64, copy=True)
     thresh = np.sort(img.ravel())[-n_pixels]
     if img.max() == thresh:
@@ -168,7 +219,15 @@ def brightest_pixel(img: np.ndarray, n_pixels: int = 9) -> np.ndarray:
 # --------------------------------------------------------------------------- masks
 
 def circular_mask(size: int, radius: float) -> tuple[np.ndarray, int]:
-    """Centred disc of the given radius in a size x size box (PyMovie default mask)."""
+    """Centred disc of the given radius in a size x size box (PyMovie default mask).
+
+    Args:
+        size (int): box size in px.
+        radius (float): disc radius in px (at most size // 2 - 1).
+
+    Returns:
+        tuple[numpy.ndarray, int]: (int16 0 / 1 mask, pixel count).
+    """
     c = size // 2
     radius = min(radius, c - 1)
     y, x = np.indices((size, size))
@@ -177,14 +236,30 @@ def circular_mask(size: int, radius: float) -> tuple[np.ndarray, int]:
 
 
 def border_mask(size: int) -> np.ndarray:
-    """All ones with a 1-pixel zero border (white apertures)."""
+    """All ones with a 1-pixel zero border (white apertures).
+
+    Args:
+        size (int): box size in px.
+
+    Returns:
+        numpy.ndarray: int 0 / 1 mask.
+    """
     m = np.ones((size, size), dtype=int)
     m[0, :] = m[-1, :] = m[:, 0] = m[:, -1] = 0
     return m
 
 
 def initial_threshold(thumbnail: np.ndarray, sigma_level: float = 2.0, lunar: bool = False) -> int:
-    """Mask threshold as an offset above background: sigma_level * ceil(std)."""
+    """Mask threshold as an offset above background: sigma_level * ceil(std).
+
+    Args:
+        thumbnail (numpy.ndarray): the aperture's thumbnail.
+        sigma_level (float): the threshold in background sigmas.
+        lunar (bool): lunar background (robust_mean_std).
+
+    Returns:
+        int: the offset above the background.
+    """
     st = robust_mean_std(thumbnail, lunar=lunar)
     return int(sigma_level * np.ceil(st.std))
 
@@ -193,6 +268,14 @@ NON_RECENTERING_TAGS = ('no-rc', 'no_rc', 'no rc', 'empty', 'no-star', 'no_star'
 
 
 def is_non_recentering(name: str) -> bool:
+    """Whether an aperture's name marks it as not re-centring (PyMovie's 'no-rc', 'empty', 'no star').
+
+    Args:
+        name (str): aperture name.
+
+    Returns:
+        bool: True when it contains one of NON_RECENTERING_TAGS (any case).
+    """
     n = name.lower()
     return any(t in n for t in NON_RECENTERING_TAGS)
 
@@ -200,7 +283,16 @@ def is_non_recentering(name: str) -> bool:
 # --------------------------------------------------------------------------- TME
 
 def best_nxn_sum(image: np.ndarray, mask: np.ndarray, n: int = 3) -> tuple[float, int, int]:
-    """Roll the image under a fixed mask over an n x n grid; return (max sum, drow, dcol)."""
+    """Roll the image under a fixed mask over an n x n grid; the largest sum (PyMovie TME).
+
+    Args:
+        image (numpy.ndarray): the thumbnail.
+        mask (numpy.ndarray): the fixed mask.
+        n (int): search grid size (odd).
+
+    Returns:
+        tuple[float, int, int]: (max sum, row shift, column shift).
+    """
     half = n // 2
     best = None
     for dr in range(-half, half + 1):
@@ -254,17 +346,32 @@ def measure_aperture(image: np.ndarray, x0: int, y0: int, size: int, *,
                      fields: bool = False,
                      cfg: PhotometryConfig = PhotometryConfig(),
                      calibration=None) -> Measurement:
-    """Measure one square aperture whose top-left corner is (x0, y0).
+    """Measure one square aperture whose top-left corner is (x0, y0), PyMovie's way.
 
-    color: 'red'/'green' (star must lie near the centre), 'yellow' (tracking star,
-           reports track_xy), 'white' (whole box, no background subtraction).
-    thresh: mask threshold above background. The PyMovie default 99999 means
-           "never find a blob": the circular default mask is used, re-centred on the
-           brightest pixels.
-    method: 'aperture' (mask sum) or 'tme' (tight mask, best position in a search grid).
-    yellow_mask: if given, use this mask for every aperture (PyMovie 'use yellow mask').
-    calibration: a calibrate.Calibration; dark/flat are applied to this box only, and its
-           defect map is used for hit_defect unless defect_frame is given.
+    Args:
+        image (numpy.ndarray): the frame.
+        x0 (int): left column of the box.
+        y0 (int): top row of the box.
+        size (int): box size in px.
+        color (str): 'red' / 'green' (star must lie near the centre), 'yellow' (tracking star,
+            reports track_xy), 'white' (whole box, no background subtraction).
+        thresh (float): mask threshold above background. PyMovie's default 99999 means "never find a
+            blob": the circular default mask is used, re-centred on the brightest pixels.
+        name (str): aperture name (non-recentring tags, is_non_recentering).
+        default_mask (numpy.ndarray | None): the default mask; None: circular_mask(size, radius).
+        default_mask_radius (float): its radius in px.
+        method (str): 'aperture' (mask sum) or 'tme' (tight mask, best position in a search grid).
+        smoothed_background (float): TME hunt-bias value smoothed over frames.
+        yellow_mask (numpy.ndarray | None): use this mask for every aperture (PyMovie 'use yellow
+            mask').
+        defect_frame (numpy.ndarray | None): bad-pixel map of the whole frame.
+        fields (bool): also measure the two video fields (Measurement.fields).
+        cfg (PhotometryConfig): PyMovie's settings.
+        calibration (Calibration | None): dark / flat applied to this box only; its defect map is used
+            for hit_defect unless defect_frame is given.
+
+    Returns:
+        Measurement: signal, appsum, background, centroid, mask and the other CSV values.
     """
     c = int(size / 2)
     thumb = image[y0:y0 + size, x0:x0 + size]
@@ -369,7 +476,22 @@ def measure_aperture(image: np.ndarray, x0: int, y0: int, size: int, *,
 
 
 def _measure_fields(thumb, mask, y0, color, default_used, std, maxpx, cvxhull, cfg):
-    """Split the aperture into top/bottom image fields (interlaced video)."""
+    """Split the aperture into top / bottom image fields (interlaced video).
+
+    Args:
+        thumb (numpy.ndarray): the thumbnail (int32).
+        mask (numpy.ndarray): the aperture's mask.
+        y0 (int): top row of the box in the frame (field parity).
+        color (str): aperture colour ('white': no background subtraction).
+        default_used (bool): the default mask was used (negative mskpx).
+        std (float): the whole box's background noise.
+        maxpx (float): its brightest pixel.
+        cvxhull (int): its convex hull area.
+        cfg (PhotometryConfig): PyMovie's settings.
+
+    Returns:
+        tuple[Measurement, Measurement]: (top field, bottom field).
+    """
     top_i, bot_i = (0, 1) if y0 % 2 == 0 else (1, 0)
     # PyMovie quirk: the field backgrounds come from thumbnail rows 0::2 / 1::2, while
     # the field pixels follow the image row parity, so they swap when y0 is odd.

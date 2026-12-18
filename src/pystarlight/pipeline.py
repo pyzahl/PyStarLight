@@ -37,19 +37,49 @@ class LightCurves:
     photometry: dict = field(default_factory=dict)             # global: method, auto choice, scatters
 
     def __getitem__(self, name: str) -> dict[str, np.ndarray]:
+        """One aperture's columns.
+
+        Args:
+            name (str): aperture name.
+
+        Returns:
+            dict[str, numpy.ndarray]: {column: values per row}.
+        """
         return self.columns[name]
 
     @property
     def names(self) -> list[str]:
+        """The apertures' names in the order analysed.
+
+        Returns:
+            list[str]: aperture names.
+        """
         return list(self.columns)
 
     def by_role(self, role: str) -> list[str]:
+        """The apertures with a role.
+
+        Args:
+            role (str): 'target', 'reference', 'check' or 'sky'.
+
+        Returns:
+            list[str]: their names, in order.
+        """
         return [n for n in self.names if self.roles.get(n) == role]
 
     def normalized(self, column: str = 'signal', window: int = 101, target: Optional[str] = None,
                    references: Optional[list[str]] = None) -> np.ndarray:
         """Target divided by the smoothed sum of the references, scaled to median 1.
-        Defaults to the apertures with role 'target' and 'reference'."""
+
+        Args:
+            column (str): the column to use ('signal').
+            window (int): smoothing window of the references in rows.
+            target (str | None): target aperture; None: the one with role 'target'.
+            references (list[str] | None): references; None: those with role 'reference'.
+
+        Returns:
+            numpy.ndarray: the normalised target per row.
+        """
         from . import normalize as nz
         target = target or self.by_role('target')[0]
         references = references or self.by_role('reference')
@@ -58,14 +88,31 @@ class LightCurves:
         return nz.baseline_normalize(y, slice(None))
 
     def to_pymovie_csv(self, path: str, **kw):
-        """CSV in PyMovie's layout, readable by PyOTE (see export.write_pymovie_csv)."""
+        """CSV in PyMovie's layout, readable by PyOTE (see export.write_pymovie_csv).
+
+        Args:
+            path (str): output file.
+            **kw: passed on to export.write_pymovie_csv (at_frame, wcs, stars, notes ...).
+
+        Returns:
+            None
+        """
         from .export import write_pymovie_csv
         write_pymovie_csv(self, path, **kw)
 
     def to_csv(self, path: str, wcs=None, stars=None, notes=None):
         """All columns, PyStarLight's own layout (not for PyOTE: use to_pymovie_csv).
-        wcs, stars: add the plate solution and aperture RA/Dec as header comments; notes: more
-        header comment lines."""
+
+        Args:
+            path (str): output file.
+            wcs (astropy.wcs.WCS | None): plate solution, written with the apertures' RA/Dec as header
+                comments.
+            stars (dict | None): identified stars for those comments (export.sky_lines).
+            notes (list[str] | None): more header comment lines.
+
+        Returns:
+            None
+        """
         names = self.names
         cols = {n: [c for c in self.columns[n] if c != 'frame'] for n in names}
         extra = list(self.frame_info)
@@ -105,17 +152,32 @@ def analyze(reader: MovieReader, apertures: list[Aperture],
             calibration=None,
             progress: Optional[Callable[[int, dict], None]] = None,
             cancel: Optional[threading.Event] = None) -> LightCurves:
-    """Track and measure the apertures on frames start..stop (inclusive).
+    """Track and measure the apertures on frames start..stop (inclusive), PyMovie's way.
 
     stop < start runs backwards; the result is still in ascending frame order.
 
-    vti: read the times from a VTI overlay (analog video). The OCR runs on the frame
-    before ``preprocess``. Frame mode uses the first field's time. Field mode gives
-    each field row its own time.
-    top_field_first: field order; None = detected by the VTI reader, else top first.
-    calibration: calibrate.Calibration, applied to each aperture box only (fast).
-    progress(frame_index, {name: Measurement}) is called after each frame; keep it
-    cheap or throttle it (e.g. redraw a GUI at 10 Hz, not every frame)."""
+    Args:
+        reader (MovieReader): the open movie.
+        apertures (list[Aperture]): the apertures (positions, sizes, colours, roles).
+        start (int): first frame.
+        stop (int | None): last frame; None: the movie's last.
+        cfg (PhotometryConfig): PyMovie's photometry settings.
+        preprocess (callable | None): image -> image applied to each frame before measuring.
+        track_path (TrackPath | None): a pre-computed track to follow.
+        use_yellow_mask (bool): PyMovie's yellow-mask option.
+        defect_frame (numpy.ndarray | None): bad-pixel map.
+        fields (bool): measure the two video fields separately (one row each).
+        top_field_first (bool | None): field order; None = detected by the VTI reader, else top first.
+        vti (VtiReader | None): read the times from a VTI overlay (analog video); the OCR runs on the
+            frame before `preprocess`; frame mode uses the first field's time.
+        calibration (Calibration | None): applied to each aperture box only (fast).
+        progress (callable | None): progress(frame_index, {name: Measurement}) after each frame; keep
+            it cheap or throttle it (e.g. redraw a GUI at 10 Hz, not every frame).
+        cancel (threading.Event | None): set it to stop early (the rows so far are returned).
+
+    Returns:
+        LightCurves: columns per aperture (COLUMNS), dates, times, OCR scores, roles, metadata.
+    """
     if stop is None:
         stop = len(reader) - 1
     step = 1 if stop >= start else -1
@@ -168,6 +230,15 @@ def analyze(reader: MovieReader, apertures: list[Aperture],
 
 
 def _values(m, whole):
+    """One row's values of a measurement, in COLUMNS order after 'frame'.
+
+    Args:
+        m (Measurement): the measurement (a field's in field mode).
+        whole (Measurement): the frame's measurement (centre and defect flag).
+
+    Returns:
+        tuple: (signal, appsum, bkavg, bkstd, mskpx, xc, yc, maxpx, hit_defect).
+    """
     nan = float('nan')
     return (m.signal, m.appsum, m.bkavg, m.bkstd, m.mskpx,
             whole.xc if whole.xc is not None else nan,

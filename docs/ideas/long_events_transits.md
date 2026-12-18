@@ -1,5 +1,10 @@
 # Long, shallow events: exoplanet transits and the like (to-do)
 
+**Status 2026-12-17:** built as an experimental tool, `pystarlight transit` (transit.py, transit_plot.py,
+transit_viewer.py, lcfile.py; tests/test_transit.py). Test steps 1-2 below are done on simulated data and
+against batman (agreement ~1e-7); step 2 on a real TESS file and steps 3-4 are still open. Not done: AAVSO
+Exoplanet Database export, NASA Exoplanet Archive look-up of known planets, prayer-bead errors, emcee.
+
 Owner, 2026-12-13: noted for later. Recordings would use long exposures (tens of seconds), so
 there are not many frames.
 

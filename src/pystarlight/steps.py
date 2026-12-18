@@ -43,16 +43,32 @@ class Level:
 
     @property
     def n(self) -> int:
+        """Rows in the level.
+
+        Returns:
+            int: stop - start.
+        """
         return self.stop - self.start
 
     @property
     def limit(self) -> bool:
-        """Within 3 sigma of zero flux: the star is gone, only a faint limit is known."""
+        """Within 3 sigma of zero flux: the star is gone, only a faint limit is known.
+
+        Returns:
+            bool: True when value <= 3 x error.
+        """
         return not self.value > 3 * self.error
 
     def mag(self, m0: float = 0.0) -> tuple[float, float, float]:
-        """(magnitude, error of the mean, per-frame scatter) on m = m0 - 2.5 log10(flux); for a
-        limit level the 3 sigma limit ('fainter than') and NaN errors."""
+        """The level as a magnitude on m = m0 - 2.5 log10(flux).
+
+        Args:
+            m0 (float): magnitude of flux 1 (the ensemble's).
+
+        Returns:
+            tuple[float, float, float]: (magnitude, error of the mean, per-frame scatter); for a limit
+            level the 3 sigma limit ('fainter than') and NaN errors.
+        """
         if self.limit:
             return float(to_mag(3 * self.error, m0)), float('nan'), float('nan')
         k = 2.5 / math.log(10) / self.value
@@ -73,12 +89,20 @@ class Transition:
 
     @property
     def kind(self) -> str:
-        """'D' (disappearance, flux drops) or 'R' (reappearance)."""
+        """'D' (disappearance, flux drops) or 'R' (reappearance).
+
+        Returns:
+            str: 'D' or 'R'.
+        """
         return 'D' if self.after < self.before else 'R'
 
     @property
     def drop(self) -> float:
-        """Flux change as a fraction of the brighter level."""
+        """Flux change as a fraction of the brighter level.
+
+        Returns:
+            float: |before - after| / max(before, after); NaN when both are <= 0.
+        """
         top = max(self.before, self.after)
         return abs(self.before - self.after) / top if top > 0 else float('nan')
 
@@ -98,7 +122,14 @@ class StepFit:
     stars: Optional[object] = None  # doublestar.Labelling: which star each transition belongs to (D1, R2 ...)
 
     def model(self, t: np.ndarray | None = None) -> np.ndarray:
-        """Flux of the step model at the times t (default: the fitted rows), steps sharp."""
+        """Flux of the step model, steps sharp.
+
+        Args:
+            t (numpy.ndarray | None): times in s; None: the fitted rows.
+
+        Returns:
+            numpy.ndarray: model flux per time.
+        """
         t = self.t if t is None else np.asarray(t, dtype=float)
         y = np.full(t.shape, self.levels[0].value if self.levels else np.nan)
         for tr, lev in zip(self.transitions, self.levels[1:]):
@@ -106,13 +137,27 @@ class StepFit:
         return y
 
     def label(self, i: int) -> str:
-        """Transition i's name: 'D' / 'R', or 'D1', 'R2' ... with a star labelling (doublestar)."""
+        """Transition i's name: 'D' / 'R', or 'D1', 'R2' ... with a star labelling (doublestar).
+
+        Args:
+            i (int): transition number.
+
+        Returns:
+            str: the label.
+        """
         lab = self.stars
         return lab.labels[i] if lab is not None and i < len(lab.labels) else self.transitions[i].kind
 
     def describe(self, t0: float = 0.0, fmt=None) -> str:
-        """'D at 12.345 +- 0.021 s (drop 98 %, 25 sigma); R at ...' or 'no transition'.
-        t0 is added to the times; fmt(t) formats them (e.g. as UTC)."""
+        """'D at 12.345 +- 0.021 s (change 98 %, 25 sigma); R at ...' or 'no transition'.
+
+        Args:
+            t0 (float): added to the times.
+            fmt (callable | None): seconds -> text (e.g. as UTC); None: '12.345 s'.
+
+        Returns:
+            str: one line for all transitions.
+        """
         if not self.transitions:
             return 'no transition'
         fmt = fmt or (lambda s: f'{s:.3f} s')
@@ -122,14 +167,29 @@ class StepFit:
 
 
 def _noise(y: np.ndarray) -> float:
-    """Point-to-point noise: robust rms of the differences / sqrt 2 (steps barely affect it)."""
+    """Point-to-point noise: robust rms of the differences / sqrt 2 (steps barely affect it).
+
+    Args:
+        y (numpy.ndarray): the flux.
+
+    Returns:
+        float: the noise (the plain std when the MAD is 0, else 1.0).
+    """
     d = np.diff(y)
     s = MAD * np.median(np.abs(d - np.median(d))) / math.sqrt(2) if d.size else 0.0
     return float(s) if s > 0 else float(np.std(y)) or 1.0
 
 
 def _best_split(y: np.ndarray, min_len: int) -> tuple[int, float]:
-    """(k, drop in the sum of squares) of the best single split y[:k] | y[k:]."""
+    """The best single split y[:k] | y[k:].
+
+    Args:
+        y (numpy.ndarray): the flux of one segment.
+        min_len (int): shortest part in rows.
+
+    Returns:
+        tuple[int, float]: (k, drop in the sum of squares); (-1, 0) when the segment is too short.
+    """
     n = y.size
     if n < 2 * min_len:
         return -1, 0.0
@@ -142,13 +202,30 @@ def _best_split(y: np.ndarray, min_len: int) -> tuple[int, float]:
 
 
 def _gain(y: np.ndarray, k: int) -> float:
+    """Drop in the sum of squares from splitting y at k.
+
+    Args:
+        y (numpy.ndarray): the flux of one segment.
+        k (int): split row.
+
+    Returns:
+        float: n_a n_b / n (mean_a - mean_b)^2.
+    """
     a, b = y[:k], y[k:]
     return float(a.size * b.size / y.size * (a.mean() - b.mean()) ** 2)
 
 
 def _best_box(y: np.ndarray, min_len: int) -> tuple[int, int, float]:
-    """(i, j, drop in the sum of squares) of the best box y[i:j] against the rest: a short event
-    in the middle, which no single split finds (circular binary segmentation)."""
+    """The best box y[i:j] against the rest: a short event in the middle, which no single split finds
+    (circular binary segmentation).
+
+    Args:
+        y (numpy.ndarray): the flux of one segment.
+        min_len (int): shortest box and shortest rest on each side, in rows.
+
+    Returns:
+        tuple[int, int, float]: (i, j, drop in the sum of squares); (-1, -1, 0) when none fits.
+    """
     n = y.size
     c = np.concatenate([[0.0], np.cumsum(y)])
     best = (-1, -1, 0.0)
@@ -165,6 +242,19 @@ def _best_box(y: np.ndarray, min_len: int) -> tuple[int, int, float]:
 
 
 def _change_points(y: np.ndarray, sigma: float, threshold: float, min_len: int, max_steps: int) -> list[int]:
+    """Change points by circular binary segmentation, backward elimination and refinement (module
+    doc, steps 1-2).
+
+    Args:
+        y (numpy.ndarray): the flux.
+        sigma (float): its point-to-point noise.
+        threshold (float): chi^2 drop a change point must exceed (penalty x ln n).
+        min_len (int): shortest level in rows.
+        max_steps (int): most change points.
+
+    Returns:
+        list[int]: row indices of the first row of each new level, sorted.
+    """
     cps: list[int] = []
     todo = [(0, y.size)]
     while todo and len(cps) < max_steps:
@@ -202,6 +292,16 @@ def _change_points(y: np.ndarray, sigma: float, threshold: float, min_len: int, 
 
 
 def _level(y: np.ndarray, a: int, b: int) -> Level:
+    """A level's mean and robust scatter (error filled in later).
+
+    Args:
+        y (numpy.ndarray): the flux.
+        a (int): first row.
+        b (int): last row + 1.
+
+    Returns:
+        Level: with error NaN; scatter NaN under 3 rows.
+    """
     s = y[a:b]
     scatter = MAD * float(np.median(np.abs(s - np.median(s)))) if s.size > 2 else float('nan')
     return Level(a, b, float(s.mean()), float('nan'), scatter)
@@ -211,9 +311,26 @@ def _timing(t: np.ndarray, y: np.ndarray, dt: float, a: Level, b: Level, k: int,
             sa: float, sb: float, grid: int = 20, n_mc: int = 300,
             seed: int = 0) -> tuple[float, float, float, float]:
     """Best step time, its chi^2 + 1 interval and its Monte Carlo 1 sigma, with partial exposures,
-    between the middles of the two levels (at most 30 rows either side). The Monte Carlo puts
-    the fitted step plus noise of the levels' scatter through the same fit n_mc times: it also
-    counts the chance of the step landing a frame off, which the local chi^2 profile misses."""
+    between the middles of the two levels (at most 30 rows either side). The Monte Carlo puts the
+    fitted step plus noise of the levels' scatter through the same fit n_mc times: it also counts the
+    chance of the step landing a frame off, which the local chi^2 profile misses.
+
+    Args:
+        t (numpy.ndarray): row times in s.
+        y (numpy.ndarray): the flux.
+        dt (float): frame interval in s (each row an exposure of dt centred on its time).
+        a (Level): the level before.
+        b (Level): the level after.
+        k (int): first row of b.
+        sa (float): per-row scatter of a.
+        sb (float): per-row scatter of b.
+        grid (int): trial times per row.
+        n_mc (int): Monte Carlo curves.
+        seed (int): random seed.
+
+    Returns:
+        tuple[float, float, float, float]: (time, interval low, interval high, Monte Carlo sigma), s.
+    """
     i0 = max(a.start, k - min(30, max(2, (k - a.start) // 2)))
     i1 = min(b.stop, k + min(30, max(2, (b.stop - k) // 2)))
     ts, ys = t[i0:i1], y[i0:i1]
@@ -223,6 +340,14 @@ def _timing(t: np.ndarray, y: np.ndarray, dt: float, a: Level, b: Level, k: int,
     w = 1.0 / (f * sa ** 2 + (1 - f) * sb ** 2)
 
     def chi2(obs):                      # obs (m, rows) -> (m, grid)
+        """chi^2 of observed rows against every trial step time.
+
+        Args:
+            obs (numpy.ndarray): (m, rows) flux of m curves.
+
+        Returns:
+            numpy.ndarray: (m, trial times) chi^2.
+        """
         return (obs ** 2) @ w.T - 2 * obs @ (model * w).T + np.sum(model ** 2 * w, axis=1)
     c = chi2(ys[None, :])[0]
     j = int(np.argmin(c))
@@ -236,18 +361,33 @@ def _timing(t: np.ndarray, y: np.ndarray, dt: float, a: Level, b: Level, k: int,
 
 
 def _ar1_factor(phi: float, n: int) -> float:
-    """Variance of the mean of n AR(1) values (lag-1 correlation phi) over that of n independent
-    ones: (1 + phi) / (1 - phi) - 2 phi (1 - phi^n) / (n (1 - phi)^2), at least 1."""
+    """Variance of the mean of n AR(1) values (lag-1 correlation phi) over that of n independent ones:
+    (1 + phi) / (1 - phi) - 2 phi (1 - phi^n) / (n (1 - phi)^2), at least 1.
+
+    Args:
+        phi (float): lag-1 correlation.
+        n (int): number of values.
+
+    Returns:
+        float: the factor (1 for phi <= 0 or n < 2).
+    """
     if not phi > 0 or n < 2:
         return 1.0
     return max(1.0, (1 + phi) / (1 - phi) - 2 * phi * (1 - phi ** n) / (n * (1 - phi) ** 2))
 
 
 def _lag1(y: np.ndarray, window: int = 101) -> tuple[float, float]:
-    """(phi, scatter): the noise's lag-1 correlation, independent of any step model (for AR(1)
-    noise var(diff) = 2 var (1 - phi)), and its scatter around a running median of `window` rows
-    (keeps steps of events longer than half the window out); both robust (MAD). phi in [0, 0.98];
-    (0, 0) for short series."""
+    """The noise's lag-1 correlation, independent of any step model (for AR(1) noise var(diff) = 2 var
+    (1 - phi)), and its scatter around a running median of `window` rows (keeps steps of events
+    longer than half the window out); both robust (MAD).
+
+    Args:
+        y (numpy.ndarray): the flux.
+        window (int): running-median window in rows.
+
+    Returns:
+        tuple[float, float]: (phi in [0, 0.98], scatter); (0, 0) for short series.
+    """
     if y.size < 3 * window:
         return 0.0, 0.0
     from scipy.ndimage import median_filter
@@ -263,18 +403,30 @@ def _lag1(y: np.ndarray, window: int = 101) -> tuple[float, float]:
 def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
               min_significance: float = 5.0, min_drop: float = 0.0, dips_only: bool = True) -> StepFit:
     """Piecewise-constant fit of y (flux) against t (s); NaN rows are left out.
-    penalty: a change point must lower chi^2 by more than penalty * ln(n) (6: about 6.4 sigma
-    for 600 rows; red noise in a real curve needs more than the BIC's 2).
-    min_significance: a kept step's level change in units of its error (with the levels'
-    own scatter, which also counts slow wander the noise estimate misses).
-    min_drop: a kept step's level change as a fraction of the brighter level (0 = any; e.g.
-    min_drop_fraction(0.5) for 0.5 mag): significant but shallow steps (scintillation, a
-    neighbour, tracking) are dropped, the smallest first, as for min_significance.
-    dips_only: a level brighter than both neighbours and clearly above the typical flux (a
-    scintillation flash in short exposures) is joined to its neighbours: an occultation never
-    brightens the star. The baseline between two events stays (it is not above the typical flux).
+
     Correlated noise (lag-1 correlation phi of the residuals, e.g. 0.9 for scintillation at 6 ms)
-    widens the level errors by the AR(1) factor, so short wanders are not significant steps."""
+    widens the level errors by the AR(1) factor, so short wanders are not significant steps.
+
+    Args:
+        t (array): row times in s.
+        y (array): flux (e.g. target / ensemble).
+        penalty (float): a change point must lower chi^2 by more than penalty * ln(n) (6: about 6.4
+            sigma for 600 rows; red noise in a real curve needs more than the BIC's 2).
+        min_len (int): shortest level in rows.
+        max_steps (int): most change points searched.
+        min_significance (float): a kept step's level change in units of its error (with the levels'
+            own scatter, which also counts slow wander the noise estimate misses).
+        min_drop (float): a kept step's level change as a fraction of the brighter level (0 = any;
+            e.g. min_drop_fraction(0.5) for 0.5 mag): significant but shallow steps (scintillation,
+            a neighbour, tracking) are dropped, the smallest first.
+        dips_only (bool): a level brighter than both neighbours and clearly above the typical flux (a
+            scintillation flash in short exposures) is joined to its neighbours: an occultation never
+            brightens the star. The baseline between two events stays.
+
+    Returns:
+        StepFit: levels and transitions (times, errors, significance); rows and params for
+        refit_without.
+    """
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(t) & np.isfinite(y)
@@ -294,9 +446,18 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
 
 
 def _core(yy: np.ndarray, lev: Level, start: bool, stop: bool) -> tuple[float, float, int]:
-    """(mean, robust scatter (NaN under 3 rows), rows) of a level without its first row (start: a step
-    before it) and last row (stop: a step after it), which a step may fall in; the whole level when
-    fewer than 2 rows would remain."""
+    """A level without its first row (start: a step before it) and last row (stop: a step after it),
+    which a step may fall in; the whole level when fewer than 2 rows would remain.
+
+    Args:
+        yy (numpy.ndarray): the fitted flux.
+        lev (Level): the level (indices into yy).
+        start (bool): drop its first row.
+        stop (bool): drop its last row.
+
+    Returns:
+        tuple[float, float, int]: (mean, robust scatter (NaN under 3 rows), rows).
+    """
     a, b = lev.start + int(start), lev.stop - int(stop)
     if b - a < 2:
         a, b = lev.start, lev.stop
@@ -306,10 +467,21 @@ def _core(yy: np.ndarray, lev: Level, start: bool, stop: bool) -> tuple[float, f
 
 
 def _plateau(yy: np.ndarray, lev: Level, a: float, b: float, sigma: float) -> bool:
-    """A short level between its neighbours a and b is a level of its own (a double star's second
+    """Whether a short level between its neighbours a and b is a level of its own (a double star's second
     step a few frames after the first) and no partial frame: one sharp step leaves at most one frame
-    in between, here at least two frames lie more than 3 sigma from both neighbours, and they are
-    flat (spread under half the step from a to b; a slow ramp spreads over it)."""
+    in between; here at least two frames lie more than 3 sigma from both neighbours, and they are
+    flat (spread under half the step from a to b; a slow ramp spreads over it).
+
+    Args:
+        yy (numpy.ndarray): the fitted flux.
+        lev (Level): the short level.
+        a (float): the level before.
+        b (float): the level after.
+        sigma (float): point-to-point noise.
+
+    Returns:
+        bool: True for a plateau of its own.
+    """
     lo, hi = min(a, b), max(a, b)
     seg = yy[lev.start:lev.stop]
     between = seg[(seg > lo + 3 * sigma) & (seg < hi - 3 * sigma)]
@@ -318,7 +490,15 @@ def _plateau(yy: np.ndarray, lev: Level, a: float, b: float, sigma: float) -> bo
 
 def _finish(fit: StepFit, cps: list) -> StepFit:
     """Levels, pruning (flashes, partial frames, min_drop, min_significance) and the transitions'
-    timing for the change points cps (indices into fit.t / fit.y)."""
+    timing for the change points cps.
+
+    Args:
+        fit (StepFit): the fit with t, y, dt, noise, rows, params (filled in here).
+        cps (list[int]): change points (indices into fit.t / fit.y).
+
+    Returns:
+        StepFit: fit, with levels (caller's row numbers) and transitions.
+    """
     tt, yy, sigma, rows = fit.t, fit.y, fit.noise, fit.rows
     min_len = fit.params.get('min_len', 2)
     min_significance = fit.params.get('min_significance', 5.0)
@@ -400,9 +580,19 @@ def _finish(fit: StepFit, cps: list) -> StepFit:
 
 
 def refit_without(fit: StepFit, drop) -> StepFit:
-    """The fit again without the transitions numbered in `drop` (their levels joined, then pruned
-    and timed as fit_steps does): steps found but judged not to be the star's (clouds.check_steps).
-    Needs a fit from fit_steps (rows, params)."""
+    """The fit again without some transitions (their levels joined, then pruned and timed as fit_steps
+    does): steps found but judged not to be the star's (clouds.check_steps).
+
+    Args:
+        fit (StepFit): a fit from fit_steps (rows, params).
+        drop (set of int): transition numbers to leave out.
+
+    Returns:
+        StepFit: the new fit (rejected carried over).
+
+    Raises:
+        ValueError: the fit has no rows (not from fit_steps).
+    """
     if fit.rows is None:
         raise ValueError('refit_without needs a fit from fit_steps')
     keep = [int(np.searchsorted(fit.rows, tr.index)) for i, tr in enumerate(fit.transitions) if i not in drop]
@@ -412,14 +602,26 @@ def refit_without(fit: StepFit, drop) -> StepFit:
 
 
 def ramp(fit: StepFit, i: int, allowed_s: float = 0.0, window: int = 80) -> tuple[float, float]:
-    """(best ramp width in s, delta chi^2) of transition i: the rows around it fitted with a linear
-    ramp from one level to the other (both free) of each width in RAMP_WIDTHS frames, centre free near
-    the step; delta chi^2 = best fit with a width <= max(allowed_s, 1 frame) minus best of all, in
-    units of the point-to-point noise. Neighbouring transitions of the same kind (a staircase: the
-    step fit cuts a slow ramp into several steps) are judged together, against the ramp and against
-    the staircase of their own sharp steps (a double star: D1, a plateau, D2). An occultation is sharp (a
-    frame, or the Fresnel scale plus the star's size); a cloud's edge takes seconds (Menoetius
-    2026-01-04: 5-8 s ramps, delta chi^2 up to 19; the occultation's D and R: 1 frame, 0)."""
+    """How much better transition i fits as a gradual ramp than as a sharp step.
+
+    The rows around it are fitted with a linear ramp from one level to the other (both free) of each
+    width in RAMP_WIDTHS frames, centre free near the step. Neighbouring transitions of the same kind
+    (a staircase: the step fit cuts a slow ramp into several steps) are judged together, against the
+    ramp and against the staircase of their own sharp steps (a double star: D1, a plateau, D2). An
+    occultation is sharp (a frame, or the Fresnel scale plus the star's size); a cloud's edge takes
+    seconds (Menoetius 2026-01-04: 5-8 s ramps, delta chi^2 up to 19; the occultation's D and R: 1
+    frame, 0).
+
+    Args:
+        fit (StepFit): the step fit.
+        i (int): transition number.
+        allowed_s (float): longest ramp that still counts as sharp, in s (at least 1 frame).
+        window (int): rows fitted on each side.
+
+    Returns:
+        tuple[float, float]: (best ramp width in s, delta chi^2 = best sharp fit minus best of all,
+        in units of the point-to-point noise); (NaN, 0) with fewer than 6 rows.
+    """
     trs = fit.transitions
     j0 = j1 = i
     while j0 > 0 and trs[j0 - 1].kind == trs[i].kind:
@@ -428,6 +630,14 @@ def ramp(fit: StepFit, i: int, allowed_s: float = 0.0, window: int = 80) -> tupl
         j1 += 1
 
     def pos(row):                       # caller's row -> index into fit.t / fit.y
+        """The caller's row number as an index into fit.t / fit.y.
+
+        Args:
+            row (int): caller's row number.
+
+        Returns:
+            int: index into the fitted rows.
+        """
         return int(np.searchsorted(fit.rows, row)) if fit.rows is not None else int(row)
     k0, k1 = pos(trs[j0].index), pos(trs[j1].index)
     a = max(pos(fit.levels[j0].start), k0 - window)
@@ -457,8 +667,18 @@ def ramp(fit: StepFit, i: int, allowed_s: float = 0.0, window: int = 80) -> tupl
 
 
 def _staircase_rss(fit: StepFit, a: int, b: int, times: list) -> float:
-    """Residual sum of squares of rows a..b-1 fitted with sharp steps at `times` and free levels,
-    each row the exposure-weighted mix of the levels it spans (partial frames)."""
+    """Residual sum of squares of rows a..b-1 fitted with sharp steps at `times` and free levels, each
+    row the exposure-weighted mix of the levels it spans (partial frames).
+
+    Args:
+        fit (StepFit): the step fit.
+        a (int): first row (index into fit.t).
+        b (int): last row + 1.
+        times (list of float): step times in s.
+
+    Returns:
+        float: the residual sum of squares.
+    """
     t = fit.t[a:b]
     edges = [-np.inf, *times, np.inf]
     lo, hi = t - fit.dt / 2, t + fit.dt / 2
@@ -476,8 +696,18 @@ SINGLE_WIDTHS = (2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 50, 64, 80, 100, 
 
 
 def _box_z(y: np.ndarray, sigma: float, phi: float, widths) -> tuple[float, int, int]:
-    """(z, width, first row) of the strongest dip: a box of w rows against the mean of 3 w rows on
-    each side, in units of its own error (sigma per row, AR(1) widening of both means)."""
+    """The strongest dip: a box of w rows against the mean of 3 w rows on each side, in units of its
+    own error (sigma per row, AR(1) widening of both means).
+
+    Args:
+        y (numpy.ndarray): the flux.
+        sigma (float): point-to-point noise.
+        phi (float): lag-1 correlation.
+        widths (iterable of int): box widths tried.
+
+    Returns:
+        tuple[float, int, int]: (z, width, first row); (-inf, 0, -1) when no width fits.
+    """
     c = np.concatenate([[0.0], np.cumsum(y)])
     best = (-np.inf, 0, -1)
     for w in widths:
@@ -498,15 +728,30 @@ def single_event(t, y, fap: float = 0.01, n_sim: int = 200, min_width: int = 2,
                  max_width: Optional[int] = None, min_drop: float = 0.0,
                  seed: int = 0) -> Optional[StepFit]:
     """One short event the whole-curve fit cannot afford (fit_steps' penalty grows with the number of
-    rows: a 3-row total drop at 20 % noise in 2000 rows is below it). The strongest dip of any width
-    (_box_z) is compared with the strongest dips of n_sim simulated curves of AR(1) noise with this
-    curve's point-to-point noise and lag-1 correlation, the same length and the same search: the share
-    that reaches it is the false-alarm probability (the search over all places and widths included).
-    Below `fap`: the event is fitted by fit_steps on a window around it (its D and R with the usual
-    partial-frame timing and errors) and returned as a StepFit of the whole curve (levels before,
-    inside, after), with .single = {z, fap, width, first_row, rows}. None otherwise (also when the
-    window fit does not give one D and one R, or the drop is below min_drop).
-    (2026-12-01: (140521) 2001 TS170, 3 rows of 40 ms at 20 % noise in 2174 rows: z 6.2, fap < 0.5 %.)"""
+    rows: a 3-row total drop at 20 % noise in 2000 rows is below it).
+
+    The strongest dip of any width (_box_z) is compared with the strongest dips of n_sim simulated
+    curves of AR(1) noise with this curve's point-to-point noise and lag-1 correlation, the same length
+    and the same search: the share that reaches it is the false-alarm probability (the search over
+    all places and widths included). Below `fap` the event is fitted by fit_steps on a window around
+    it (its D and R with the usual partial-frame timing and errors).
+    (2026-12-01: (140521) 2001 TS170, 3 rows of 40 ms at 20 % noise in 2174 rows: z 6.2, fap < 0.5 %.)
+
+    Args:
+        t (array): row times in s.
+        y (array): flux.
+        fap (float): largest false-alarm probability accepted.
+        n_sim (int): simulated curves.
+        min_width (int): narrowest box in rows.
+        max_width (int | None): widest box; None: a quarter of the rows.
+        min_drop (float): smallest relative change (fit_steps).
+        seed (int): random seed.
+
+    Returns:
+        StepFit | None: the whole curve's fit (levels before, inside, after) with .single = {z, fap,
+        width, first_row, simulations, window_rows}; None when the dip is not significant, the window
+        fit does not give one D and one R, or the drop is below min_drop.
+    """
     t = np.asarray(t, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(t) & np.isfinite(y)
@@ -560,21 +805,43 @@ def single_event(t, y, fap: float = 0.01, n_sim: int = 200, min_width: int = 2,
 
 
 def min_drop_fraction(mag: float) -> float:
-    """A drop of `mag` magnitudes as a fraction of the flux: 1 - 10^(-0.4 mag) (0 for mag <= 0)."""
+    """A drop of `mag` magnitudes as a fraction of the flux: 1 - 10^(-0.4 mag).
+
+    Args:
+        mag (float): the drop in magnitudes.
+
+    Returns:
+        float: the fraction (0 for mag <= 0).
+    """
     return 1 - 10 ** (-0.4 * mag) if mag and mag > 0 else 0.0
 
 
 def to_mag(flux, m0: float = 0.0):
-    """m0 - 2.5 log10(flux); NaN for flux <= 0."""
+    """m0 - 2.5 log10(flux); NaN for flux <= 0.
+
+    Args:
+        flux (float | array): flux.
+        m0 (float): magnitude of flux 1.
+
+    Returns:
+        numpy.ndarray: magnitudes.
+    """
     f = np.asarray(flux, dtype=float)
     with np.errstate(divide='ignore', invalid='ignore'):
         return np.where(f > 0, m0 - 2.5 * np.log10(f), np.nan)
 
 
 def clean_level(fit: StepFit, j: int) -> Level:
-    """Level j from its rows whose whole exposure lies inside it: a row a step falls in is part of
-    both levels and would lift a short bottom (the fit's own levels keep those rows). The fit's
-    level when fewer than 3 such rows."""
+    """Level j from its rows whose whole exposure lies inside it: a row a step falls in is part of both
+    levels and would lift a short bottom (the fit's own levels keep those rows).
+
+    Args:
+        fit (StepFit): the step fit.
+        j (int): level number.
+
+    Returns:
+        Level: the clean level; the fit's level when fewer than 3 such rows.
+    """
     lv = fit.levels[j]
     edges = [fit.t[0] - fit.dt, *[tr.time for tr in fit.transitions], fit.t[-1] + fit.dt]
     inner = fit.y[(fit.t - fit.dt / 2 >= edges[j]) & (fit.t + fit.dt / 2 <= edges[j + 1])]
@@ -585,9 +852,19 @@ def clean_level(fit: StepFit, j: int) -> Level:
 
 
 def change_mag(fit: StepFit, i: int, m0: float = 0.0) -> tuple[float, float, float, float, bool]:
-    """Transition i (levels by clean_level): (mag before, mag after, delta mag after - before, flux
-    change as a fraction of the brighter level, limit). A level within 3 sigma of zero flux counts
-    at its 3 sigma limit; limit: then |delta| and the fraction are lower bounds."""
+    """Transition i as magnitudes (levels by clean_level). A level within 3 sigma of zero flux counts at
+    its 3 sigma limit.
+
+    Args:
+        fit (StepFit): the step fit.
+        i (int): transition number.
+        m0 (float): magnitude of flux 1.
+
+    Returns:
+        tuple[float, float, float, float, bool]: (mag before, mag after, delta mag after - before,
+        flux change as a fraction of the brighter level, limit: then |delta| and the fraction are
+        lower bounds).
+    """
     a, b = clean_level(fit, i), clean_level(fit, i + 1)
     fa, fb = (3 * lv.error if lv.limit else lv.value for lv in (a, b))
     top = max(fa, fb)
@@ -598,19 +875,38 @@ def change_mag(fit: StepFit, i: int, m0: float = 0.0) -> tuple[float, float, flo
 
 def dnr(fit: StepFit, i: int) -> float:
     """Drop noise ratio of transition i (as PyOTE's DNR): the flux change between the two levels
-    (clean_level) over the per-frame scatter of the brighter one."""
+    (clean_level) over the per-frame scatter of the brighter one.
+
+    Args:
+        fit (StepFit): the step fit.
+        i (int): transition number.
+
+    Returns:
+        float: the DNR; NaN when the scatter is 0.
+    """
     a, b = clean_level(fit, i), clean_level(fit, i + 1)
     bright = a if a.value >= b.value else b
     return abs(a.value - b.value) / bright.scatter if bright.scatter > 0 else float('nan')
 
 
 def depth(fit: StepFit, d: int, r: int, m0: float = 0.0) -> dict:
-    """Depth of the event from transition d (D) to r (R) (levels by clean_level): the baseline is
-    the frame-weighted mean of the levels before D and after R, the bottom the faintest level
-    between them. Flux drop as a fraction of the baseline, delta mag bottom - baseline and both on
-    m0 - 2.5 log10(flux); a bottom within 3 sigma of zero flux gives lower bounds (limit: drop >=
-    drop_fraction, delta >= delta_mag, bottom fainter than bottom_mag). dnr: (baseline - bottom)
-    over the baseline's per-frame scatter (PyOTE's DNR)."""
+    """Depth of the event from transition d (D) to r (R) (levels by clean_level).
+
+    The baseline is the frame-weighted mean of the levels before D and after R, the bottom the
+    faintest level between them. A bottom within 3 sigma of zero flux gives lower bounds (limit: drop
+    >= drop_fraction, delta >= delta_mag, bottom fainter than bottom_mag).
+
+    Args:
+        fit (StepFit): the step fit.
+        d (int): the D's transition number.
+        r (int): the R's transition number.
+        m0 (float): magnitude of flux 1.
+
+    Returns:
+        dict: baseline_flux, bottom_flux, drop_fraction (of the baseline), delta_mag (bottom -
+        baseline), delta_mag_error, baseline_mag, baseline_mag_error, bottom_mag, limit, dnr
+        ((baseline - bottom) over the baseline's per-frame scatter, PyOTE's DNR).
+    """
     before, after = clean_level(fit, d), clean_level(fit, r + 1)
     n = before.n + after.n
     base = (before.value * before.n + after.value * after.n) / n
@@ -632,16 +928,31 @@ def depth(fit: StepFit, d: int, r: int, m0: float = 0.0) -> dict:
 
 
 def main_event(events: list) -> int:
-    """Index of the main event among event_report's events (dicts): the deepest drop, then the
-    larger DNR; -1 for none. Not simply the first: under clouds a shallow dip of the
-    normalisation can come before the occultation (Menoetius 2026-01-04: 37 % at DNR 1.5 before
-    the 94 % event). With star labels (doublestar) among the brightest star's events only."""
+    """The main event among event_report's events: the deepest drop, then the larger DNR. Not simply the
+    first: under clouds a shallow dip of the normalisation can come before the occultation (Menoetius
+    2026-01-04: 37 % at DNR 1.5 before the 94 % event). With star labels (doublestar) among the
+    brightest star's events only.
+
+    Args:
+        events (list of dict): event_report()['events'].
+
+    Returns:
+        int: index into events; -1 for none.
+    """
     if not events:
         return -1
     stars = [e.get('star') for e in events if e.get('star') is not None]
     pool = [i for i, e in enumerate(events) if not stars or e.get('star') == min(stars)]
 
     def key(i):
+        """Sort key of an event: (drop fraction, DNR), missing values lowest.
+
+        Args:
+            i (int): index into events.
+
+        Returns:
+            tuple[float, float]: the key.
+        """
         e = events[i]
         return (e.get('drop_fraction') if e.get('drop_fraction') is not None else -1.0,
                 e.get('dnr') if e.get('dnr') is not None else -1.0)
@@ -649,15 +960,36 @@ def main_event(events: list) -> int:
 
 
 def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') -> dict:
-    """The step fit as plain data (JSON): levels with flux and magnitude on m0 - 2.5 log10(flux)
-    (band, e.g. 'G'), transitions with UTC (fit times are seconds since midnight of `date`,
-    YYYY-MM-DD), errors, and the D/R pairs nested from the inside out (D2 R1 inner, D1 R2
-    outer) with their durations. With a star labelling (fit.stars, doublestar.label) the pairs are
-    each star's own D and R instead ('star', 'D_label', 'R_label', the star's share of the baseline),
-    every transition carries its 'label' and 'star_labels' the labelling."""
+    """The step fit as plain data (JSON).
+
+    Levels with flux and magnitude on m0 - 2.5 log10(flux), transitions with UTC, errors, and the D/R
+    pairs nested from the inside out (D2 R1 inner, D1 R2 outer) with their durations. With a star
+    labelling (fit.stars, doublestar.label) the pairs are each star's own D and R instead ('star',
+    'D_label', 'R_label', the star's share of the baseline), every transition carries its 'label' and
+    'star_labels' the labelling.
+
+    Args:
+        fit (StepFit): the step fit (times in seconds since midnight of `date`).
+        date (str): YYYY-MM-DD of the times; '' gives no UTC values.
+        m0 (float): magnitude of flux 1.
+        band (str): the magnitudes' band, e.g. 'G'.
+
+    Returns:
+        dict: band, m0, frame_interval_s, noise_flux, rows_fitted, searched_start_utc /
+        searched_end_utc, levels, transitions, events (sorted by D), and when present star_labels,
+        single_event, rejected_steps.
+    """
     from datetime import datetime, timedelta
 
     def utc(s):
+        """Seconds since midnight of `date` as ISO UTC (0.1 ms).
+
+        Args:
+            s (float): seconds.
+
+        Returns:
+            str | None: 'YYYY-MM-DDThh:mm:ss.ssssZ'; None without a date.
+        """
         if not date:
             return None
         try:
@@ -667,6 +999,15 @@ def event_report(fit: StepFit, date: str = '', m0: float = 0.0, band: str = '') 
         return d.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-2] + 'Z'          # 0.1 ms
 
     def num(v, nd=6):
+        """A number rounded for JSON.
+
+        Args:
+            v (float | None): the value.
+            nd (int): decimals.
+
+        Returns:
+            float | None: rounded; None for None / NaN / inf.
+        """
         return round(float(v), nd) if v is not None and np.isfinite(v) else None
     levels = []
     edges = [fit.t[0] - fit.dt / 2, *[tr.time for tr in fit.transitions], fit.t[-1] + fit.dt / 2]

@@ -65,12 +65,23 @@ class Hints:
 
     @property
     def double(self) -> bool:
-        """The star is known to be double."""
+        """The star is known to be double.
+
+        Returns:
+            bool: True when a share or a lead is known.
+        """
         return self.share is not None or self.lead_s is not None
 
     @staticmethod
     def share_of(delta_mag: float) -> float:
-        """The brighter star's share of the light for a magnitude difference delta_mag (>= 0)."""
+        """The brighter star's share of the light for a magnitude difference.
+
+        Args:
+            delta_mag (float): magnitude difference (sign ignored).
+
+        Returns:
+            float: 1 / (1 + 10^(-0.4 |delta_mag|)), 0.5..1.
+        """
         return 1.0 / (1.0 + 10 ** (-0.4 * abs(delta_mag)))
 
     @classmethod
@@ -79,10 +90,26 @@ class Hints:
                   speed_km_s: Optional[float] = None, motion_pa_deg: Optional[float] = None,
                   delta_mag_sigma: float = 0.2, sep_sigma_mas: Optional[float] = None,
                   pa_sigma_deg: float = 5.0, order: str = '', source: str = '') -> Hints:
-        """Hints from a double star's catalogue data: delta_mag (secondary - primary), separation
-        (mas) and position angle of the secondary from the primary (deg, N through E), with the
-        asteroid's distance, shadow speed and direction of motion on the sky (asteroid.shadow_geometry).
-        The asteroid reaches the secondary later by sep cos(PA - motion PA) x distance / speed."""
+        """Hints from a double star's catalogue data and the asteroid's geometry
+        (asteroid.shadow_geometry). The asteroid reaches the secondary later by sep cos(PA - motion PA) x
+        distance / speed.
+
+        Args:
+            delta_mag (float | None): secondary - primary in magnitudes.
+            sep_mas (float | None): separation in mas.
+            pa_deg (float | None): position angle of the secondary from the primary (deg, N through E).
+            distance_au (float | None): the asteroid's distance in AU.
+            speed_km_s (float | None): shadow speed in km/s.
+            motion_pa_deg (float | None): direction of the asteroid's motion on the sky (deg).
+            delta_mag_sigma (float): error of delta_mag.
+            sep_sigma_mas (float | None): error of the separation; None: 10 %.
+            pa_sigma_deg (float): error of the position angle.
+            order (str): the order by hand, e.g. 'D1 D2 R2 R1'.
+            source (str): where the data come from (e.g. 'WDS').
+
+        Returns:
+            Hints: share and lead (with errors) where the data allow them.
+        """
         share = share_sigma = None
         if delta_mag is not None:
             share = cls.share_of(delta_mag)
@@ -102,10 +129,25 @@ class Hints:
 
     @classmethod
     def from_dict(cls, d: dict) -> Hints:
-        """From a <movie>.double.json: {"order": "D1 D2 R2 R1", "delta_mag": 0.8, "sep_mas": 12,
-        "pa_deg": 40, "distance_au": .., "speed_km_s": .., "motion_pa_deg": .., "share": ..,
-        "lead_s": .., "source": "WDS"}; every key optional."""
+        """Hints from a <movie>.double.json: {"order": "D1 D2 R2 R1", "delta_mag": 0.8, "sep_mas": 12,
+        "pa_deg": 40, "distance_au": .., "speed_km_s": .., "motion_pa_deg": .., "share": .., "lead_s": ..,
+        "source": "WDS"}; every key optional; share and lead_s override the computed ones.
+
+        Args:
+            d (dict): the file's content.
+
+        Returns:
+            Hints: the hints.
+        """
         def num(k):
+            """A key of d as a float.
+
+            Args:
+                k (str): the key.
+
+            Returns:
+                float | None: its value; None when missing or empty.
+            """
             v = d.get(k)
             return None if v is None or v == '' else float(v)
         h = cls.from_pair(num('delta_mag'), num('sep_mas'), num('pa_deg'), num('distance_au'),
@@ -121,7 +163,17 @@ class Hints:
 
     def with_geometry(self, distance_au: float, speed_km_s: float, motion_pa_deg: float,
                       pair: dict) -> Hints:
-        """These hints with the lead from a pair dict (sep_mas, pa_deg) once the geometry is known."""
+        """These hints with the lead from a pair dict once the geometry is known (kept when a lead exists).
+
+        Args:
+            distance_au (float): the asteroid's distance in AU.
+            speed_km_s (float): shadow speed in km/s.
+            motion_pa_deg (float): direction of motion on the sky (deg).
+            pair (dict): {'delta_mag', 'sep_mas', 'pa_deg'} of the double star.
+
+        Returns:
+            Hints: self, with lead_s / lead_sigma filled in when they were missing.
+        """
         g = Hints.from_pair(pair.get('delta_mag'), pair.get('sep_mas'), pair.get('pa_deg'),
                             distance_au, speed_km_s, motion_pa_deg)
         if self.lead_s is None and g.lead_s is not None:
@@ -145,20 +197,38 @@ class Labelling:
 
     @property
     def order(self) -> str:
+        """The labels as one string, e.g. 'D1 D2 R2 R1'.
+
+        Returns:
+            str: the order.
+        """
         return ' '.join(self.labels)
 
     @property
     def consistent(self) -> bool:
-        """The levels fit the assignment (chi^2 below 25 + 3 per degree of freedom)."""
+        """The levels fit the assignment (chi^2 below 25 + 3 per degree of freedom).
+
+        Returns:
+            bool: True when consistent.
+        """
         dof = max(len(self.labels) + 1 - 1 - self.n_stars, 1)
         return self.chi2 <= 25 + 3 * dof
 
     @property
     def ambiguous(self) -> bool:
+        """The best assignment's probability is below AMBIGUOUS_BELOW.
+
+        Returns:
+            bool: True when ambiguous.
+        """
         return self.probability < AMBIGUOUS_BELOW
 
     def events(self) -> list:
-        """(d, r, star) per occultation: the transition numbers of each star's D and the R after it."""
+        """Each star's occultations: its D and the R after it.
+
+        Returns:
+            list[tuple[int, int, int]]: (d, r, star) transition numbers, sorted by d.
+        """
         out, open_d = [], {}
         for i, (lab, s) in enumerate(zip(self.labels, self.star)):
             if lab[0] == 'D':
@@ -168,7 +238,22 @@ class Labelling:
         return sorted(out)
 
     def as_dict(self) -> dict:
+        """The labelling as plain data (event.json 'star_labels').
+
+        Returns:
+            dict: order, labels, stars, source, consistent, probability, ambiguous, share_of_baseline,
+            share_error, share_of_pair (two or more stars), alternatives, notes.
+        """
         def num(v, nd=4):
+            """A number rounded for JSON.
+
+            Args:
+                v (float | None): the value.
+                nd (int): decimals.
+
+            Returns:
+                float | None: rounded; None for None / NaN.
+            """
             return round(float(v), nd) if v is not None and np.isfinite(v) else None
         tot = sum(self.shares)
         return {'order': self.order, 'labels': list(self.labels), 'stars': self.n_stars,
@@ -182,7 +267,17 @@ class Labelling:
 
 
 def parse_order(text: str) -> list:
-    """'D1 D2 R2 R1', 'D1-R1-D2-R2', 'DA DB RB RA', 'd1,r1' -> [('D', 1), ('D', 2), ...]."""
+    """'D1 D2 R2 R1', 'D1-R1-D2-R2', 'DA DB RB RA', 'd1,r1' -> [('D', 1), ('D', 2), ...].
+
+    Args:
+        text (str): the order as written.
+
+    Returns:
+        list[tuple[str, int]]: (kind, star number) per transition.
+
+    Raises:
+        ValueError: not of that form.
+    """
     toks = re.findall(r'([DRdr])\s*([1-9ABCabc])', text or '')
     if not toks or ''.join(k + s for k, s in toks).upper() != re.sub(r'[^DRA-C1-9]', '', text.upper()):
         raise ValueError(f'star order {text!r}: give D/R with a star number, e.g. "D1 D2 R2 R1"')
@@ -190,7 +285,16 @@ def parse_order(text: str) -> list:
 
 
 def _valid(kinds, assign, n) -> bool:
-    """Each star used, its steps alternating D, R, ... from D to R."""
+    """Each star used, its steps alternating D, R, ... from D to R.
+
+    Args:
+        kinds (list of str): 'D' / 'R' per transition.
+        assign (sequence of int): star index (0-based) per transition.
+        n (int): number of stars.
+
+    Returns:
+        bool: True for a possible assignment.
+    """
     for s in range(n):
         seq = [k for k, a in zip(kinds, assign) if a == s]
         if not seq or seq[0] != 'D' or seq[-1] != 'R' or any(x == y for x, y in zip(seq, seq[1:])):
@@ -199,7 +303,16 @@ def _valid(kinds, assign, n) -> bool:
 
 
 def _hidden(kinds, assign, n) -> np.ndarray:
-    """(levels, n): 1 where the star is hidden during the level."""
+    """Which star is hidden during each level.
+
+    Args:
+        kinds (list of str): 'D' / 'R' per transition.
+        assign (sequence of int): star index per transition.
+        n (int): number of stars.
+
+    Returns:
+        numpy.ndarray: (levels, n) 1 where the star is hidden.
+    """
     h = np.zeros((len(kinds) + 1, n))
     for i, (k, a) in enumerate(zip(kinds, assign)):
         h[i + 1:] = h[i]
@@ -208,7 +321,16 @@ def _hidden(kinds, assign, n) -> np.ndarray:
 
 
 def _solve(levels, errors, hidden):
-    """Weighted least squares of flux = b - hidden @ s: (b, s, errors of s, chi2)."""
+    """Weighted least squares of flux = b - hidden @ s.
+
+    Args:
+        levels (numpy.ndarray): level fluxes.
+        errors (numpy.ndarray): their errors.
+        hidden (numpy.ndarray): (levels, stars) from _hidden.
+
+    Returns:
+        tuple[float, numpy.ndarray, numpy.ndarray, float]: (baseline b, shares s, errors of s, chi2).
+    """
     a = np.column_stack([np.ones(len(levels)), -hidden])
     w = 1.0 / errors
     p, *_ = np.linalg.lstsq(a * w[:, None], levels * w, rcond=None)
@@ -222,9 +344,16 @@ def _solve(levels, errors, hidden):
 
 
 def _clean_levels(fit):
-    """(values, errors) of the fit's levels from the rows whose whole exposure lies inside the level
-    (a row a step falls in is part of both levels: in a 3-frame level it biases the share), at
-    least 2 rows, else the fit's level. Errors from the scatter, at least the fit's noise."""
+    """The fit's levels from the rows whose whole exposure lies inside the level (a row a step falls in
+    is part of both levels: in a 3-frame level it biases the share), at least 2 rows, else the fit's
+    level. Errors from the scatter, at least the fit's noise.
+
+    Args:
+        fit (StepFit): the step fit.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: (values, errors) per level.
+    """
     t, y, dt = np.asarray(fit.t, dtype=float), np.asarray(fit.y, dtype=float), float(fit.dt)
     edges = [t[0] - dt, *[tr.time for tr in fit.transitions], t[-1] + dt]
     vals, errs = [], []
@@ -241,11 +370,29 @@ def _clean_levels(fit):
 
 
 def _times(fit):
+    """The fit's transition times.
+
+    Args:
+        fit (StepFit): the step fit.
+
+    Returns:
+        list[float]: times in s.
+    """
     return [tr.time for tr in fit.transitions]
 
 
 def _mid_times(times, kinds, assign, n):
-    """Per star: the middle of its first occultation."""
+    """Per star: the middle of its first occultation.
+
+    Args:
+        times (list of float): transition times.
+        kinds (list of str): 'D' / 'R' per transition.
+        assign (sequence of int): star index per transition.
+        n (int): number of stars.
+
+    Returns:
+        list[float]: mid time per star.
+    """
     mids = []
     for s in range(n):
         idx = [i for i, a in enumerate(assign) if a == s]
@@ -256,8 +403,22 @@ def _mid_times(times, kinds, assign, n):
 
 
 def _score(fit, kinds, assign, n, hints, levels, errors, top):
-    """(score, chi2, b, shares, errors, notes) of one assignment with stars numbered by first use;
-    None when impossible."""
+    """Score of one assignment (stars numbered by first use): chi^2 of the levels, a penalty when more
+    light is hidden than there is, the hints' prior and a BIC term per star.
+
+    Args:
+        fit (StepFit): the step fit.
+        kinds (list of str): 'D' / 'R' per transition.
+        assign (sequence of int): star index per transition.
+        n (int): number of stars.
+        hints (Hints | None): what is known.
+        levels (numpy.ndarray): level fluxes.
+        errors (numpy.ndarray): their errors.
+        top (float): the brightest level (error floor).
+
+    Returns:
+        tuple | None: (score, chi2, b, shares, share errors); None when a share is not positive.
+    """
     hidden = _hidden(kinds, assign, n)
     b, s, se, chi2 = _solve(levels, errors, hidden)
     if np.any(s <= 0):
@@ -283,15 +444,30 @@ def _score(fit, kinds, assign, n, hints, levels, errors, top):
 
 
 def _relabel(kinds, assign):
-    """Labels with the stars numbered in time (assign numbers them by first use: the first D is
-    star 1's)."""
+    """Labels with the stars numbered in time (assign numbers them by first use: the first D is star 1's).
+
+    Args:
+        kinds (list of str): 'D' / 'R' per transition.
+        assign (sequence of int): star index per transition.
+
+    Returns:
+        tuple[list, list, dict]: (labels like 'D1', star numbers, {index: star number}).
+    """
     rank = {j: j + 1 for j in set(assign)}
     stars = [rank[a] for a in assign]
     return [f'{k}{s}' for k, s in zip(kinds, stars)], stars, rank
 
 
 def _single_star_choice(share_of_base, hints):
-    """A known double with one star hidden: which one (1 or 2) and the prior's chi2 term."""
+    """A known double with one star hidden: which one, and the prior's chi^2 term.
+
+    Args:
+        share_of_base (float): the hidden light as a fraction of the baseline.
+        hints (Hints): with a share.
+
+    Returns:
+        tuple[int, float]: (star 1 (brighter) or 2, chi^2 term).
+    """
     f = hints.share
     c1 = ((share_of_base - f) / hints.share_sigma) ** 2
     c2 = ((share_of_base - (1 - f)) / hints.share_sigma) ** 2
@@ -299,8 +475,20 @@ def _single_star_choice(share_of_base, hints):
 
 
 def label(fit, hints: Optional[Hints] = None, max_stars: int = 2) -> Optional[Labelling]:
-    """The most likely assignment of the step fit's transitions to stars (see the module text);
-    None when the fit has no D followed by an R, or more than MAX_STEPS transitions."""
+    """The most likely assignment of the step fit's transitions to stars (see the module text).
+
+    Args:
+        fit (StepFit): the step fit.
+        hints (Hints | None): catalogue hints or the order by hand.
+        max_stars (int): most stars tried.
+
+    Returns:
+        Labelling | None: the best assignment with its probability and alternatives; None when the
+        fit has no D followed by an R, or more than MAX_STEPS transitions.
+
+    Raises:
+        ValueError: an order by hand that does not match the fit's steps.
+    """
     trs = list(fit.transitions)
     kinds = [tr.kind for tr in trs]
     m = len(kinds)
@@ -353,6 +541,22 @@ def label(fit, hints: Optional[Hints] = None, max_stars: int = 2) -> Optional[La
 
 
 def _by_hand(fit, kinds, hints, levels, errors, top) -> Labelling:
+    """The labelling of an order given by hand (hints.order).
+
+    Args:
+        fit (StepFit): the step fit.
+        kinds (list of str): 'D' / 'R' per transition.
+        hints (Hints): with the order.
+        levels (numpy.ndarray): level fluxes.
+        errors (numpy.ndarray): their errors.
+        top (float): the brightest level.
+
+    Returns:
+        Labelling: source 'user', probability 1.
+
+    Raises:
+        ValueError: the order does not match the steps, or a star is not D before R alternating.
+    """
     given = parse_order(hints.order)
     if [k for k, _ in given] != kinds:
         raise ValueError(f"star order {hints.order!r} does not match the step fit's steps "
@@ -375,7 +579,16 @@ def _by_hand(fit, kinds, hints, levels, errors, top) -> Labelling:
 
 
 def _explain(lab: Labelling, hints):
-    """Notes for the reader."""
+    """Notes for the reader (satellite, equal shares, too much light hidden, separate dips, inconsistent,
+    ambiguous), appended to lab.notes.
+
+    Args:
+        lab (Labelling): the labelling (changed).
+        hints (Hints | None): what was known.
+
+    Returns:
+        None
+    """
     events = lab.events()
     per_star = {s: sum(1 for e in events if e[2] == s) for s in set(lab.star)}
     if any(c > 1 for c in per_star.values()):
@@ -404,7 +617,14 @@ def _explain(lab: Labelling, hints):
 
 
 def load_hints(path) -> Optional[Hints]:
-    """Hints from a <movie>.double.json next to the movie (None when there is none)."""
+    """Hints from a <movie>.double.json next to the movie.
+
+    Args:
+        path (str | Path): the file.
+
+    Returns:
+        Hints | None: the hints; None when there is no file.
+    """
     import json
     from pathlib import Path
     p = Path(path)
