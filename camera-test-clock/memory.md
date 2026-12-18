@@ -1,7 +1,8 @@
 # camera-test-clock: plan and decisions
 
-Status 2026-12-12: design settled in discussion with the owner, **code later**. Nothing committed yet.
-The files under `testclock/` are an earlier BCD prototype (see "Current files") and get rewritten.
+Status 2026-12-18: **firmware V0.0** runs on the owner's ESP32 (demo mode, no strips or GPS attached yet):
+two 20-LED strips, see "Two strips (decided 2026-12-18)" and "Firmware V0.0". The analysis tool is not
+written; the files under `testclock/` are an earlier BCD prototype (see "Current files") and get rewritten.
 
 ## Goal
 
@@ -22,10 +23,10 @@ pick a wrong solution, no reliance on LED brightness levels. Human-readable digi
   **LED i switches about (32 + 32 i) / f_SPI after the transfer starts** (1.6 us per LED at 20 MHz).
 - **u-blox NEO-M8N GPS** (owner, "soon"): PPS (timepulse) + NMEA on UART. The RMC sentence after a PPS
   carries the UTC of that PPS. PyStarLight's `capture/gps_ublox.py` knows the module (UBX-CFG-TP5 etc.).
-- Default pins (until the owner says otherwise): strip data GPIO 23, clock GPIO 18 (VSPI), PPS GPIO 4,
-  GPS UART2 RX 16 / TX 17.
+- Pins in V0.0 (until the owner says otherwise): fast strip clock 18 / data 23 (VSPI), slow strip
+  clock 14 / data 13 (HSPI), PPS GPIO 4, GPS UART2 RX 16 / TX 17, marker GPIO 2 (on-board LED).
 
-## The face (decided)
+## The face (decided 2026-12-12; the LED order is now the two strips below)
 
 All LEDs only fully **on or off**, colour value 255 (no PWM on the 8-bit channel); dim only with the
 SK9822 global current or a filter. One colour channel in use (mono cameras add R+G+B).
@@ -193,16 +194,76 @@ Reference: the owner's race timer / clock, github pyzahl/race-timer-counter-cloc
 `Core/Src/op_modes.c` (STM32, WS2812 7-segment HH:MM, 96-LED ring of the last digit with a blue
 seconds dot and a green 1-turn-per-second dot with a comet tail, redrawn every 50 ms).
 
+## Two strips (decided 2026-12-18, owner: two strips of 20 LEDs each, own data line each)
+
+LED 0 = data input end. No gap LEDs (no room); dark gaps only if LEDs merge in the image (`GAP`).
+
+| strip | SPI, pins clk / data | LEDs 0..19 |
+|---|---|---|
+| fast | VSPI 18 / 23 | Johnson 0.1 ms (0-4), 1 ms (5-9), 10 ms (10-14), 100 ms (15-19) |
+| slow | HSPI 14 / 13 | Gray seconds 6 bits (0-5), minutes 6 (6-11), hours 6 (12-17), ON = REF (18), FIX (19) |
+
+- Gray fields LSB first: seconds g(s + 2), minutes g(m + 2), **hours 6 bits g(h + 20)** (codes 20..43 of
+  64, cyclic; the owner wanted 3 x 6). At a carry several fields change at the same instant (one LED each).
+- No REF on the fast strip (`FAST_REF` 1 needs a 21st LED): the decoder takes each LED's full-on level from
+  frames where it is certainly on, or the slow strip's ON LED.
+- Alternatives discussed and set aside: one 17-bit Gray of the second of the day v -> g(v + 22336)
+  (cyclic, one LED per second always; still in the firmware as `SLOW_DAY_GRAY 1`); Gray-coded BCD digits
+  (20 LEDs, several LEDs per carry, hour tens 0..2 not cyclic in 2 bits).
+- Microsecond decades do not fit an APA102 chain: a 10 us step is shorter than a 5-LED partial transfer,
+  and the LED's own PWM (APA102 ~19 kHz, SK9822 ~4.7 kHz) may delay a switch by up to one PWM period:
+  measure with a photodiode first (this decides whether even the 0.1 ms decade is good). Real us steps
+  would need plain LEDs on GPIOs (one GPIO_OUT_W1TS/W1TC write switches them together).
+- Mount both strips along the sensor rows (horizontal in the image): each strip lies in a few rows, so
+  the rolling shutter does not spread it in time.
+
+## Firmware V0.0 (2026-12-18, `firmware/testclock_esp32/`)
+
+Arduino sketch (`testclock_esp32.ino` + `clock_types.h`: the types sit in a header because the Arduino
+prototype generator puts function prototypes above structs in the .ino). Build / flash:
+`arduino-cli compile --fqbn esp32:esp32:esp32 .` and `arduino-cli upload --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 .`
+(core 4.0.0, 341 kB).
+
+- Core 1: `face_task` at top priority, `loop()` deleted. Per 0.1 ms step: build the next frames into the
+  second DMA buffer while the last transfer still runs (double buffer), `polling_end` the last, busy-wait
+  on `esp_timer_get_time()` to the step minus `LEAD_US`, `spi_device_polling_start` fast, then slow (only at
+  full seconds and after a resync). ESP-IDF spi_master directly, not Arduino's SPI class.
+- Core 0: `io_task`: Serial (begun there so the UART interrupt is on core 0), GPS UART2, PPS interrupt,
+  commands, a status line each second.
+- Measured on the board: 10,000 steps / s, wait exit within the 1 us timer resolution (0 us late in every
+  second checked; before double buffering the full-second steps ran 4-6 us late), `spi_device_polling_start`
+  takes a constant 10 us -> `LEAD_US` 12 for now (to calibrate: scope GPIO 2 vs GPIO 23, photodiode on fast
+  LED 0). Transfer 36 us per 20-LED strip at 20 MHz. The slow strip starts ~10 us after the fast one (fixed).
+- Frames: start 4 zero bytes, LED `0xE0 | global`, B, G, R (one channel 255, `CHANNEL` green), end 4 zero
+  bytes (SK9822 reset) + n/16 bytes of zeros (n/2 extra clocks). `GLOBAL_DEFAULT` 31 (APA102 global
+  brightness is a slow PWM: dim with a filter). SK9822 may latch at the zero frame, not as data passes: check.
+- Time model `utc_us = base_utc + (local - base_local) * rate`, `gen` bumps on a jump -> the face task
+  resyncs. Demo: starts at 2026-01-01 00:00:00, set by `U <unix>[.f]` (`echo "U $(date -u +%s.%N)"`),
+  `T hh:mm:ss[.f]`, `D yyyy-mm-dd`; ignored while locked.
+- GPS (written, untested): PPS ISR stores esp_timer; RMC status A with the date, assigned to the PPS < 0.9 s
+  before it; rate as an EMA of 1e6 / PPS period (periods within 200 ppm); re-anchor at every PPS, resync
+  only when the PPS is > 50 us off the model; FIX off after 1.5 s without PPS (the clock runs on).
+- Commands: `A` all on, `O` all off, `R` run, `G 0..31`, `L` layout, `X` self test, `?`.
+  Status: date / time, mode, demo|gps, fix, steps, late max (at which us of the second), > 2 us count, SPI
+  start min..max, resyncs (+ rate ppm and PPS residual with GPS).
+- Self test (boot and `X`, on copies of the strips: the face task owns the real ones): 2 s of steps across
+  midnight, each decade changes exactly one LED at its own steps and none otherwise; a whole day of seconds,
+  at most one LED per field per second, all codes distinct (for the day Gray). Passes on the board.
+- Marker GPIO 2 high at each full second (at the trigger moment, register write), low at the half second.
+
+Next with the hardware: `A` to see all 40 LEDs; scope GPIO 2 vs GPIO 23 (when bits leave in the 10 us
+driver call); photodiode on fast LED 0 (switching delay / jitter from the LED's PWM); then the GPS.
+
 ## Open questions for the owner
 
-- Exact strip (APA102 or SK9822), LED pitch, how many LEDs available; ring or straight piece.
-- Pins as wired.
-- Minutes / hours (+11 LEDs) or seconds only; 0.1 ms decade (+5); FIX LED.
-- How the camera sees the clock (distance, lens / telescope, defocus): sets gaps between LED groups.
+- Exact strip (APA102 or SK9822), LED pitch.
+- Pins as wired (V0.0 defaults above).
+- How the camera sees the clock (distance, lens / telescope, defocus): whether gaps between groups are needed.
 
-## Current files (2026-12-12)
+## Current files (2026-12-18)
 
+- `firmware/testclock_esp32/`: firmware V0.0 (above).
 - `testclock/face.py`, `testclock/decode.py`: the **BCD prototype** (52 LEDs, staged fit; works to
-  10-50 us for exposures <= 8 ms, misses at ~200 ms, ~4 s per frame). To be replaced by the design above.
-- `tests/`, `hardware/`, `firmware/testclock_esp32/`: empty.
-- Scratch simulations (not kept): `/tmp/claude-1000/s/652401454005/scratchpad/ds_*`, `bcd_try.py`.
+  10-50 us for exposures <= 8 ms, misses at ~200 ms, ~4 s per frame). To be replaced: `face.py` must mirror
+  the firmware's two-strip layout.
+- `tests/`, `hardware/`: empty.
