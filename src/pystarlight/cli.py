@@ -4,6 +4,7 @@
     pystarlight transit FILE    exoplanet transits (experimental): a movie, or a light-curve file
     pystarlight player FILE     play a recording with its GPS / time stamps, frame status, stack & solve
     pystarlight camera          record on the Raspberry Pi 5 (GPS-timed frames)
+    pystarlight retime FILE     frame times from a GPS 1PPS LED flash: RAVF copy with UTC times
     pystarlight movie FILE      compressed copy: H.264 MP4 (to look at) or --lossless FFV1 MKV
     pystarlight config ...      the private config: init, path, show, sites
     pystarlight settings        the private config in a form editor (Qt)
@@ -28,6 +29,8 @@ TOOLS = {
     "player": ("play a recording: GPS / time stamps, dropped frames, stack & plate solve",
                "pystarlight.capture.player"),
     "camera": ("record on the Raspberry Pi 5: live view, GPS-timed RAVF / SER", "pystarlight.capture.app"),
+    "retime": ("frame times from a GPS 1PPS LED flash in the field: a RAVF copy with UTC times",
+               "pystarlight.retime"),
     "movie": ("compressed copy of a recording: H.264 MP4 to look at, or --lossless FFV1 MKV",
               "pystarlight.tangra"),
     "config": ("the private config: init, path, show, sites", "pystarlight.config"),

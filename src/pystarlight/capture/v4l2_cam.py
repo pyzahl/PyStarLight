@@ -5,7 +5,8 @@ Timing is limited: such devices cannot be triggered, and the time stamp of a fra
 driver's (V4L2 buffer time, usually the start or end of the frame's transfer; CLOCK_MONOTONIC,
 turned into UTC by the Pi clock, NTP), not the exposure. Analog cameras often carry their own
 time: a VTI time code burned into the image (read later by timestamps.VtiReader:
-`pipeline.analyze(..., vti=...)`), or a GPS-driven LED flashing in the field. So frames are
+`pipeline.analyze(..., vti=...)`), or a GPS-driven LED flashing in the field (`pystarlight retime`:
+timestamps.ppsflash). So frames are
 recorded as they come, full size and unscaled, both fields of an interlaced frame woven.
 
 Pixel formats (mono only: the luminance is kept): GREY and Y16 as they are; YUYV / UYVY

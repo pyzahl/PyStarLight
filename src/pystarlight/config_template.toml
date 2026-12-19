@@ -266,6 +266,12 @@ airmass = true             # add airmass to the baseline (needs the site and the
 bin_minutes = 5.0          # binned points in the figure
 window_durations = 3.0     # light curves with several transits: points within this x the duration
 
+[retime]
+# pystarlight retime: frame times from a GPS-driven LED that flashes into the field at each UTC second
+# (timestamps/ppsflash.py); writes <movie>.retimed.ravf with the UTC exposure start of every frame.
+pulse_ms = 100.0           # the LED's on time (GPS timepulse length; u-blox default 100 ms; 0: unknown)
+fit = "auto"               # offset model: "line" (steady clock), "interp" (linear between flashes), "auto"
+
 [pymovie]
 # Used when analysis.mode = "pymovie"
 default_mask_radius = 3.2

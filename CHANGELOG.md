@@ -7,6 +7,13 @@ uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`pystarlight retime`: frame times from a GPS 1PPS LED flash** in the field, for any recording (video
+  grabber AVI, webcam, SER, ADV, RAVF, FITS folder). The flashes give each frame's UTC exposure start;
+  written into a RAVF copy (`<movie>.retimed.ravf`, as ASTRID's, station entries kept) that every tool
+  reads, with a JSON report and a figure. Uses the recording's own time stamps when they are right to
+  within half a second (then corrected and their drift measured), else a typed start time and the
+  frame rate (seconds with dropped frames are reported). Partly lit frames place the flash inside the
+  exposure: on simulated recordings the times come out within 0.1 ms. Not yet tried on a real recording.
 - **`pystarlight transit` (experimental): exoplanet transits** and other long, shallow dips. A movie opens
   Analyze's window (apertures, roles, plate solve, Run as there); the result is a transit fit instead of the
   step fit: limb-darkened star (uniform, linear, quadratic or Claret's four coefficients), circular orbit,
