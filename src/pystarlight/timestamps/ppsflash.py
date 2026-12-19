@@ -472,6 +472,14 @@ def find_flashes(levels: np.ndarray, t_prov: np.ndarray, exposure: Optional[floa
             f.note = 'at the start or end of the recording'
         flashes.append(f)
 
+    on = np.array([f.fall - f.rise for f in flashes if math.isfinite(f.fall) and math.isfinite(f.rise)])
+    if on.size >= 3:
+        on_med = float(np.median(on))
+        if pulse_s > 0 and abs(on_med - pulse_s) > max(0.1 * pulse_s, 3 * interval):
+            notes.append(f'the LED is on for {on_med * 1e3:.1f} ms, not the pulse {pulse_s * 1e3:.0f} ms '
+                         'given: set the pulse length (rising edges only were used)')
+        elif pulse_s <= 0:
+            notes.append(f'the LED is on for {on_med * 1e3:.1f} ms (median)')
     _assign_seconds(flashes)
     timing = FlashTiming(mode, a, levels, base, exc, noise, interval, T, T_from, pulse_s, flashes,
                          notes=notes)
@@ -563,10 +571,30 @@ def _frame_counts(timing: FlashTiming) -> None:
     spans = np.diff(secs)
     fps = float(np.median(counts / spans))
     timing.fps = fps
-    for s, c, sp in zip(secs[:-1], counts, spans):
-        exp = fps * sp
-        if abs(c - exp) > 0.75:
-            timing.gaps.append((int(s), int(c), float(exp)))
+    dev = counts - fps * spans
+    if timing.mode == 'stamps':                 # the stamps themselves show where frames were lost
+        a = timing.t_prov
+        ok = np.isfinite(a)
+        idx = np.flatnonzero(ok)
+        lost = np.round(np.diff(a[idx]) / timing.interval) - 1
+        unit = 'fields' if timing.fields else 'frames'
+        for k in np.flatnonzero(lost > 0):
+            u = float(utc[idx[k + 1]])
+            sec = int(math.floor(u))
+            timing.gaps.append((sec, int(round(fps - lost[k])), fps))
+        n_lost = int(lost[lost > 0].sum())
+        timing.notes.append(f'time stamps: {n_lost} {unit} missing' if n_lost else
+                            f'time stamps: no {unit[:-1]} missing')
+        return
+    for i, (s, c, sp) in enumerate(zip(secs[:-1], counts, spans)):
+        if abs(dev[i]) <= 0.75:
+            continue
+        # a frame starting right at a second boundary counts in one second, then the next (+1 / -1):
+        # not a lost frame
+        if any(0 <= j < len(dev) and abs(dev[j]) > 0.75 and abs(dev[i] + dev[j]) <= 0.75
+               for j in (i - 1, i + 1)):
+            continue
+        timing.gaps.append((int(s), int(c), float(fps * sp)))
     if timing.gaps and timing.mode == 'start':
         timing.notes.append('seconds with frames missing: the frames in such a second are placed evenly, '
                             'off by up to the missing frames x the interval (where they dropped is unknown)')
