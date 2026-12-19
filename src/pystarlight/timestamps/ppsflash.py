@@ -207,6 +207,7 @@ class FlashTiming:
     gaps: list[tuple[int, int, float]] = field(default_factory=list)  # (UTC second, frames, expected)
     fps: float = float('nan')  # frames per UTC second, measured between flashes
     notes: list[str] = field(default_factory=list)
+    fields: Optional[str] = None   # interlaced: 'tff' / 'bff', the series is fields (2 per frame)
 
     @property
     def used(self) -> list[Flash]:
@@ -244,7 +245,8 @@ class FlashTiming:
         use = self.used
         off = np.array([f.offset for f in use]) if use else np.array([np.nan])
         return {
-            'mode': self.mode, 'frames': int(len(self.t_prov)), 'interval_s': self.interval,
+            'mode': self.mode, 'frames': int(len(self.t_prov)), 'fields': self.fields,
+            'interval_s': self.interval,
             'exposure_s': self.exposure, 'exposure_from': self.exposure_from, 'pulse_s': self.pulse_s,
             'noise_counts': self.noise, 'flashes_found': len(self.flashes), 'flashes_used': len(use),
             'amplitude_counts': float(np.median([f.amplitude for f in use])) if use else None,
@@ -261,7 +263,9 @@ class FlashTiming:
     def lines(self) -> list[str]:
         """The result as text lines."""
         s = self.summary()
-        out = [f"{s['frames']} frames, interval {s['interval_s'] * 1e3:.3f} ms, exposure "
+        what = f"fields ({'top' if self.fields == 'tff' else 'bottom'} field first)" if self.fields \
+            else 'frames'
+        out = [f"{s['frames']} {what}, interval {s['interval_s'] * 1e3:.3f} ms, exposure "
                f"{s['exposure_s'] * 1e3:.3f} ms ({s['exposure_from']}), pulse {s['pulse_s'] * 1e3:.0f} ms",
                f"flashes: {s['flashes_used']} used of {s['flashes_found']} found, level "
                f"{s['amplitude_counts'] or 0:.1f} counts over noise {s['noise_counts']:.2f}"]
@@ -518,7 +522,10 @@ def _assign_seconds(flashes: list[Flash]) -> None:
 def _fit_model(timing: FlashTiming, fit: str) -> None:
     use = timing.used
     if not use:
-        raise ValueError('no flash on the second grid')
+        split = sum('not the pulse' in f.note for f in timing.flashes) > len(timing.flashes) // 2
+        raise ValueError('no flash on the second grid' + (
+            ' (flashes split into pieces: interlaced video? try fields auto, or the other field order)'
+            if split else ''))
     t = np.array([f.edge for f in use])
     o = np.array([f.offset for f in use])
     w = 1 / np.maximum(np.array([f.edge_err for f in use]), 1e-6) ** 2
@@ -568,25 +575,31 @@ def _frame_counts(timing: FlashTiming) -> None:
 # --------------------------------------------------------------------------- from a movie
 
 def read_levels(reader, roi: Optional[Sequence[int]] = None, step: int = 4,
-                progress: Optional[Callable[[int, int], None]] = None
+                progress: Optional[Callable[[int, int], None]] = None, fields: bool = False
                 ) -> tuple[np.ndarray, list[Optional[str]], list[Optional[str]]]:
     """Frame levels and the recording's dates and times, one pass over the movie.
 
     Args:
         reader (MovieReader): the open movie.
-        roi (sequence of int | None): (x0, y0, x1, y1) region for the level.
+        roi (sequence of int | None): (x0, y0, x1, y1) region for the level (frame rows).
         step (int): pixel sampling step.
         progress (callable | None): called with (frames done, total) every 500 frames.
+        fields (bool): interlaced: the level of each field (even rows, odd rows) apart.
 
     Returns:
-        tuple: (levels, dates, times).
+        tuple: (levels (n,) or (n, 2) [top field, bottom field], dates, times).
     """
     n = len(reader)
-    levels = np.empty(n)
+    levels = np.empty((n, 2) if fields else n)
     dates: list[Optional[str]] = [None] * n
     times: list[Optional[str]] = [None] * n
+    froi = None if roi is None else (roi[0], int(roi[1]) // 2, roi[2], (int(roi[3]) + 1) // 2)
     for i, fr in enumerate(reader.frames()):
-        levels[i] = frame_level(fr.image, roi, step)
+        if fields:
+            levels[i, 0] = frame_level(fr.image[0::2], froi, step)
+            levels[i, 1] = frame_level(fr.image[1::2], froi, step)
+        else:
+            levels[i] = frame_level(fr.image, roi, step)
         dates[i], times[i] = fr.date, fr.time
         if progress and i % 500 == 0:
             progress(i, n)
@@ -638,10 +651,70 @@ def provisional_times(dates, times, metadata: dict, fmt: str = '', start: Option
     return start + np.arange(n) / rate, 'start', f'typed start + frame / {rate:g} fps'
 
 
+def weave(levels2: np.ndarray, tff: bool) -> np.ndarray:
+    """Field levels (n, 2) [top, bottom] -> one series in time order.
+
+    Args:
+        levels2 (np.ndarray): per frame, the top and the bottom field's level.
+        tff (bool): top field first.
+
+    Returns:
+        np.ndarray: 2 n levels, the first field of each frame first.
+    """
+    return (levels2 if tff else levels2[:, ::-1]).ravel()
+
+
+def field_starts(t_frames: np.ndarray) -> np.ndarray:
+    """Provisional start of each field: frame start, and half a frame interval later.
+
+    Args:
+        t_frames (np.ndarray): provisional frame times.
+
+    Returns:
+        np.ndarray: 2 n times.
+    """
+    t = np.asarray(t_frames, dtype=float)
+    steps = np.diff(t)
+    steps = steps[np.isfinite(steps) & (steps > 0)]
+    half = 0.5 * float(np.median(steps)) if steps.size else 0.0
+    return np.column_stack([t, t + half]).ravel()
+
+
+def field_order(levels2: np.ndarray) -> tuple[bool, float]:
+    """Which field comes first, from the flashes: in time order a flash's light rises and falls once;
+    the wrong order makes it zigzag at the edges (more up and down).
+
+    Args:
+        levels2 (np.ndarray): (n, 2) field levels [top, bottom].
+
+    Returns:
+        tuple[bool, float]: (top field first, confidence = zigzag of the other order / of this one).
+    """
+    from scipy.ndimage import median_filter
+    lv = levels2.mean(axis=1)
+    noise = _robust_sigma(np.diff(levels2.ravel())) / math.sqrt(2)
+    base = median_filter(lv, size=min(len(lv), 151) | 1, mode='nearest')
+    hot = np.abs(levels2 - base[:, None]).max(axis=1) > DETECT_SIGMA * max(noise, 1e-9)
+    hot = hot | np.roll(hot, 1) | np.roll(hot, -1)
+    idx = np.flatnonzero(hot)
+    if idx.size == 0:
+        return True, 1.0
+    tv = []
+    for tff in (True, False):
+        s = (levels2 if tff else levels2[:, ::-1])
+        total = 0.0
+        for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
+            total += np.abs(np.diff(s[run].ravel())).sum()
+        tv.append(total)
+    tff = tv[0] <= tv[1]
+    return tff, float(max(tv) / max(min(tv), 1e-9))
+
+
 def analyse_movie(reader, start: Optional[float] = None, fps: Optional[float] = None,
                   exposure: Optional[float] = None, pulse_s: float = PULSE_S,
                   roi: Optional[Sequence[int]] = None, fit: str = 'auto', fmt: str = '',
-                  progress: Optional[Callable[[int, int], None]] = None) -> FlashTiming:
+                  progress: Optional[Callable[[int, int], None]] = None,
+                  fields: str = 'off') -> FlashTiming:
     """Read a movie once and find its 1PPS flash timing (see the module docstring).
 
     Args:
@@ -655,17 +728,45 @@ def analyse_movie(reader, start: Optional[float] = None, fps: Optional[float] = 
         fit (str): 'auto', 'line' or 'interp'.
         fmt (str): the format name (station.movie_format) for the stamps' reference.
         progress (callable | None): (done, total).
+        fields (str): interlaced video: 'off' (frames), 'tff' / 'bff' (top / bottom field first), 'auto'
+            (the order found from the flashes). Each field is then its own exposure with its own time
+            (2 per frame, half a frame interval apart): twice the time resolution.
 
     Returns:
-        FlashTiming: the result; `corrected()` gives each frame's UTC exposure start.
+        FlashTiming: the result; `corrected()` gives each frame's (field's) UTC exposure start.
     """
-    levels, dates, times = read_levels(reader, roi, progress=progress)
-    exp = exposure or exposure_of(reader.metadata)
+    use_fields = fields in ('tff', 'bff', 'auto')
+    levels, dates, times = read_levels(reader, roi, progress=progress, fields=use_fields)
+    rec_exp = exposure_of(reader.metadata)
+    exp = exposure or rec_exp
     t_prov, mode, how = provisional_times(dates, times, reader.metadata, fmt, start, fps, exp)
+    order_note = ''
+    if use_fields:
+        levels = levels.copy()                   # the two fields' levels on one footing (grabber offsets)
+        levels[:, 1] -= float(np.nanmedian(levels[:, 1] - levels[:, 0]))
+        if fields == 'auto':
+            tff, conf = field_order(levels)
+            order_note = f"field order from the flashes: {'top' if tff else 'bottom'} field first " \
+                         f"(zigzag ratio {conf:.2f}{', unsure' if conf < 1.3 else ''})"
+        else:
+            tff = fields == 'tff'
+        levels = weave(levels, tff)
+        t_prov = field_starts(t_prov)
+        step = np.diff(t_prov)
+        half = float(np.nanmedian(step[np.isfinite(step)])) if np.isfinite(step).any() else 0.0
+        if not exposure and rec_exp and rec_exp > 1.5 * half:    # a frame's exposure: a field gets half
+            exp = None
+            order_note += ('; ' if order_note else '') + \
+                f'recorded exposure {rec_exp * 1e3:.1f} ms is a frame period: a field integrates at most ' \
+                'one field period'
     timing = find_flashes(levels, t_prov, exp, pulse_s, mode, fit)
+    if use_fields:
+        timing.fields = 'tff' if tff else 'bff'
     if exposure:
         timing.exposure_from = 'given'
     elif exp:
         timing.exposure_from = 'recording'
     timing.notes.insert(0, f'provisional times: {how}')
+    if order_note:
+        timing.notes.insert(1, order_note)
     return timing

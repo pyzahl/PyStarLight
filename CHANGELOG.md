@@ -14,6 +14,8 @@ uses [Semantic Versioning](https://semver.org/).
   within half a second (then corrected and their drift measured), else a typed start time and the
   frame rate (seconds with dropped frames are reported). Partly lit frames place the flash inside the
   exposure: on simulated recordings the times come out within 0.1 ms. Not yet tried on a real recording.
+  Interlaced TV video (`--fields auto`): each field is its own exposure with its own time (twice the
+  time resolution), the field order found from the flashes; the copy holds the fields as frames.
 - **`pystarlight transit` (experimental): exoplanet transits** and other long, shallow dips. A movie opens
   Analyze's window (apertures, roles, plate solve, Run as there); the result is a transit fit instead of the
   step fit: limb-darkened star (uniform, linear, quadratic or Claret's four coefficients), circular orbit,

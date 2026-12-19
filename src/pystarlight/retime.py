@@ -74,7 +74,8 @@ def _bit_depth(metadata: dict, image: np.ndarray) -> int:
     return 8 if image.dtype == np.uint8 else 16
 
 
-def writer_meta(metadata: dict, timing: pf.FlashTiming, source: str, roi=None, shape=None) -> dict:
+def writer_meta(metadata: dict, timing: pf.FlashTiming, source: str, roi=None, shape=None,
+                split: bool = False) -> dict:
     """The RavfWriter meta for the retimed copy: the original's station entries + the new timing.
 
     Args:
@@ -83,6 +84,7 @@ def writer_meta(metadata: dict, timing: pf.FlashTiming, source: str, roi=None, s
         source (str): the original's file name.
         roi (sequence | None): the region the flashes were measured in.
         shape (tuple | None): (height, width) of the frames.
+        split (bool): interlaced fields written as frames of their own.
 
     Returns:
         dict: meta for capture.ravf_writer.RavfWriter.
@@ -109,10 +111,13 @@ def writer_meta(metadata: dict, timing: pf.FlashTiming, source: str, roi=None, s
         'timestamp_source': f'GPS 1PPS LED flash ({s["flashes_used"]} flashes, model {s["model"]}; '
                             f'provisional: {timing.mode})',
         'timestamp_reference': 'start',
-        'timestamp_row': f'exposure start of image row {y_mid} (flash measured over '
+        'timestamp_row': f'exposure start of {"field " if split else "image "}row '
+                         f'{y_mid // 2 if split else y_mid} (flash measured over '
                          + (f'rows {roi[1]}..{int(roi[3]) - 1})' if roi is not None else 'the whole frame)'),
         'timing_accuracy_ns': int(round(1e9 * max(s['residual_rms_s'] or 0, s['edge_error_median_s'] or 0))),
-        'comment': f'retimed copy of {source}',
+        'comment': f'retimed copy of {source}' + (
+            f'; fields as frames (half height, {"top" if timing.fields == "tff" else "bottom"} field first)'
+            if split else '; interlaced, woven: times of the first field' if timing.fields else ''),
         'start_ns': int(round(timing.corrected()[np.isfinite(timing.corrected())][0] * 1e9)),
     })
     meta.setdefault('vendor', '')
@@ -129,8 +134,12 @@ def _fill_times(utc: np.ndarray) -> np.ndarray:
 
 
 def write_ravf(reader, timing: pf.FlashTiming, out: Path, roi=None,
-               progress=None) -> dict:
+               progress=None, woven: bool = False) -> dict:
     """Copy every frame into a RAVF file with the flash-corrected UTC exposure starts.
+
+    Interlaced (timing.fields): each field becomes a frame of its own (half height: rows 0, 2, 4 ... or
+    1, 3, 5 ..., first field first) with its own time, unless `woven`: full frames with the first
+    field's time.
 
     Args:
         reader (MovieReader): the open original.
@@ -138,27 +147,42 @@ def write_ravf(reader, timing: pf.FlashTiming, out: Path, roi=None,
         out (Path): the RAVF file (must not exist).
         roi (sequence | None): the region of the flash measurement (for the header).
         progress (callable | None): (done, total).
+        woven (bool): interlaced: keep the frames woven.
 
     Returns:
-        dict: path, frames, bit depth.
+        dict: path, frames written, bit depth.
     """
     from .capture.ravf_writer import FIX_NONE, RavfWriter
     utc = _fill_times(timing.corrected())
     first = reader.read(0).image
     depth = _bit_depth(reader.metadata, first)
     h, w = first.shape
-    meta = writer_meta(reader.metadata, timing, Path(reader.path).name, roi, (h, w))
+    split = bool(timing.fields) and not woven
+    meta = writer_meta(reader.metadata, timing, Path(reader.path).name, roi, (h, w), split)
     exp_ns = meta['exposure_ns']
-    wr = RavfWriter(str(out), w, h, depth, meta)
+    wr = RavfWriter(str(out), w, (h + 1) // 2 if split else h, depth, meta)
+    order = (0, 1) if timing.fields != 'bff' else (1, 0)
+    n = 0
     try:
         for i, fr in enumerate(reader.frames()):
-            wr.write(fr.image, int(round(utc[i] * 1e9)),
-                     {'frame_id': i, 'exposure_ns': exp_ns, 'fix': FIX_NONE})
+            if split:
+                for k, row0 in enumerate(order):
+                    img = fr.image[row0::2]
+                    if img.shape[0] < (h + 1) // 2:          # odd height: the short field padded
+                        img = np.vstack([img, img[-1:]])
+                    wr.write(img, int(round(utc[2 * i + k] * 1e9)),
+                             {'frame_id': n, 'exposure_ns': exp_ns, 'fix': FIX_NONE})
+                    n += 1
+            else:
+                j = 2 * i if timing.fields else i
+                wr.write(fr.image, int(round(utc[j] * 1e9)),
+                         {'frame_id': n, 'exposure_ns': exp_ns, 'fix': FIX_NONE})
+                n += 1
             if progress and i % 500 == 0:
                 progress(i, len(reader))
     finally:
         wr.close()
-    return {'path': str(out), 'frames': len(utc), 'depth': depth}
+    return {'path': str(out), 'frames': n, 'depth': depth}
 
 
 def save_json(timing: pf.FlashTiming, path: Path, source: str) -> None:
@@ -269,6 +293,11 @@ def main(argv=None) -> int:
                    help='region the LED lights (end exclusive); the times belong to its middle row')
     p.add_argument('--fit', choices=('auto', 'line', 'interp'), default=str(cfg.get('fit', 'auto')),
                    help='offset model: a line (steady clock), linear between flashes, or auto [%(default)s]')
+    p.add_argument('--fields', choices=('off', 'auto', 'tff', 'bff'), default='off',
+                   help='interlaced TV video: each field its own exposure and time (auto: field order from '
+                        'the flashes); the copy gets the fields as frames of half height [%(default)s]')
+    p.add_argument('--woven', action='store_true',
+                   help='with --fields: keep the full frames (first field time)')
     p.add_argument('--check', action='store_true', help='report and figure only, no RAVF copy')
     p.add_argument('--force', action='store_true', help='replace an existing output file')
     a = p.parse_args(argv)
@@ -296,7 +325,8 @@ def main(argv=None) -> int:
     with open_movie(str(src)) as reader:
         try:
             timing = pf.analyse_movie(reader, start, a.fps, (a.exposure_ms or 0) / 1e3 or None,
-                                      a.pulse_ms / 1e3, a.roi, a.fit, movie_format(src), progress)
+                                      a.pulse_ms / 1e3, a.roi, a.fit, movie_format(src), progress,
+                                      fields=a.fields)
         except ValueError as e:
             print(f'\npystarlight retime: {e}', file=sys.stderr)
             return 1
@@ -307,7 +337,7 @@ def main(argv=None) -> int:
         print(f'wrote {js} and {png}')
         if a.check:
             return 0
-        res = write_ravf(reader, timing, out, a.roi, progress)
+        res = write_ravf(reader, timing, out, a.roi, progress, woven=a.woven)
     print(f'\r{" " * 40}\rwrote {res["path"]}: {res["frames"]} frames, {res["depth"]}-bit, '
           'UTC exposure starts')
     return 0

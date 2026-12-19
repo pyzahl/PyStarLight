@@ -183,3 +183,65 @@ def test_cli_refuses_to_overwrite(tmp_path, capsys):
     with pytest.raises(SystemExit):
         retime.main([str(src)])
     assert 'exists' in capsys.readouterr().err
+
+
+class InterlacedReader(MovieReader):
+    """PAL-like woven frames: two fields 20 ms apart, each integrating 20 ms; first field per `tff`."""
+
+    def __init__(self, n=500, tff=True, start=T0, stamp_off=0.21, amp=80.0, seed=4):
+        self.path = 'tv.avi'
+        self.metadata = {'fps': 25.0}
+        self.tff = tff
+        rng = np.random.default_rng(seed)
+        self.true_fields = []
+        self._img = []
+        for i in range(n):
+            t1 = start + i / 25.0
+            t2 = t1 + 0.02
+            self.true_fields += [t1, t2]
+            first = 60 + amp * overlap(t1, 0.02, 0.1) / 0.02
+            second = 60 + amp * overlap(t2, 0.02, 0.1) / 0.02
+            img = np.empty((48, 40))
+            img[0::2] = first if tff else second        # top field rows
+            img[1::2] = second if tff else first
+            img[1::2] += 3                              # a grabber offset between the fields
+            self._img.append(np.clip(img + rng.normal(0, 1, img.shape), 0, 255).astype(np.uint8))
+        self.true_fields = np.array(self.true_fields)
+        self._stamps = start + stamp_off + np.arange(n) / 25.0
+
+    def __len__(self):
+        return len(self._img)
+
+    def read(self, index):
+        d, t = pf.format_utc(self._stamps[index])
+        return Frame(index, self._img[index], d, t)
+
+
+@pytest.mark.parametrize('tff', [True, False])
+def test_interlaced_fields_and_their_order(tff):
+    rd = InterlacedReader(tff=tff)
+    tm = pf.analyse_movie(rd, fields='auto', exposure=0.02)
+    assert tm.fields == ('tff' if tff else 'bff')
+    assert len(tm.t_prov) == 2 * len(rd)
+    assert np.abs(tm.corrected() - rd.true_fields).max() < 3e-4
+    with pytest.raises(ValueError, match='field order'):                # the order matters
+        pf.analyse_movie(rd, fields='bff' if tff else 'tff', exposure=0.02)
+
+
+def test_interlaced_ravf_has_the_fields_as_frames(tmp_path):
+    pytest.importorskip('ravf')
+    from pystarlight import retime
+    from pystarlight.movie import open_movie
+    rd = InterlacedReader(n=200, tff=False)
+    tm = pf.analyse_movie(rd, fields='auto', exposure=0.02)
+    out = tmp_path / 'tv.retimed.ravf'
+    res = retime.write_ravf(rd, tm, out)
+    assert res['frames'] == 400
+    with open_movie(str(out)) as mv:
+        assert mv.read(0).image.shape == (24, 40)
+        got = np.array([pf.unix_time(f.date, f.time) for f in mv.frames()])
+        np.testing.assert_array_equal(mv.read(0).image, rd.read(0).image[1::2])   # bottom field first
+        assert 'fields as frames' in mv.metadata['COMMENT']
+    assert np.abs(got - rd.true_fields).max() < 3e-4
+    woven = tmp_path / 'tv.woven.ravf'
+    assert retime.write_ravf(rd, tm, woven, woven=True)['frames'] == 200
