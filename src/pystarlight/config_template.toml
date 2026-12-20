@@ -42,6 +42,7 @@ camera_delay_applied = false   # ... and whether the time stamps already contain
 latitude = 0.0
 longitude = 0.0
 altitude = 0.0
+nearest_town = ""          # IOTA North America report: nearest town + state / province, "Town, ST" (no country)
 
 [fallback_equipment]
 # FALLBACK EQUIPMENT for videos that do not carry their optics: ADV / AVI / SER from other
@@ -421,6 +422,12 @@ iotaes_acc_ci = 0.95       # Acc_D / Acc_R: the fit's 1 sigma scaled to this con
 # camera delay subtracted), 1 sigma; recording data only. e / Send hands both, the light curve
 # and the plots to PySyzygos, which completes the report (observers, site, conditions, prediction).
 json_report = true
+# IOTA North America submission files (IOTA-NA Instructions for Data Submission, rev. 20260717c) in
+# <movie folder>/YYYYMMDD_<number>_<name>_<Last>_POS|NEG[-X]/: the CSV with at most 4 labelled curves
+# (Target, Comparison1..3), a normalized CSV, the result figure, notes, a GPS LED flash tag list (retimed
+# recordings), this analysis' log and the values for the NA Report Form (.xlsx, filled in by you).
+iota_na_package = true
+iota_na_station = 0        # several stations of one observer: their number (-1, -2 ... in the names); 0 none
 # Compressed copy of the movie after each run: "" (none), "mp4" (H.264, 8 bit, asinh stretch,
 # spatial denoise, frame number and time burnt in: to look at, lossy, not for photometry) or
 # "mkv" (FFV1, lossless, the recorded 16-bit pixels, ~1/4 of raw). Needs ffmpeg.

@@ -7,6 +7,16 @@ uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **IOTA North America submission files** after the IOTA-NA Instructions for Data Submission (revision
+  20260717c), written with every result into a folder named as the instructions want
+  (`YYYYMMDD_<number>_<name>_<Last>_POS|NEG`): the report as Tangra's JSON report (`<base>.json`, which
+  the Hub reads in place of the old NA Report Form xlsx), the light-curve CSV with at most 4 curves labelled Target
+  and Comparison1-3 (PyOTE / AOTA / Occult), a normalized CSV, the result figure, short notes, the flash
+  tag list of a retimed recording, the analysis log, and a list of the NA Report Form's entries with the
+  checks from the instructions (location "Town, ST", observers, star, units, exposure and gain, D/R
+  accuracies at 68.3 / 95 / 99.7 %, single-point and double-star warnings). PyOTE's log for a positive is
+  still yours to make. New settings `[output] iota_na_package`, `iota_na_station`,
+  `[observer] nearest_town`.
 - **`pystarlight retime`: frame times from a GPS 1PPS LED flash** in the field, for any recording (video
   grabber AVI, webcam, SER, ADV, RAVF, FITS folder). The flashes give each frame's UTC exposure start;
   written into a RAVF copy (`<movie>.retimed.ravf`, as ASTRID's, station entries kept) that every tool

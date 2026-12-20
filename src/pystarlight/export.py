@@ -95,7 +95,8 @@ def sky_lines(lc, wcs, stars=None, frame: float = 7.5) -> tuple[list[str], dict]
 
 def write_pymovie_csv(lc, path: str, apertures: Optional[list[str]] = None,
                       source: Optional[str] = None, at_frame: Optional[int] = None,
-                      wcs=None, stars=None, notes=None):
+                      wcs=None, stars=None, notes=None, labels: Optional[dict] = None,
+                      signals: Optional[dict] = None):
     """Write `lc` (from analyze() or analyze_global()) as a PyMovie-style CSV.
 
     apertures: names to include, in column order. Default: target, references, checks, then
@@ -103,12 +104,16 @@ def write_pymovie_csv(lc, path: str, apertures: Optional[list[str]] = None,
     at_frame: frame for the aperture positions in the header (default: first row).
     wcs, stars: plate solution and identified bright stars (wcs.field_stars); adds the
         pixel -> RA/Dec mapping and each aperture's RA/Dec (and name, if it is one of them).
-    notes: more header comment lines (e.g. saturated apertures); never one with FrameNum."""
+    notes: more header comment lines (e.g. saturated apertures); never one with FrameNum.
+    labels: {aperture name: name in the file} (e.g. 'Target', 'Comparison1' for an IOTA submission);
+        default the aperture names made PyOTE-safe (csv_name).
+    signals: {aperture name: values per row} written as that aperture's signal instead of the run's
+        (e.g. the target normalised as the step fit saw it)."""
     glob = lc.mode == 'global'
     roles = lc.roles
     names = apertures or sorted((n for n in lc.names if roles.get(n) != 'sky'),
                                 key=lambda n: (ROLE_ORDER.get(roles.get(n, ''), 3), lc.names.index(n)))
-    out_names = [csv_name(n) for n in names]
+    out_names = [csv_name((labels or {}).get(n, n)) for n in names]
     if len(set(out_names)) != len(out_names):
         raise ValueError(f'aperture names collide after removing "-": {out_names}')
 
@@ -173,7 +178,7 @@ def write_pymovie_csv(lc, path: str, apertures: Optional[list[str]] = None,
         for i in range(len(frames)):
             t = lc.time[i]
             row = [f'{frames[i]:0.2f}', f'[{t}]' if t else '']
-            row += [_num(lc.columns[n]['signal'][i]) for n in names]
+            row += [_num(float((signals or {}).get(n, lc.columns[n]['signal'])[i])) for n in names]
             for n in names:
                 c = lc.columns[n]
                 for col, (pm_col, gl_col) in COLUMN_MAP.items():

@@ -36,7 +36,8 @@ Toolbar zoom/pan works as usual.
 Results are written next to the movie: <movie>.csv (PyMovie layout, opens in PyOTE),
 <movie>.pystarlight.csv (all columns), <movie>-summary(-mag).pdf/png, <movie>.event.json,
 <movie>.report.txt (IOTA-ES report form), <movie>.report.json (Tangra's JSON report),
-<movie>.analysis-log.txt, ...
+<movie>.analysis-log.txt, the IOTA North America submission files in a folder
+YYYYMMDD_<number>_<name>_<Last>_POS|NEG/ (iotana.py), ...
 Settings come from the config file (pystarlight config init / show).
 """
 
@@ -159,7 +160,11 @@ class Viewer(FieldViewer):
         formats = ", ".join(self.cfg["plot"]["formats"])
         self.say(f'wrote {csv.name}, {self.event_path().name}, {self.path.stem}.report.json / .txt, '
                  f'{self.path.stem}-summary[-mag], '
-                 f'-mag-hist ({formats}); {self.photometry_summary(lc)}'
+                 f'-mag-hist ({formats}); '
+                 + (f"IOTA-NA files in {Path(self._iota_na['folder']).name}/ "
+                    f"({len(self._iota_na['warnings'])} checks in _form-entries.txt); "
+                    if getattr(self, '_iota_na', None) else '')
+                 + f'{self.photometry_summary(lc)}'
                  f'roles and Y G W R now update the plot; {self.step_summary()}')
         print(self.step_summary())
         super().after_result(lc)
@@ -737,6 +742,7 @@ class Viewer(FieldViewer):
             self.say_job(f'could not write {self.event_path().name}: {e}')
         self.write_iotaes(rec)
         self.write_json_report(rec, lc, target, refs, checks)
+        self.write_iota_na(rec, lc, target, refs, checks)
         return rec
 
     def lc_info(self, lc, target, refs, checks) -> dict:
@@ -782,6 +788,47 @@ class Viewer(FieldViewer):
                          jr.log_text(rec, report, getattr(self, '_messages', []), info))
         except (OSError, ValueError, KeyError, TypeError) as e:
             self.say_job(f'could not write {jr.report_path(self.path).name}: {e}')
+
+    def write_iota_na(self, rec: dict, lc, target, refs, checks):
+        """[output] iota_na_package: the IOTA North America submission files in <movie folder>/<base>/
+        (iotana.write_package: <base>.csv with at most 4 labelled curves, _normalized.csv, the result
+        figure, notes, flash tag, this analysis' log and the NA Report Form entries), rewritten with every
+        event.json.
+
+        Args:
+            rec (dict): the event record.
+            lc (LightCurves): the run.
+            target (str): target aperture.
+            refs (list of str): references used.
+            checks (list of str): check stars used.
+
+        Returns:
+            dict | None: iotana.write_package's result, None when off or failed.
+        """
+        oc = self.cfg.get('output', {}) or {}
+        if not oc.get('iota_na_package', True):
+            return None
+        from . import iotana
+        from . import json_report as jr
+        from .timestamps.timing import check_timing
+        fig = self.path.with_name(self.path.stem + '-summary-mag.png')
+        try:
+            timing = check_timing(lc.time).summary() if lc.time else ''
+        except (ValueError, TypeError):
+            timing = ''
+        try:
+            res = iotana.write_package(
+                self.path, rec, lc, target, list(refs), list(checks), self.cfg.get('observer') or {},
+                station=int(oc.get('iota_na_station', 0) or 0), normalized=getattr(self, '_fit_flux', None),
+                figure=fig, log=jr.log_path(self.path),
+                csv_kw={'at_frame': self.index, 'wcs': self.wcs, 'stars': self.all_stars(),
+                        'notes': self.measure_saturation(lc)},
+                timing_summary=timing, report=jr.report_path(self.path))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.say_job(f'could not write the IOTA-NA files: {e}')
+            return None
+        self._iota_na = res
+        return res
 
     def write_iotaes(self, rec: dict):
         """[output] iotaes_report: <movie>.report.txt, the IOTA-ES report form drafted from the event
@@ -856,6 +903,7 @@ class Viewer(FieldViewer):
         mags, calibrated = nz.magnitudes(signals, refs, ref_mags, window=window)
         ens, m0, _ = nz.ensemble(signals, refs, ref_mags, window=window)
         flux = np.asarray(signals[target], dtype=float) / ens
+        self._fit_flux = flux                   # the target as the step fit sees it (IOTA-NA normalized CSV)
         fit = st.fit_steps(t, flux, min_drop=self.step_min_drop())
         fit = self._check_steps(fit, t, signals, refs, window)
         if not fit.transitions and a.get('step_single_event', False):      # experimental
