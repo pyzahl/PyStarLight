@@ -203,10 +203,11 @@ def _fourcc(name):
 class Buffer:
     """A dequeued V4L2 buffer; hand it back with Stream.push_buffer()."""
 
-    def __init__(self, stream, index, status, frame_id, timestamp_ns):
+    def __init__(self, stream, index, status, frame_id, timestamp_ns, mono_ns=None):
         self.stream, self.index = stream, index
         self.status, self.frame_id = status, frame_id
         self.timestamp_ns = timestamp_ns
+        self.mono_ns = mono_ns          # the driver's CLOCK_MONOTONIC stamp (None: not known)
 
     def get_system_timestamp(self):
         """UTC (ns) of the frame start on the CSI-2 link, i.e. about the end of exposure."""
@@ -341,7 +342,9 @@ class Stream:
         # rp1-cfe stamps the frame start (CLOCK_MONOTONIC); convert to UTC
         mono_ns = b.tv_sec * 1_000_000_000 + b.tv_usec * 1000
         utc_ns = mono_ns + time.clock_gettime_ns(time.CLOCK_REALTIME) - time.monotonic_ns()
-        return Buffer(self, b.index, status, frame_id, utc_ns)
+        # the GPS stamper takes mono_ns as it is: a step of the system clock between this
+        # conversion and its way back misplaced frames by the step (camera test clock, 2026-12-24)
+        return Buffer(self, b.index, status, frame_id, utc_ns, mono_ns)
 
     def get_statistics(self):
         return self.completed, self.failed, self.underruns

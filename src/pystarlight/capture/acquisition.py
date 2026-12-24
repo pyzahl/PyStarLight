@@ -126,7 +126,8 @@ class Grabber(threading.Thread):
             stamper = self.stamper
             pulse = None
             if stamper is not None:
-                pulse = stamper(frame_ns)       # None: GPS clock not anchored yet (Pi clock)
+                # the driver's CLOCK_MONOTONIC stamp where the backend has it: no Pi-clock round trip
+                pulse = stamper(frame_ns, getattr(buf, "mono_ns", None))   # None: not anchored yet
                 if (stamper is last_stamper and last_pulse is not None and pulse is not None
                         and stamper.settled):   # not while the rate changes
                     gap = pulse - last_pulse

@@ -140,10 +140,11 @@ def format_name(img_type, color, bayer):
 class Buffer:
     """A filled buffer; hand it back with Stream.push_buffer()."""
 
-    def __init__(self, stream, index, status, frame_id, timestamp_ns):
+    def __init__(self, stream, index, status, frame_id, timestamp_ns, mono_ns=None):
         self.stream, self.index = stream, index
         self.status, self.frame_id = status, frame_id
         self.timestamp_ns = timestamp_ns
+        self.mono_ns = mono_ns          # CLOCK_MONOTONIC on arrival (the GPS stamper's time)
 
     def get_system_timestamp(self):
         """UTC (ns, Pi clock) when the frame had arrived over USB."""
@@ -183,7 +184,7 @@ class Stream:
         self.buffers = [np.empty(self.payload, np.uint8) for _ in range(n)]
         self.pointers = [b.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte)) for b in self.buffers]
         self.idle = collections.deque(range(n))
-        self.ready = collections.deque()          # (index, utc_ns, frame_id) for the grabber
+        self.ready = collections.deque()          # (index, utc_ns, frame_id, mono_ns) for the grabber
         self.cond = threading.Condition()
         self.streaming = self.closed = False
         self.completed = self.failed = self.underruns = 0
@@ -214,7 +215,8 @@ class Stream:
                 time.sleep(0.001)
                 continue
             code = self.lib.ASIGetVideoData(self.cam_id, self.pointers[index], self.payload, 200)
-            utc_ns = time.time_ns()
+            mono_ns = time.monotonic_ns()
+            utc_ns = mono_ns + time.clock_gettime_ns(time.CLOCK_REALTIME) - time.monotonic_ns()
             if code:
                 with self.cond:
                     self.idle.appendleft(index)
@@ -225,7 +227,7 @@ class Stream:
             self.completed += 1
             frame_id = self.completed - 1 + self.dropped() - self.dropped_base
             with self.cond:
-                self.ready.append((index, utc_ns, frame_id))
+                self.ready.append((index, utc_ns, frame_id, mono_ns))
                 self.cond.notify()
 
     def stop(self):
@@ -237,7 +239,7 @@ class Stream:
         self.reader = None
         self.lib.ASIStopVideoCapture(self.cam_id)
         with self.cond:                 # frames not taken: back to the free ones
-            self.idle.extend(i for i, _, _ in self.ready)
+            self.idle.extend(i for i, *_ in self.ready)
             self.ready.clear()
 
     def push_buffer(self, buf):
@@ -251,8 +253,8 @@ class Stream:
                 self.cond.wait(timeout_us / 1e6)
             if not self.ready:
                 return None
-            index, utc_ns, frame_id = self.ready.popleft()
-        return Buffer(self, index, SUCCESS, frame_id, utc_ns)
+            index, utc_ns, frame_id, mono_ns = self.ready.popleft()
+        return Buffer(self, index, SUCCESS, frame_id, utc_ns, mono_ns)
 
     def get_statistics(self):
         return self.completed, self.failed, self.underruns

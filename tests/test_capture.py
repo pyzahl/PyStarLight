@@ -884,3 +884,34 @@ def test_recover_sets_manual_exposure_and_gain():
     s._refresh = lambda: None
     assert s.recover()
     assert not cam.auto and cam.exp == 63667.0 and cam.gain == 19.3 and cam.log == ["free"]
+
+
+def test_stamper_takes_the_drivers_monotonic_time(monkeypatch):
+    """A step of the Pi clock between the backend's conversion (monotonic -> Pi clock) and the
+    stamper's way back misplaced a frame by the step (camera test clock, 2026-12-24: one-frame
+    slips at 54 fps); with the driver's CLOCK_MONOTONIC stamp the frame lands on its pulse."""
+    _, clock, _ = anchored_stamper(monkeypatch, pi_error_ns=0)
+    st = PulseStamper(54, LAG, clock)
+    pulse = S0 + 10 * 10**9 + 7 * 10**9 // 54          # a 54 Hz pulse, on the UTC grid
+    mono = pulse - TRUE_OFF + LAG
+    frame_ns = mono + TRUE_OFF                          # converted with the Pi clock before the step
+    monkeypatch.setattr(timing, "pi_minus_mono_ns", lambda: TRUE_OFF + 26_500_000)   # stepped
+    assert abs(st(frame_ns) - pulse) > 15_000_000       # the old way: a whole period off
+    assert abs(st(frame_ns, mono) - pulse) <= 1         # the driver's stamp: right
+
+
+def test_gps_clock_does_not_learn_a_single_outlier(monkeypatch):
+    _, clock, _ = anchored_stamper(monkeypatch, pi_error_ns=0)
+    period = 10**9 // 54
+    for k in range(5):                                  # good frames, 1 s apart
+        mono = S0 + (20 + k) * 10**9 - TRUE_OFF
+        clock.observe(mono + LAG, S0 + (20 + k) * 10**9 + LAG)
+    n = len(clock.samples)
+    mono = S0 + 30 * 10**9 - TRUE_OFF
+    clock.observe(mono + LAG, S0 + 30 * 10**9 + LAG + period)   # taken for the next pulse
+    assert len(clock.samples) == n and clock.rejected == 1
+    assert abs(clock.utc(mono) - (S0 + 30 * 10**9)) < 100_000
+    for k in range(1, GpsClock.OUTLIER_RUN):           # but a real move is followed after a few
+        m = S0 + (30 + k) * 10**9 - TRUE_OFF
+        clock.observe(m + LAG, S0 + (30 + k) * 10**9 + LAG + period)
+    assert len(clock.samples) == n + 1

@@ -7,6 +7,7 @@ GPS, from the Pi's clock (NTP).
 """
 import collections
 import dataclasses
+import os
 import re
 import threading
 import time
@@ -221,6 +222,11 @@ def exposure_start(frame_ns, pulse_ns, exposure_us, delay_us, is_veye, period_ns
     return int(pulse_ns + sensor.trigger_offset_ns)
 
 
+# PYSTARLIGHT_TIMING_DEBUG=1: print the anchoring and, after each stamper start / rate change, how far
+# the first frames' estimated pulse lies from the pulse taken (the margin is half a pulse period)
+TIMING_DEBUG = bool(os.environ.get("PYSTARLIGHT_TIMING_DEBUG"))
+
+
 def pi_minus_mono_ns():
     """Pi clock (CLOCK_REALTIME, NTP) minus CLOCK_MONOTONIC, now."""
     return time.clock_gettime_ns(time.CLOCK_REALTIME) - time.monotonic_ns()
@@ -269,6 +275,8 @@ class GpsClock:
     """
     MAX_BURST_LAG_NS = 500_000_000
     AGREE_NS = 20_000_000
+    OUTLIER_NS = 2_000_000          # a frame this far off the fitted line is not learned ...
+    OUTLIER_RUN = 5                 # ... unless this many in a row agree (the clock really moved)
     N_ANCHOR = 3
     SAMPLE_NS = 500_000_000         # at most one offset sample per 0.5 s
     FIT_SPAN_NS = 30_000_000_000    # fit a drift only over at least 30 s of samples
@@ -291,6 +299,8 @@ class GpsClock:
             self.burst_lag_ns = None    # last burst start after its epoch (diagnostic)
             self.tp = None              # (UTC ns of a pulse from TIM-TP, mono ns received)
             self.bad = 0                # bursts in a row that disagree with the clock
+            self.rejected = 0           # frames not learned (off the fitted line, observe)
+            self.reject_run = 0
             self.suspect = False
             self.message = "waiting for GPS UTC and 1 Hz pulses"
 
@@ -372,6 +382,9 @@ class GpsClock:
                             f"{(offsets[-1] - offsets[0]) / 1e6:.0f} ms; still trying")
             return
         self.base = offsets[len(offsets) // 2]
+        if TIMING_DEBUG:
+            print(f"[timing] anchored: offsets spread {(offsets[-1] - offsets[0]) / 1e3:.0f} us, "
+                  f"burst lag {(last[-1][2] - last[-1][1]) / 1e6:.1f} ms", flush=True)
         self.samples.clear()
         for second, p, _ in last:
             self.samples.append((p, float(second - p - self.base)))
@@ -387,7 +400,18 @@ class GpsClock:
                 return
             if self.samples and mono_ns - self.samples[-1][0] < self.SAMPLE_NS:
                 return
-            self.samples.append((mono_ns, float(utc_ns - mono_ns - self.base)))
+            y = float(utc_ns - mono_ns - self.base)
+            if len(self.samples) >= 3:
+                off = y - (self.c0 + self.drift * (mono_ns - self.t0))
+                if abs(off) > self.OUTLIER_NS and self.reject_run + 1 < self.OUTLIER_RUN:
+                    self.rejected += 1
+                    self.reject_run += 1
+                    if TIMING_DEBUG:
+                        print(f"[timing] frame off the clock's line by {off / 1e6:+.3f} ms: not learned",
+                              flush=True)
+                    return
+            self.reject_run = 0
+            self.samples.append((mono_ns, y))
             self._fit()
 
     def _fit(self):
@@ -448,6 +472,7 @@ class PulseStamper:
         self.off_grid = 0                   # frames far from every pulse (not used to learn)
         self.grid_moved = 0                 # TIM-TP pulses off the grid (not whole-Hz rates)
         self.origins = {}                   # not whole-Hz rate -> UTC ns of one of its pulses
+        self.debug_left = 30 if TIMING_DEBUG else 0     # frames to report (est - pulse)
         self.since_ns = time.monotonic_ns() # mono: TIM-TP after this is about the newest rate
 
     @property
@@ -516,12 +541,16 @@ class PulseStamper:
                 best = p
         return best
 
-    def __call__(self, frame_ns):
-        """frame_ns: frame start, Pi clock (as the camera backends give it). Returns the UTC
-        (ns) of its pulse, or None (GPS clock not anchored yet, or grid not known yet)."""
-        mono = frame_ns - pi_minus_mono_ns()
+    def __call__(self, frame_ns, mono_ns=None):
+        """frame_ns: frame start, Pi clock (as the camera backends give it); mono_ns: the same
+        moment on CLOCK_MONOTONIC when the backend has it (the driver's stamp): taken as it is,
+        so a step of the Pi clock cannot misplace the frame. Returns the UTC (ns) of its pulse,
+        or None (GPS clock not anchored yet, or grid not known yet)."""
+        mono = mono_ns if mono_ns is not None else frame_ns - pi_minus_mono_ns()
         if self.pending and self.cut_ns is not None and mono - self.lag_ns > self.cut_ns:
             self.rates, self.cut_ns, self.pending = self.rates[-1:], None, False
+            if TIMING_DEBUG:
+                self.debug_left = 30
         self._follow_timepulse()
         clock = self.clock
         if clock is None:
@@ -537,6 +566,11 @@ class PulseStamper:
         est = t - self.lag_ns
         pulse = self._nearest(est)
         self.last_lag_ns = t - pulse
+        if self.debug_left > 0:
+            self.debug_left -= 1
+            print(f"[timing] {float(self.rate):g} Hz: est - pulse {(est - pulse) / 1e6:+.3f} ms "
+                  f"(margin {(self.period_ns / 2 - abs(est - pulse)) / 1e6:.2f} ms), lag "
+                  f"{self.lag_ns / 1e6:.3f} ms{' pending' if self.pending else ''}", flush=True)
         if abs(est - pulse) < 1e9 / float(max(self.rates)) / 4:
             if clock is not None:
                 clock.observe(mono, pulse + self.lag_ns)

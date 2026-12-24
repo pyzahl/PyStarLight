@@ -7,9 +7,9 @@ Status 2026-12-22: **firmware V0.0** runs on the owner's ESP32 with both SK9822 
 `firmware/testclock_esp32/secrets.h` (git-ignored; template `secrets_example.h`: WIFI_SSID, WIFI_PASS,
 optional NTP_SERVER; HOME_SSID / HOME_PASS taken too) the io task (core 0) connects at boot while the
 face task waits paused (one all-off frame, then NO SPI traffic: LEDs dark, strips' clocks quiet), takes
-one SNTP time (a few ms; then the router as a second server), and on success restarts the ESP32: the
-system time runs on through esp_restart, an RTC_NOINIT flag says it is valid, so the clock then runs in a
-boot where WiFi never starts (owner: WiFi only for the clock setting, then all off). Serial `N` repeats
+one SNTP time (a few ms; then the router as a second server), then WiFi off + esp_wifi_deinit (owner:
+WiFi only for the clock setting, then all off). A restart after the sync (tried 2026-12-24) kept the
+system time but lost the boot: the clock ran 251 ms late (camera test 2): removed. Serial `N` repeats
 it; skipped under GPS lock. On failure it says why (status, scan: is the network seen at 2.4 GHz).
 Status line: time source (boot / serial / ntp / gps) and CPU MHz. WiFi build: 78 % of flash.
 Works on the owner's network (2026-12-24, -80 dBm). Lessons on the way:
@@ -313,3 +313,108 @@ switch delays), per-LED gain + offset, clock offset + drift + exposure fitted.
   reads exactly 0.5 for exposures of whole ms. Next tests: an all-on clip (`A`) per setting for the LED
   gains, a frame rate that is not a divisor (e.g. 47 fps or free run), exposures not whole ms
   (e.g. 0.37, 2.3 ms), no clipping, and the clock set (NTP / GPS) to compare absolute times.
+
+## Camera test 2 (2026-12-24 05:59 / 06:03 UTC, Data/FlashTest_CLOCK, read-only)
+
+Same camera, re-aligned and focused (spots ~15 px; the slow strip slightly crooked, +-8 px), exposure set
+0.01 ms, recorded 26 us (the IMX265's minimum), 20 dB, 50 fps, 1027 + 250 frames. Clock NTP-set (with
+the restart). Colours: seconds red (~0.3 of REF on the mono sensor), minutes green, hours blue.
+- Full decode per frame (Gray H:M:S + 4 Johnson decades, 0.1 ms steps): clock - camera -251.4 ms in all
+  918 clean frames (spread = the 0.1 ms resolution); 4 min later -252.4 ms (crystal, ~ -4.6 ppm).
+  The 251 ms: the NTP restart lost the boot (fixed: no restart). The camera's GPS stamps are fine.
+- Direct method (scripts clk2/edges.py, scratch): frames with exactly one 0.1 ms LED partly lit (131 / 46),
+  share from the LED's own on / off levels -> the step boundary inside the 26 us exposure; clock time of
+  the boundary from the decoded state + the LED's switch delay. Per-frame offset scatter around a line:
+  4.5 us rms (20 s) / 6.7 us (5 s) with T = 26 us: camera trigger + clock + LED together.
+- All events were LEDs turning OFF (50 fps froze the 0.1 ms decade in states 6-8): T cannot be separated
+  from the offset; needs rising events: a frame rate that is not a divisor of 10 ms.
+- The forward-model fit (test 1's model.py) fails at 26 us: shares are 0/1 almost everywhere (flat cost).
+
+## Camera test 3 (2026-12-24 06:21-06:22 UTC, 54 fps, 26 us, Data/FlashTest_CLOCK)
+
+54 fps (18.5185 ms, not a divisor of 10 ms): rising and falling 0.1 ms LEDs both seen. Results:
+- 06:22:19 and 06:22:39: clock - camera -257.59 / -257.68 ms (consistent with test 2 + -4.5 ppm), drift
+  -4.3 / -4.4 ppm, exposure from rising = falling 25.75 / 26.75 us (recorded 26: the camera's exposure is
+  right), per-frame scatter 3.3 us rms (camera trigger + clock + LEDs together).
+- 06:21:00 (started exactly on the second): -275.74 ms = 18.5 ms off = ONE FRAME at 54 fps; uniform
+  over the recording; exposure fit inconsistent. The camera's stamps are computed, not measured
+  (TRIGGER 'GPS timepulse 54 fps', stamp = second + 2 ms + k x 18.5185 ms): capture/timing.py
+  PulseStamper rounds (arrival UTC - lag guess 'frame period + ~3 ms') to the pulse grid, right only
+  within half a period (9.3 ms at 54 fps), and clock.observe() learns from the assignment, so one wrong
+  match stays for the recording. Trigger of the slip not found yet (start on the second? a rate change
+  50 -> 54 just before? the lag guess?). OPEN, important for occultation timing: the test clock is the
+  way to catch it; check the camera's lag at each rate and add a check (e.g. the slip-free 1 Hz anchor).
+
+## Camera test 4 (2026-12-24 06:47-06:59 UTC, run from here over SSH: percy@raspberrypi.local)
+
+Clock: no-restart firmware + `Q` (exact time query): PC - clock +41.6 ms after one NTP sync (the ESP's SNTP
+has no delay compensation; each boot's sync lands differently: compare offsets only within one clock boot).
+Pi: ~/clocktest/run.sh RATE LEAD DUR TAG (fresh `pystarlight camera --trigger gps --gps-rate 54
+--exposure 0.026 --gain 20 --roi 24,492,1976,396 --record-dir ~/clocktest --record-start <now+LEAD>`,
+QT_QPA_PLATFORM=offscreen, SIGINT after). Analysis here: scratch clk3/one.py (LED fluxes, decode.py,
+edges.py with a robust line: one misread event at a decade rollover per recording had faked "jitter").
+- 5 fresh starts (each a 1 -> 54 Hz change + the re-anchoring 20 s before a timed start): clock - camera
+  -21.261, -22.908, -23.388, -23.870, -24.352 ms = one line at -4.4 ppm (to ~10 us): NO slip.
+  Exposure 23.75-27.0 us (recorded 26), per-frame scatter 3.3 us rms.
+- Re-analysed test 3: 06:21:00 is one frame off (-18.51 ms vs 06:22:19 after drift, exact to 10 us);
+  it was the first recording after the owner switched 50 -> 54 fps INSIDE the running GUI (stamper and
+  GpsClock carried over the change). Not reproduced from the command line. Next: in-app rate changes.
+- Code facts: GpsClock learns pulse times only from frames (frame start - lag) and its docstring says the
+  bursts catch a wrong second, "not single-pulse slips"; VEYE frame times are V4L2 driver timestamps.
+
+## Camera test 5 (2026-12-24 07:09-07:12 UTC, owner's GUI, same clock boot as test 4)
+
+ROI 8,560,2032x320. 50 next-min / 54 after the change next-min (the 06:21 slip case) / 54 now / 50 / 54 now
+/ 54 next-min: clock - camera -27.1 (50 fps, 0.1 ms read), -27.299, -27.419, -27.6 (50), -27.680,
+-27.831 ms: all on the -4.4 ppm line of test 4 -> NO slip. Exposure 26.0-27.75 us, scatter 3.2-3.35 us.
+Together with test 4: 11 recordings, 0 slips; the single slip (06:21:00, test 3) is not reproduced: rare,
+cause still open. Ideas: a slip check in the capture (TIM-TP arrival vs the clock's pulse grid can resolve
+half a period at 54 Hz?; or the 1 Hz bursts with a tighter tolerance), and the test clock as a routine
+check. The Pi desktop can be grabbed over SSH: XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0
+grim -s 0.5 /tmp/pi_screen.png.
+
+## Overnight test (started 2026-12-24 07:23 UTC, until 12:00 UTC, on the Pi, detached)
+
+~/clocktest/ana/night.py (+ leds.py, model.py, decode.py, edges.py; a copy of the scratch scripts): loop of
+fresh `pystarlight camera` starts (GPS trigger, rate 54 x7 / 50 x2 / 30 x1, record start 20-150 s after the
+start, 10 s), analysis on the Pi (~9 s), one line in ~/clocktest/night.csv (offset_ms = edges fit,
+decode_ms = 0.1 ms readout, pred_ms / jump_ms = against the running line of the good ones), recording
+deleted unless suspect (|jump| > 1 ms, no analysis, or scatter > 15 us at 54 fps -> ~/clocktest/keep/).
+App output: ~/clocktest/night_app.log; progress: ~/clocktest/night.out. Stop early: touch ~/clocktest/STOP.
+It waits while another camera app runs (its pgrep also matches an ssh command line containing
+'pystarlight camera': harmless, it retries every 60 s). First result 07:25:06 (50 fps): -31.4 ms vs
+-31.3 predicted from test 4/5: alignment and clock boot OK. Morning: read night.csv, look at keep/.
+
+### Overnight result (2026-12-24 07:23-12:02 UTC): 135 recordings, 4 stamp slips
+
+- Slips (jump vs the running line): 08:08:19 30 fps +33.32 ms (1 frame), 08:25:55 54 fps +18.55 (1),
+  10:43:49 54 fps +18.53 (1), 11:17:35 50 fps +39.98 (2 frames). Rate: 2/94 at 54, 1/28 at 50, 1/13 at 30.
+- All other recordings: 124 on the line within 32 us rms (max 111 us, temperature drift); 54 fps scatter
+  3.31 us (max 3.45), exposure 26.25 us (25.0-28.0), drift within recordings -4.44 ppm.
+- 4 more kept (09:16:46, 09:22:46, 09:40:46, 10:31:54, 54 fps) are NOT slips (0.1 ms decode on the line);
+  the edges fit failed there (exposure -119 us): an analysis bug still to find (files in ~/clocktest/keep).
+- CAUSE (strong): the app steps the Pi's system clock from GPS UTC (sysclock, "not while recording", but
+  during anchoring): runs without a step 81 clean / 0 slips; with exactly one step (+20.7..+37.0 ms)
+  39 clean / 4 slips; with two steps 11 clean. Slips all positive (stamps one frame early), as the steps.
+  Wall-clock time enters the timing path only by a round trip: veye_mvcam.py:343 driver CLOCK_MONOTONIC ->
+  utc_ns via REALTIME at dequeue, timing.py:522 PulseStamper back via pi_minus_mono_ns(). A step between
+  the two (ms with GIL contention) misplaces a frame by the step; GpsClock.observe learns it while freshly
+  anchored (few samples) and the wrong pulse stays for the recording.
+- FIX (not done yet): pass the driver's monotonic time to the stamper (no REALTIME round trip; all
+  backends), and/or no system-clock step while GPS stamping is active / within N s before a recording, and
+  outlier rejection in GpsClock.observe. Then rerun the night test (same script) to confirm 0 slips.
+
+## Fix + test series 2 (2026-12-24 16:37-20:30 UTC)
+
+Fix (here, uncommitted; copied into the Pi's ~/PyStarLight as uncommitted changes): backends carry the
+driver's CLOCK_MONOTONIC stamp (veye_mvcam / v4l2_cam Buffer.mono_ns; asi_cam: monotonic on arrival, through
+its ready queue), acquisition passes it, PulseStamper(frame_ns, mono_ns) uses it (no Pi-clock round trip;
+Aravis still converts); GpsClock.observe rejects a sample > OUTLIER_NS (2 ms) off the fit unless OUTLIER_RUN
+(5) in a row; PYSTARLIGHT_TIMING_DEBUG=1 prints the anchoring (offset spread, burst lag) and the first 30
+frames' est - pulse + margin after each stamper start / rate change. Tests: test_capture.py
+test_stamper_takes_the_drivers_monotonic_time, test_gps_clock_does_not_learn_a_single_outlier.
+Margins seen (debug): burst lag 95.8 ms (window 500 ms, camera lag 1.03 ms: second label safe), anchoring
+offsets spread 11 us (tolerance 20 ms), 54 Hz est - pulse +2..+16 us = margin 9.25 ms of 9.26 (one frame
+0.8 ms): the phase is never tight -> slips were a disturbance (the steps), not a thin margin.
+Series 2: night.py --csv ~/clocktest/night2.csv --keep ~/clocktest/keep2 --lead 20,90 --end 20:30
+(debug on). Expect 0 slips (night 1 rate: ~3 %, i.e. 3-5 in ~130 runs).

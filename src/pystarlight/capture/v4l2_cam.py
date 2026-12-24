@@ -192,8 +192,8 @@ def find_cameras():
 class Buffer(vm.Buffer):
     """A dequeued buffer; get_data() gives the region's luminance (uint8 or uint16)."""
 
-    def __init__(self, stream, index, status, frame_id, timestamp_ns, bytesused):
-        super().__init__(stream, index, status, frame_id, timestamp_ns)
+    def __init__(self, stream, index, status, frame_id, timestamp_ns, bytesused, mono_ns=None):
+        super().__init__(stream, index, status, frame_id, timestamp_ns, mono_ns)
         self.bytesused = bytesused
 
     def get_image_width(self):
@@ -274,8 +274,9 @@ class Stream(vm.Stream):
             mono_ns = b.tv_sec * 1_000_000_000 + b.tv_usec * 1000
             utc_ns = mono_ns + time.clock_gettime_ns(time.CLOCK_REALTIME) - time.monotonic_ns()
         else:                           # unknown clock: when we got it
-            utc_ns = time.time_ns()
-        return Buffer(self, b.index, status, frame_id, utc_ns, b.bytesused)
+            mono_ns = time.monotonic_ns()
+            utc_ns = mono_ns + time.clock_gettime_ns(time.CLOCK_REALTIME) - time.monotonic_ns()
+        return Buffer(self, b.index, status, frame_id, utc_ns, b.bytesused, mono_ns)
 
 
 def get_fps(fd):
