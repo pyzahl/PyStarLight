@@ -5,8 +5,8 @@
 //                      at the data input), a dark gap, REF (always on) at the far end.
 //   SLOW strip (HSPI), 22 LEDs: time of day in cyclic Gray code, seconds 6, minutes 6, hours 6 bits
 //                      (LSB first, seconds at the data input; or one 17-bit Gray of the second of the
-//                      day), a dark gap between the fields, then ON (REF, always on) and FIX (GPS fix +
-//                      PPS lock). LEDs left over on a strip (FAST_LEDS / SLOW_LEDS) are sent dark.
+//                      day), a colon LED (SEP, magenta, on .0-.5 s) between the fields, then ON (REF) and FIX (GPS fix +
+//                      PPS lock): both on with a fix, without one they alternate (ON .0-.5 s, FIX .5-1 s). LEDs left over on a strip (FAST_LEDS / SLOW_LEDS) are sent dark.
 // All LEDs are only fully on or off (one colour channel at 255, no PWM levels).
 //
 // Time: demo mode (no GPS): free running on the ESP32 crystal, set over USB serial (115200 baud):
@@ -94,6 +94,7 @@ That only changes how bright the LEDs look, not the timing.
 #define HOUR_COLOR      COL_B      // Gray hours
 #define SLOW_REF_COLOR  (COL_R | COL_B)   // slow strip ON (REF): magenta, as the fast REF
 #define FIX_COLOR       (COL_R | COL_G)   // GPS fix + PPS lock: yellow
+#define SEP_COLOR       (COL_R | COL_B)   // the colons between hours, minutes, seconds: magenta
 #define FAST_SCLK       18         // VSPI IOMUX pins
 #define FAST_MOSI       23
 #define SLOW_SCLK       14         // HSPI IOMUX pins
@@ -105,7 +106,9 @@ That only changes how bright the LEDs look, not the timing.
 #define FAST_LEDS       22         // LEDs on the fast strip (layout padded with dark LEDs to this)
 #define SLOW_LEDS       22         // LEDs on the slow strip
 #define FAST_GAP        0          // dark LEDs between the fast decades (3 gaps)
-#define SLOW_GAP        1          // dark LEDs between the slow Gray fields (2 gaps: S _ M _ H)
+#define SLOW_SEP        1          // 1: a colon LED between the slow Gray fields (S : M : H), 0: dark gap
+#define SEP_BLINK       1          // 1: colons on from each full second to the half second (as MARK_PIN),
+                                   //    the slow strip then also written at .5 s; 0: always on
 #define FAST_DECADES    4          // 0.1 ms, 1 ms, 10 ms, 100 ms
 #define SLOW_DAY_GRAY   0          // 1: 17-bit Gray of the second of the day; 0: S, M, H fields, 6 bits each
 #define FAST_REF        1          // 1: dark gap + REF LED at the fast strip's far end (LEDs 21, 22)
@@ -134,7 +137,8 @@ static void pad(Strip &s, int leds) {
 
 static uint8_t fast_colors[] = FAST_COLORS;
 static uint8_t fast_ref_color = FAST_REF_COLOR, sec_color = SEC_COLOR, min_color = MIN_COLOR,
-               hour_color = HOUR_COLOR, slow_ref_color = SLOW_REF_COLOR, fix_color = FIX_COLOR;
+               hour_color = HOUR_COLOR, slow_ref_color = SLOW_REF_COLOR, fix_color = FIX_COLOR,
+               sep_color = SEP_COLOR;
 
 static void apply_colors() {                         // slot colours from the settings (byte writes)
   for (int i = 0; i < fast.n; i++) {
@@ -143,7 +147,7 @@ static void apply_colors() {                         // slot colours from the se
   }
   for (int i = 0; i < slow.n; i++) {
     const Slot &q = slow.slot[i];
-    slow.col[i] = q.kind == K_REF ? slow_ref_color : q.kind == K_FIX ? fix_color
+    slow.col[i] = q.kind == K_REF ? slow_ref_color : q.kind == K_FIX ? fix_color : q.kind == K_SEP ? sep_color
                 : q.kind == K_GM ? min_color : q.kind == K_GH ? hour_color : sec_color;
   }
 }
@@ -164,12 +168,12 @@ static void build_layout() {
   for (int b = 0; b < 17; b++) add(slow, K_GDAY, b, 0, 0);
 #else
   for (int b = 0; b < 6; b++) add(slow, K_GS, b, 0, 0);
-  gap(slow, SLOW_GAP);
+  if (SLOW_SEP) add(slow, K_SEP, 0, 0, 252); else gap(slow, 1);
   for (int b = 0; b < 6; b++) add(slow, K_GM, b, 0, 1);
-  gap(slow, SLOW_GAP);
+  if (SLOW_SEP) add(slow, K_SEP, 0, 0, 252); else gap(slow, 1);
   for (int b = 0; b < 6; b++) add(slow, K_GH, b, 0, 2);
 #endif
-  add(slow, K_REF, 0, 0, 254);
+  add(slow, K_REF, 1, 0, 254);                       // a = 1: the slow ON, alternates with FIX without a fix
   add(slow, K_FIX, 0, 0, 253);
   pad(slow, SLOW_LEDS);
 }
@@ -191,6 +195,7 @@ static void IRAM_ATTR face(Strip &s, int64_t t, bool fix, uint8_t md) {
   uint32_t sec = (uint32_t)(tod / 1000000);
   uint32_t gday = gray(sec + 22336);                 // codes 22336 .. 108735 of 2^17: cyclic
   uint32_t gs = gray(sec % 60 + 2), gm = gray(sec / 60 % 60 + 2), gh = gray(sec / 3600 + 20);   // 6 bits: codes 20..43 of 64
+  bool half0 = tod % 1000000 < 500000;              // first half of the second
   int state[7];
   uint32_t u = (uint32_t)(tod % 1000000) / STEP_US;  // steps within the second
   for (int d = 0; d < 7; d++, u /= 10) state[d] = u % 10;
@@ -199,8 +204,9 @@ static void IRAM_ATTR face(Strip &s, int64_t t, bool fix, uint8_t md) {
     bool v = false;
     switch (q.kind) {
       case K_GAP: v = false; break;
-      case K_REF: v = true; break;
-      case K_FIX: v = fix; break;
+      case K_REF: v = q.a == 0 || fix || half0; break;   // slow ON: .0-.5 s without a fix
+      case K_SEP: v = !SEP_BLINK || half0; break;
+      case K_FIX: v = fix || !half0; break;              // no fix: .5-1.0 s, alternating with ON
       case K_JOHN: v = johnson(state[q.a], q.b); break;
       case K_GDAY: v = (gday >> q.a) & 1; break;
       case K_GS: v = (gs >> q.a) & 1; break;
@@ -338,7 +344,8 @@ static void IRAM_ATTR face_task(void *) {
       gen = m.gen;
       next = (to_utc(m, now) / STEP_US + 3) * STEP_US;
     }
-    bool slow_due = resync || mod_day(next) % 1000000 == 0;
+    int64_t sub = mod_day(next) % 1000000;
+    bool slow_due = resync || sub == 0 || sub == 500000;   // .5: colons, ON / FIX blink
     uint8_t md = mode;
     face(fast, next, m.fix, md);                     // built while the last transfer still runs
     pack(fast, k);
@@ -348,7 +355,6 @@ static void IRAM_ATTR face_task(void *) {
     fast_busy = slow_busy = false;
     int64_t target = to_local(m, next) - LEAD_US;
     int64_t t_go;
-    int64_t sub = mod_day(next) % 1000000;
     while ((t_go = esp_timer_get_time()) < target) { }
 #if MARK_PIN >= 0
     if (sub == 0) REG_WRITE(GPIO_OUT_W1TS_REG, 1UL << MARK_PIN);
@@ -484,7 +490,7 @@ static void print_layout(Strip &s) {
                 8e6 * s.bytes / SPI_HZ);
   for (int i = 0; i < s.n; i++) {
     const Slot &q = s.slot[i];
-    const char *k[] = {"gap", "REF", "FIX", "john", "gday", "sec", "min", "hour"};
+    const char *k[] = {"gap", "REF", "FIX", "john", "gday", "sec", "min", "hour", "SEP"};
     if (q.kind == K_JOHN) Serial.printf("  %2d %s %g ms led %d", i, k[q.kind], 0.1 * POW10[q.a], q.b);
     else if (q.kind >= K_GDAY) Serial.printf("  %2d %s bit %d", i, k[q.kind], q.a);
     else Serial.printf("  %2d %s", i, k[q.kind]);
@@ -496,7 +502,7 @@ static void help() {
   Serial.println("T hh:mm:ss[.f]  D yyyy-mm-dd  U unix[.f]  N NTP sync (WiFi)  A all on  O all off  R run  "
                  "G 0..31  L layout  X self test  Q time (us)  ? help");
   Serial.println("C <part> <colour>: part 0..3 = fast decade 0.1/1/10/100 ms, F fast REF, S seconds, "
-                 "M minutes, H hours, T all three, R slow REF, X FIX, * all; colour: r g b (rg = yellow), w");
+                 "M minutes, H hours, T all three, P colons, R slow REF, X FIX, * all; colour: r g b (rg = yellow), w");
 }
 
 // NTP over WiFi (only with secrets.h): one SNTP time sets the clock, then WiFi goes off again so it
@@ -605,9 +611,10 @@ static void set_color(const char *arg) {
   else if (p0 == 'T') sec_color = min_color = hour_color = c;
   else if (p0 == 'R') slow_ref_color = c;
   else if (p0 == 'X') fix_color = c;
+  else if (p0 == 'P') sep_color = c;
   else if (p0 == '*') {
     for (auto &f : fast_colors) f = c;
-    fast_ref_color = sec_color = min_color = hour_color = slow_ref_color = fix_color = c;
+    fast_ref_color = sec_color = min_color = hour_color = slow_ref_color = fix_color = sep_color = c;
   } else { help(); return; }
   apply_colors();
   Serial.printf("colour %s: %s\n", part, color_name(c));

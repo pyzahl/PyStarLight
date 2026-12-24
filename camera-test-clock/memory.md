@@ -69,11 +69,12 @@ the slow Gray groups at the far end. Dark gap LEDs between groups if the LEDs wo
 ### Johnson counter (5 LEDs, states 0..9)
 
 ```
+LED 4..0   (highest left)
 0: ○○○○○   5: ●●●●●
-1: ●○○○○   6: ○●●●●
-2: ●●○○○   7: ○○●●●
-3: ●●●○○   8: ○○○●●
-4: ●●●●○   9: ○○○○●
+1: ○○○○●   6: ●●●●○
+2: ○○○●●   7: ●●●○○
+3: ○○●●●   8: ●●○○○
+4: ○●●●●   9: ●○○○○
 ```
 
 LED i (0..4) is on for states i+1 .. i+5: a 50 % square wave, period 10 steps, each LED shifted one step.
@@ -218,15 +219,19 @@ seconds dot and a green 1-turn-per-second dot with a comet tail, redrawn every 5
 LED 0 = data input end. `FAST_LEDS` / `SLOW_LEDS` 22: LEDs the layout leaves over are sent dark.
 `FAST_GAP` (between decades, 0) / `SLOW_GAP` (between Gray fields, 1) dark LEDs.
 
-| strip | SPI, pins clk / data | LEDs 0..21 |
+| strip | SPI, pins clk / data | LEDs 21..0 (front view as built: LED 0 right, slow strip on top; README.md) |
 |---|---|---|
-| fast | VSPI 18 / 23 | Johnson 0.1 ms (0-4), 1 ms (5-9), 10 ms (10-14), 100 ms (15-19), gap (20), REF (21) |
-| slow | HSPI 14 / 13 | Gray seconds (0-5), gap (6), minutes (7-12), gap (13), hours (14-19), ON = REF (20), FIX (21) |
+| fast | VSPI 18 / 23 | REF (21), gap (20), Johnson 100 ms (19-15), 10 ms (14-10), 1 ms (9-5), 0.1 ms (4-0) |
+| slow | HSPI 14 / 13 | FIX (21), ON = REF (20), Gray hours (19-14), colon (13), minutes (12-7), colon (6), seconds (5-0) |
 
 - Colours (2026-12-24): per part, each lit channel at 255 only (bits COL_R 4 / G 2 / B 1, mixes): `FAST_COLORS`
   per decade, `FAST_REF_COLOR`, `SEC_COLOR` red / `MIN_COLOR` green / `HOUR_COLOR` blue (owner's test),
   `SLOW_REF_COLOR`, `FIX_COLOR`; live: serial `C <part> <colour>` (0..3, F, S, M, H, T, R, X, *; r g b w).
   Extra LEDs in two-channel mixes since 2026-12-24 (owner: tell them apart): both REF / ON magenta, FIX yellow.
+  Since 2026-12-24 evening (owner): slow LEDs 6 / 13 are magenta colons (`K_SEP`, `SLOW_SEP`), blinking .0-.5 s
+  (`SEP_BLINK`); ON / FIX steady with a GPS fix, alternating without (ON .0-.5, FIX .5-1); the slow strip is
+  written at .0 and .5 s. `late max` 2-7 us at one step when the status line prints near mid-second (seen
+  before the change too, 1-2 us): a quiet status mode would remove it.
 - Brightness: `GLOBAL_DEFAULT` 2 since 2026-12-24 (owner; 1 = the lowest lit, 0 off), was 6; SK9822 global = LED current, no PWM, so
   dimming there keeps the timing (a genuine APA102's global is a slow PWM: 31 + filter). `G 0..31` live.
 - Suggested before cutting (2026-12-22, owner has more tape): a **1 s Johnson decade** on the fast strip

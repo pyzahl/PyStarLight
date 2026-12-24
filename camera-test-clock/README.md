@@ -12,35 +12,39 @@ recording's time stamps to get the camera's timing offset, jitter, exposure and 
 
 LED 0 is the data input end of each strip (DI / CI, where the arrows on the tape point away).
 
+The drawing is the clock's front view, as built: slow strip (H:M:S) on top, fast strip below, LED 0 on
+the right. Hours are on the left, seconds on the right, and each Gray field reads MSB first, like a binary number.
+
 ```
-FAST strip (VSPI, CLK GPIO 18, DATA GPIO 23): updated every 0.1 ms
-
- LED  0  1  2  3  4 | 5  6  7  8  9 |10 11 12 13 14 |15 16 17 18 19 | 20  | 21
-     [  0.1 ms     ] [   1 ms      ] [   10 ms     ] [  100 ms     ]  gap   REF
-      Johnson 5      Johnson 5       Johnson 5       Johnson 5       dark   always on
-
 SLOW strip (HSPI, CLK GPIO 14, DATA GPIO 13): updated at each full second
 
- LED  0  1  2  3  4  5 | 6 | 7  8  9 10 11 12 |13 |14 15 16 17 18 19 | 20 | 21
-     [ seconds, Gray  ] gap [ minutes, Gray  ] gap [  hours, Gray    ]  ON   FIX
-      bit 0 .. bit 5        bit 0 .. bit 5         bit 0 .. bit 5      REF   GPS lock
+ LED     21     | 20  |19 18 17 16 15 14 |13 |12 11 10  9  8  7 | 6 | 5  4  3  2  1  0
+        FIX       ON   [  hours, Gray    ]  : [ minutes, Gray  ]  : [ seconds, Gray  ]
+     GPS lock     REF   bit 5 .. bit 0         bit 5 .. bit 0         bit 5 .. bit 0   <- data in
+     (no fix: ON and FIX blink alternately)  colons blink 1 Hz
+
+FAST strip (VSPI, CLK GPIO 18, DATA GPIO 23): updated every 0.1 ms
+
+ LED     21     | 20  |19 18 17 16 15 |14 13 12 11 10 | 9  8  7  6  5 | 4  3  2  1  0
+        REF       gap  [  100 ms     ] [   10 ms     ] [   1 ms      ] [  0.1 ms     ]
+     always on    dark  Johnson 5       Johnson 5       Johnson 5       Johnson 5     <- data in
 ```
 
 | strip | LEDs | block | code | default colour |
 |---|---|---|---|---|
-| fast | 0-4 | 0.1 ms decade | Johnson, states 0-9 | green |
-| fast | 5-9 | 1 ms decade | Johnson | green |
-| fast | 10-14 | 10 ms decade | Johnson | green |
-| fast | 15-19 | 100 ms decade | Johnson | green |
-| fast | 20 | gap | always dark | |
+| slow | 21 | FIX | GPS lock: on; no lock: on from .5 to 1.0 s | **yellow** |
+| slow | 20 | ON (REF) | GPS lock: on; no lock: on from .0 to .5 s | **magenta** |
+| slow | 19-14 | hours 0-23 (UTC) | cyclic 6-bit Gray of h + 20, LSB at LED 14 | blue |
+| slow | 13 | colon | on from .0 to .5 s | **magenta** |
+| slow | 12-7 | minutes 0-59 | cyclic 6-bit Gray of m + 2, LSB at LED 7 | green |
+| slow | 6 | colon | on from .0 to .5 s | **magenta** |
+| slow | 5-0 | seconds 0-59 | cyclic 6-bit Gray of s + 2, LSB at LED 0 | red |
 | fast | 21 | REF | always on | **magenta** |
-| slow | 0-5 | seconds 0-59 | cyclic 6-bit Gray of s + 2, LSB first | red |
-| slow | 6 | gap | always dark | |
-| slow | 7-12 | minutes 0-59 | cyclic 6-bit Gray of m + 2, LSB first | green |
-| slow | 13 | gap | always dark | |
-| slow | 14-19 | hours 0-23 (UTC) | cyclic 6-bit Gray of h + 20, LSB first | blue |
-| slow | 20 | ON (REF) | always on | **magenta** |
-| slow | 21 | FIX | on while GPS-locked | **yellow** |
+| fast | 20 | gap | always dark | |
+| fast | 19-15 | 100 ms decade | Johnson | green |
+| fast | 14-10 | 10 ms decade | Johnson | green |
+| fast | 9-5 | 1 ms decade | Johnson | green |
+| fast | 4-0 | 0.1 ms decade | Johnson, states 0-9 | green |
 
 Colour rule: data LEDs in one pure colour (one channel), extra LEDs in mixes of two channels
 (magenta = R + B, yellow = R + G), so they stand out at a glance. In a mono camera a mixed LED looks about
@@ -48,7 +52,8 @@ twice as bright as a data LED. That does not matter for the analysis: each LED i
 
 `L` on the serial line prints the layout as the firmware built it, LED by LED with colours.
 
-In the owner's setup the camera sees both strips mirrored: physical LED j sits at image position 21 - j.
+The camera image shows whatever the optics make of this view: it may be mirrored or rotated, and the
+analysis has to find the strips and their direction in the image.
 Mount the strips along the sensor rows, so the rolling shutter does not spread one strip in time.
 
 ## Functional blocks
@@ -56,11 +61,11 @@ Mount the strips along the sensor rows, so the rolling shutter does not spread o
 ### Fast strip: four Johnson decades
 
 Each decade is a 5-LED Johnson counter with 10 states. Exactly one LED changes per step, the wrap from 9 to
-0 included. LED i is on in states i+1 to i+5:
+0 included. LED i is on in states i+1 to i+5 (drawn LED 4 ... LED 0, the decade's lowest LED on the right):
 
 ```
-0: ○○○○○   1: ●○○○○   2: ●●○○○   3: ●●●○○   4: ●●●●○
-5: ●●●●●   6: ○●●●●   7: ○○●●●   8: ○○○●●   9: ○○○○●
+0: ○○○○○   1: ○○○○●   2: ○○○●●   3: ○○●●●   4: ○●●●●
+5: ●●●●●   6: ●●●●○   7: ●●●○○   8: ●●○○○   9: ●○○○○
 ```
 
 Decoding: with n LEDs lit, state = n if LED 0 is on, otherwise (10 - n) mod 10.
@@ -77,20 +82,22 @@ second. At a carry (xx:59 to xx+1:00) one LED changes in each field that rolls o
 
 Decoding: value = inverse Gray of the 6 bits, minus the offset (2 for seconds and minutes, 20 for hours).
 
-The slow strip is written only at the full second, about 10 µs after the fast strip starts. That delay is
-fixed and the same every second.
+The slow strip is written at the full second and at the half second, about 10 µs after the fast strip
+starts. That delay is fixed. The Gray fields change only at the full second; at the half second only the
+colons and the ON / FIX blink change.
 
-### Special LEDs (2 per strip)
+### Special LEDs
 
-- **Gap (fast LED 20, slow LEDs 6 and 13)**: always dark, even in all-on mode. They separate the blocks in
-  the image, and fast LED 20 keeps REF apart from the 100 ms decade.
-- **REF (fast LED 21) and ON (slow LED 20)**: always on while the clock runs. Each strip has its own
-  brightness scale per frame (the full-on level) and a mark that shows where the strip lies in the image.
-  Both are dark while the clock waits for NTP at boot (see below).
-- **FIX (slow LED 21)**: on while the clock is locked to the GPS pulse (PPS plus a valid RMC sentence).
-  It goes off 1.5 s after the last PPS. Dark FIX means the time comes from NTP, the serial line or the
-  boot default: good for the 0.1 ms pattern and the exposure, not for absolute UTC. It is updated with the
-  slow strip, once per second.
+- **Gap (fast LED 20)**: always dark, even in all-on mode. It keeps REF apart from the 100 ms decade.
+- **Colons (slow LEDs 6 and 13)**: magenta, H:M:S separators. They blink at 1 Hz: on from each full
+  second to the half second, in step with the GPIO 2 marker.
+- **REF (fast LED 21)**: always on while the clock runs. It gives the fast strip a brightness scale per
+  frame (the full-on level) and marks where the strip lies in the image.
+- **ON (slow LED 20) and FIX (slow LED 21)**: both steady on while the clock is locked to the GPS pulse
+  (PPS plus a valid RMC sentence). Without a lock they blink alternately: ON from .0 to .5 s, FIX from .5
+  to 1.0 s. That means the time comes from NTP, the serial line or the boot default: good for the 0.1 ms
+  pattern and the exposure, not for absolute UTC. The lock counts as lost 1.5 s after the last PPS.
+- All LEDs are dark while the clock waits for NTP at boot (see below).
 
 ## Time sources
 
@@ -116,9 +123,9 @@ The status line, sent once per second over USB, names the source: `boot`, `seria
      averaged with a weight of 0.1).
    - The LED pattern is only resynchronised on the first lock, or when a PPS is more than 50 µs off the
      clock's own prediction. Small corrections never make the face jump.
-   - FIX goes on. Once locked, the source stays `gps`, and the status line adds the rate (ppm) and the last
+   - ON and FIX stop blinking and stay on. Once locked, the source stays `gps`, and the status line adds the rate (ppm) and the last
      PPS residual (µs).
-   - **Holdover**: with no PPS for 1.5 s, FIX goes off, and the clock runs on from the last anchor at the
+   - **Holdover**: with no PPS for 1.5 s, ON and FIX blink alternately again, and the clock runs on from the last anchor at the
      learned rate.
 
 ## Timing details
@@ -132,6 +139,9 @@ The status line, sent once per second over USB, names the source: `boot`, `seria
   read 10-11 µs, and it once read 27-45 µs when the code landed badly in the flash cache.
 - **Marker, GPIO 2** (the on-board LED on most boards): goes high at each full second, at the moment the
   step starts, and low at the half second. Use it as a scope trigger.
+- **Status line and serial traffic**: when the once-per-second status line prints near the middle of the
+  second, one step in that second may start 2-7 µs late (`late max`). Avoid long serial output (`L`)
+  during a timing recording.
 - **Brightness**: `GLOBAL_DEFAULT` 2 out of 31. An SK9822 sets the LED current here (no PWM), so dimming
   does not affect the timing. A genuine APA102 dims by a slow PWM instead: use 31 and a filter.
 - **Exposures**: from about 10 µs up to 1 s. Pick a frame rate that is not a multiple of 100 Hz (for
@@ -145,9 +155,9 @@ The status line, sent once per second over USB, names the source: `boot`, `seria
 | `U <unix>[.f]`, `T hh:mm:ss[.f]`, `D yyyy-mm-dd` | set the time (not under GPS lock) |
 | `N` | NTP sync over WiFi (with `secrets.h`; not under GPS lock) |
 | `Q` | print the clock's UTC at the command, in µs since 1970 (`Q 1798...`) |
-| `R` / `A` / `O` | run the clock face / all LEDs on (gaps stay dark) / all off |
+| `R` / `A` / `O` | run the clock face / all LEDs on (the gap stays dark) / all off |
 | `G 0..31` | global brightness (SK9822 current) |
-| `C <part> <colour>` | colour: part `0`-`3` fast decade, `F` fast REF, `S` / `M` / `H` seconds / minutes / hours, `T` all three, `R` slow ON, `X` FIX, `*` all; colour from `r` `g` `b` (combined, e.g. `rg` = yellow) or `w` |
+| `C <part> <colour>` | colour: part `0`-`3` fast decade, `F` fast REF, `S` / `M` / `H` seconds / minutes / hours, `T` all three, `P` colons, `R` slow ON, `X` FIX, `*` all; colour from `r` `g` `b` (combined, e.g. `rg` = yellow) or `w` |
 | `L` | print the layout |
 | `X` | self test (one LED change per step and per field, all codes distinct) |
 | `?` | help |

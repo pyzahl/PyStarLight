@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include "driver/spi_master.h"
 
-enum Kind : uint8_t { K_GAP, K_REF, K_FIX, K_JOHN, K_GDAY, K_GS, K_GM, K_GH };
+enum Kind : uint8_t { K_GAP, K_REF, K_FIX, K_JOHN, K_GDAY, K_GS, K_GM, K_GH, K_SEP };   // SEP: H:M:S colon, always on
 struct Slot { Kind kind; uint8_t a; uint8_t b; uint8_t group; };  // JOHN: a decade, b led; Gray: a bit
 
 #define MAX_SLOTS 64
