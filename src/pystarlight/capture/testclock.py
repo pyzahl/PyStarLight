@@ -240,6 +240,7 @@ class Levels:
     lit: np.ndarray                     # (2, 22) bool: seen lit in these frames
     cross: np.ndarray = field(default_factory=lambda: np.zeros(2))   # spill from each neighbour
     cal: int = 0                        # calibration frames the on levels came from
+    own: np.ndarray | None = None       # (2, 22) bool: on level seen in the clip's own frames
 
 
 def unmix(f, cross):
@@ -282,16 +283,34 @@ def levels(fluxes):
     fl = np.asarray(fluxes, float)
     c = _spill(fl, _levels(fl))
     u = unmix(fl, c)
-    lv = _levels(u)
-    lv.cross = c
     cal = calibration_frames(u)
-    if len(cal):                    # the clock's all-on window: every LED's own full level, directly
-        on = np.median(u[cal], axis=0)
-        for s in range(2):
-            for j in range(N):
-                if not (s == FAST and j == GAP) and on[s, j] - lv.lo[s, j] > 0:
-                    lv.hi[s, j], lv.lit[s, j] = float(on[s, j]), True
-        lv.cal = len(cal)
+    if not len(cal):
+        lv = _levels(u)
+        lv.cross = c
+        return lv
+    # the clock's all-on window: levels from the other frames (the window and the frames next to it
+    # left out); an LED never fully lit there takes its level in the window, scaled by REF (ON on
+    # the slow strip) outside / inside it: with all LEDs on the strips dim by ~1.5-2 % (supply)
+    near = np.unique(np.clip(np.r_[cal - 1, cal, cal + 1], 0, len(u) - 1))
+    rest = np.setdiff1d(np.arange(len(u)), near)
+    lv = _levels(u[rest] if len(rest) >= 3 else u)
+    lv.cross, lv.cal = c, len(cal)
+    on = np.median(u[cal], axis=0)
+    scale = np.ones(2)
+    if len(rest) >= 3:
+        scale[FAST] = np.median(u[rest, FAST, REF]) / on[FAST, REF]
+        x = u[rest, SLOW, ON]
+        top = x[x > 0.97 * x.max()]
+        scale[SLOW] = np.median(top) / on[SLOW, ON] if len(top) >= 3 else scale[FAST]
+    for s in range(2):
+        for j in range(N):
+            ref = on[s, j] * scale[s]
+            if s == FAST and j == GAP or ref - lv.lo[s, j] <= 0:
+                continue
+            # its own level only if seen fully lit: a constant partial share (commensurate rate)
+            # also looks "steady at its brightest"
+            if not lv.own[s, j] or lv.hi[s, j] - lv.lo[s, j] < 0.95 * (ref - lv.lo[s, j]):
+                lv.hi[s, j], lv.lit[s, j], lv.own[s, j] = float(ref), True, False
     return lv
 
 
@@ -322,6 +341,7 @@ def _levels(fluxes):
     fl = np.asarray(fluxes, float)
     mx, mn = fl.max(axis=0), fl.min(axis=0)
     lo, hi, lit = np.zeros((2, N)), np.zeros((2, N)), np.zeros((2, N), bool)
+    own = np.zeros((2, N), bool)
     for s in range(2):
         # dark: from the LEDs seen off (most of a strip may stay lit through a short recording:
         # minutes and hours bits; their minima are lit levels)
@@ -349,6 +369,7 @@ def _levels(fluxes):
             block_hi = float(np.median(ref)) if ref else strip_hi
             for j in b:
                 ok = lit[s, j] and count[j] >= 3 and on_hi[j] - dark >= 0.6 * (block_hi - dark)
+                own[s, j] = ok
                 hi[s, j] = on_hi[j] if ok else block_hi
                 lit[s, j] = lit[s, j] or ok
                 x, span = fl[:, s, j], hi[s, j] - dark
@@ -357,7 +378,7 @@ def _levels(fluxes):
                 # the clock a LED may show the same partial share in every frame
                 lo[s, j] = float(np.median(x[low])) if mn[s, j] - dark < 0.03 * span and low.sum() >= 3 \
                     else dark
-    return Levels(lo, hi, lit)
+    return Levels(lo, hi, lit, own=own)
 
 
 @dataclass
@@ -516,6 +537,17 @@ def _decode_long(r, lv, stamp, exposure):
             for d in range(d0, 4)}
     bits = {d: [int(x) for x in on[FAST, 5 * d:5 * d + 5]] for d in range(d0, 4)}
     runs = _decade_runs(bits[d0], part[d0], sh[FAST, 5 * d0:5 * d0 + 5])
+    if len(runs) > 1:
+        # up to 5 LEDs switching (T near 5 steps): only the right order gives the same start from
+        # every LED (t_switch - T (1 - s) coming on, - T s going off); keep it when clearly best
+        def spread(run):
+            st = [k * S + delay_us(FAST, 5 * d0 + j) * 1e-6 - (T * (1 - sh[FAST, 5 * d0 + j]) if up
+                                                               else T * sh[FAST, 5 * d0 + j])
+                  for j, k, up in run[1]]
+            return float(np.ptp(st)) if len(st) > 1 else 0.0
+        ranked = sorted(runs, key=spread)
+        if spread(ranked[0]) < 0.3 * S and spread(ranked[1]) > 3 * max(spread(ranked[0]), 0.02 * S):
+            runs = ranked[:1]
     if len(runs) != 1:
         r.why = (f"the {S * 1e3:g} ms decade does not read" if not runs else
                  f"the {S * 1e3:g} ms decade reads {len(runs)} ways")
@@ -533,7 +565,7 @@ def _decode_long(r, lv, stamp, exposure):
         st = None
         if not part[d]:
             st = INV.get(tuple(bits[d]))
-            if st is not None and after:
+            if st is not None and after and carry:         # only where the carry reaches
                 st = (st - 1) % 10
         elif len(part[d]) == 1 and carry:
             j = part[d][0]
@@ -659,14 +691,30 @@ def summarize(fluxes, stamps, exposure):
     lens = np.array([r.length for _, r in ev if r.length is not None])
     if len(lens) >= 3:
         out["frame_length"] = (float(np.median(lens)), float(np.std(lens)), len(lens))
-    if 0 < rising.sum() < len(rising):
-        span, step = max(100e-6, 0.02 * exposure), max(0.25e-6, exposure / 4000)
-        Ts = np.arange(max(step, exposure - span), exposure + span, step)
-        sp = []
-        for T in Ts:
-            _, rr, g = fit(T)
-            sp.append(np.std(rr[g]) if g.sum() >= 3 else np.inf)
-        out["exposure_fit_us"] = float(Ts[int(np.argmin(sp))] * 1e6)
+    # start, drift and exposure length free, over every switching LED of every frame:
+    # t_switch - stamp = start + drift t + T (1 - s) coming on, + T s going off
+    rows, ys = [], []
+    for (kk, r), tk in zip(ev, t):
+        for _, x, up, t_sw in r.edges:
+            rows.append([1.0, tk, (1 - x) if up else x])
+            ys.append(wrap_day(t_sw - stamps[kk]))
+    A, y = np.array(rows), np.array(ys)
+    if len(y) >= 6 and np.ptp(A[:, 2]) > 0.2:
+        y0 = y - exposure * A[:, 2]
+        good = np.abs(y0 - np.median(y0)) < max(1e-3, 0.2 * exposure)
+        for _ in range(4):
+            if good.sum() < 6:
+                break
+            c = np.linalg.lstsq(A[good], y[good], rcond=None)[0]
+            res = y - A @ c
+            mad = 1.4826 * np.median(np.abs(res[good] - np.median(res[good])))
+            good = np.abs(res - np.median(res[good])) < max(20e-6, 5 * mad)
+        if good.sum() >= 6:
+            cov = np.linalg.inv(A[good].T @ A[good]) * np.var(res[good], ddof=3)
+            e = np.sqrt(np.diag(cov))
+            out["free"] = dict(start=float(c[0]), start_err=float(e[0]), length=float(c[2]),
+                               length_err=float(e[2]), drift_ppm=float(c[1] * 1e6),
+                               rms_us=float(np.std(res[good]) * 1e6), edges=int(good.sum()))
     return out
 
 
@@ -689,6 +737,12 @@ def summary_text(sm, exposure=None):
         med, sd, n = sm["frame_length"]
         lines.append(f"exposure of single frames ({n} with 2+ LEDs switching): {med * 1e3:.3f} ms, "
                      f"{sd * 1e6:.0f} µs rms")
-    if "exposure_fit_us" in sm:
-        lines.append(f"exposure that fits best: {sm['exposure_fit_us']:.2f} µs")
+    if "free" in sm:
+        f = sm["free"]
+        lines.append(f"from all {f['edges']} switching LEDs (clock - stamp at the first frame):")
+        lines.append(f"  start {f['start'] * 1e3:+.4f} ms ± {f['start_err'] * 1e6:.1f} µs, "
+                     f"end {(f['start'] + f['length']) * 1e3:+.4f} ms, "
+                     f"centre {(f['start'] + f['length'] / 2) * 1e3:+.4f} ms")
+        lines.append(f"  exposure {f['length'] * 1e3:.4f} ms ± {f['length_err'] * 1e6:.1f} µs"
+                     + (f" (recorded {exposure * 1e3:.4f} ms)" if exposure else ""))
     return "\n".join(lines)

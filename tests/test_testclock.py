@@ -120,7 +120,8 @@ def test_clock_against_stamps():
     sm = tc.summarize(fl, stamps, T)
     assert sm["events"] >= 10 and 0 < sm["rising"] < sm["events"]
     assert abs(sm["offset"] - offset) < 3e-6
-    assert sm["rms_us"] < 3 and abs(sm["exposure_fit_us"] - 26) < 3
+    assert sm["rms_us"] < 3 and abs(sm["free"]["length"] - 26e-6) < 3e-6
+    assert abs(sm["free"]["start"] - offset) < 3e-6
     assert "clock - stamp" in tc.summary_text(sm, T)
 
 
@@ -168,7 +169,7 @@ def test_long_exposure(spill):
     assert abs(lv.cross[tc.FAST] - spill) < 0.004
     sm = tc.summarize(fl, stamps, T)
     assert abs(sm["offset"] - offset) < 100e-6
-    assert 0 < sm["rising"] < sm["events"] and abs(sm["exposure_fit_us"] - 99000) < 1000
+    assert 0 < sm["rising"] < sm["events"] and abs(sm["free"]["length"] - 0.099) < 1e-3
     up = [r.offset for r in reads if r.edge and r.edge[2]]
     down = [r.offset for r in reads if r.edge and not r.edge[2]]
     assert abs(np.mean(up) - np.mean(down)) < 300e-6          # no split by direction

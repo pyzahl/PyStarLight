@@ -522,3 +522,16 @@ exposure ~0.54 ms shorter than the recorded 90.995 ms. Next: 9 fps, 99 ms (phase
   flashed (clock far away), switch not wired yet.
 - Results after (1)-(2): 6 fps length 155.35 ms vs recorded 155.66 (-0.2 %), 473 us rms; 4 fps 198.96 ms,
   1.86 ms rms; 1 fps unreadable until a clip with the window.
+
+### Calibration window live + 54 fps 4.936 ms (23:09) + free fit (2026-12-24 late)
+
+- Firmware with the window flashed 23:00 UTC, switch on GPIO 33 wired and on (`cal on`); timing normal.
+- 23:09 clip, 54 fps, 4.936 ms: 108 calibration frames (:01.02-:03.00 = 2 s x 54). LEDs ~1.5-2 % dimmer in
+  the window (supply sag, varies along the strip): window levels now only for LEDs never fully lit in
+  normal frames (or own level < 95 % of it: constant partial share), scaled by REF (slow: ON) outside /
+  inside. Fixes: up to 5 LEDs switching -> the order whose starts agree (spread); the "carry came early"
+  shift only for decades the carry reaches (frames 0.1 / 0.9 s off before).
+- `summarize` free fit over all edges (start, drift, length; replaces the bounded exposure scan):
+  26 us -> 25.9 / 26.6 us; **4.936 ms -> 4.742 +- 0.008 ms (-3.9 %)**; 98.94 -> 99.40; 155.66 -> 155.25;
+  199.99 -> 199.35 ms. The 4.9 ms setting is clearly shorter than recorded: check what the VEYE driver
+  programs. Summary lines: start / end / centre (clock - stamp at the first frame) and exposure +- err.
