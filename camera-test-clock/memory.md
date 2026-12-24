@@ -426,3 +426,26 @@ offsets spread 11 us (tolerance 20 ms), 54 Hz est - pulse +2..+16 us = margin 9.
 0.8 ms): the phase is never tight -> slips were a disturbance (the steps), not a thin margin.
 Series 2: night.py --csv ~/clocktest/night2.csv --keep ~/clocktest/keep2 --lead 20,90 --end 20:30
 (debug on). Expect 0 slips (night 1 rate: ~3 %, i.e. 3-5 in ~130 runs).
+
+### Series 2 result (2026-12-24 16:38-18:44 UTC, then stopped)
+
+78 recordings with the fixed stamper (driver monotonic time): **0 one-frame slips** (night 1's rate, 4 in
+135, would predict ~2). 75 analysed: camera - clock offset follows the clock crystal (-4.48 ppm) with a
+residual of 0.2 ms rms; scatter 3.3 us median. 2 runs off by ~1-1.5 ms are fits that failed (50 fps: scatter
+0, exposure 0, the commensurate case; one 30 fps run: exposure -44 us, scatter 21 us), not slips; 1 more
+suspect (exposure -120 us, the known edges failure), 2 without events. From 18:45 the runs fail: the clock
+was reflashed and moved (colons, ON / FIX blink), so the series was stopped at 19:14 for the owner's
+re-alignment. Kept recordings on the Pi: `~/clocktest/keep2` 14 GB, `~/clocktest/keep` 6 GB (delete when done).
+Analysis scripts: slow reference = 90th percentile of slow LED 20 (ON blinks without a GPS fix).
+
+### Owner's GPS recording 2026-12-24 19:17:00 UTC (54 fps, 26 us, ROI y 200, 5 s, new face)
+
+`~/PyStarLightData/2026-12-24/FlashTest_CLOCK/..._20261224T191700Z.ravf` (owner's, read only), analysed with
+`~/clocktest/ana/owner.py` (any ROI: background = frame median). 57 events (29 rising / 28 falling):
+exposure 26.75 us (recorded 26), clock - camera **-43.253 ms** (the clock's NTP start), drift -4.68 ppm,
+scatter 3.26 us rms, 0 outliers; decode: all 219 clean frames -43.3 ms. Analysis bug found and fixed in
+both scripts: a Gray bit on in only 1-2 frames (seconds bit 5 at :59) failed the p99 "lit" test, one event
+came out 1 s off, and the plain least-squares start of the robust line was dragged by it (all 56 good
+events "outliers", exposure at the -120 us bound: the earlier unexplained -120 us runs were most likely
+this). Now: per-LED max for lit / levels, robust line starts from the median offset (1 ms gate).
+Test recordings on the Pi deleted at the owner's request (keep, keep2, 2026-12-23: ~22 GB).

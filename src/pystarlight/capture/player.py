@@ -12,6 +12,10 @@ The camera app's "Play last clip" button starts it on the file just recorded.
     of the steps over the whole file (click to jump; red: problems), dropped / duplicated /
     irregular frames (timestamps.timing.check_timing); RAVF also sequence-number gaps,
     exposure, GPS satellites, fix and almanac status per frame.
+  - Test clock (panel "Test clock", key t): reads the LED test clock (camera-test-clock/ in the
+    repo) on each frame: its time against the frame's stamp, to its 0.1 ms step, and with one
+    0.1 ms LED switching in the exposure the exposure start to a few µs; LEDs marked on the
+    image; "All frames": offset, drift, scatter and the exposure that fits (capture.testclock).
   - Stack & plate solve a frame range ([ and ] set it): frames aligned on the stars and
     averaged (capture.stacker), solved (wcs.solve_stack: local astrometry.net or nova),
     brightest stars named; optionally saved as the movie's plate solution for
@@ -19,7 +23,7 @@ The camera app's "Play last clip" button starts it on the file just recorded.
 
 Keys: Space play/pause, Left/Right frame, PgUp/PgDn 10 frames, Home/End, n/b next/previous
 problem, [ / ] stack range from/to here, a auto levels, d/D gamma, s stack & solve,
-c back to the frames, q quit.
+c back to the frames, t test clock, q quit.
 """
 import argparse
 import json
@@ -34,6 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import testclock
 from .cameras import pixel_um
 from .imageview import ImageView
 from .playdata import TICKS_UNIX_EPOCH, frame_time_s, load_analysis, load_timing, ravf_headers  # noqa: F401
@@ -269,6 +274,7 @@ def dropped_path(mime):
 
 class PlayerWindow(QtWidgets.QMainWindow):
     timing_ready = Signal()
+    clock_ready = Signal()
 
     def __init__(self, path=None, focal_mm=None, pixel_um_=None):
         super().__init__()
@@ -293,6 +299,14 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.stack_view = None              # stretched stack while it is shown
         self.stack_seen = -1
         self.timing_ready.connect(self.on_timing_ready)
+        # LED test clock
+        self.clock_layout = None            # testclock.Layout of this file
+        self.clock_levels = None
+        self.clock_reading = None           # testclock.Reading of the frame shown
+        self.clock_thread = None
+        self.clock_gen = 0                  # bumped on open: a late result of another file is dropped
+        self.clock_note = ""
+        self.clock_ready.connect(self.on_clock_ready)
 
         self.view = ImageView()
         self.view.changed.connect(self.redraw)
@@ -336,6 +350,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
         col.addWidget(self.make_frame_box())
         col.addWidget(self.make_display_box())
         col.addWidget(self.make_stack_box())
+        col.addWidget(self.make_clock_box())
         col.addWidget(self.make_file_box())
         col.addStretch(1)
         scroll = QtWidgets.QScrollArea()
@@ -370,7 +385,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
                         ("s", self.on_stack_button), ("a", self.levels.auto_levels),
                         ("d", lambda: self.levels.gamma_spin.setValue(self.levels.gamma - 0.1)),
                         ("Shift+D", lambda: self.levels.gamma_spin.setValue(self.levels.gamma + 0.1)),
-                        ("c", self.show_frames),
+                        ("c", self.show_frames), ("t", self.clock_check.toggle),
                         ("Esc", self.show_frames), ("q", self.close)):
             QShortcut(QtGui.QKeySequence(key), self, fn)
         if path:
@@ -445,6 +460,34 @@ class PlayerWindow(QtWidgets.QMainWindow):
         g.addWidget(self.stack_info, 11, 0, 1, 2)
         return box
 
+    def make_clock_box(self):
+        """The LED test clock (camera-test-clock/): its time on each frame against the stamp."""
+        box = CollapsibleBox("Test clock", False)
+        g = box.grid
+        self.clock_check = QtWidgets.QCheckBox("Decode the LED test clock  (t)")
+        self.clock_check.setToolTip("find the clock's two LED strips in the frames, then read the "
+                                    "clock on each frame shown and compare it with the stamp")
+        self.clock_check.toggled.connect(self.on_clock_check)
+        find_b = QtWidgets.QPushButton("Find LEDs")
+        find_b.setToolTip("find the strips again (after the clock moved)")
+        find_b.clicked.connect(lambda: self.start_clock_job("locate"))
+        self.clock_all_b = QtWidgets.QPushButton("All frames")
+        self.clock_all_b.setToolTip("read every frame: clock - stamp, drift, scatter, exposure")
+        self.clock_all_b.clicked.connect(lambda: self.start_clock_job("all"))
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(find_b)
+        row.addWidget(self.clock_all_b)
+        g.addWidget(self.clock_check, 0, 0, 1, 2)
+        g.addLayout(row, 1, 0, 1, 2)
+        self.C = label_grid(g, [("leds", "LEDs"), ("clock", "Clock"), ("start", "Exp. start"),
+                                ("offset", "Clock - stamp"), ("gps", "Clock GPS"), ("note", "Note")],
+                            start=2)
+        self.clock_text = QtWidgets.QLabel(wordWrap=True)
+        self.clock_text.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
+        self.clock_text.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        g.addWidget(self.clock_text, 8, 0, 1, 2)
+        return box
+
     def make_file_box(self):
         box = CollapsibleBox("File", True)
         g = box.grid
@@ -515,6 +558,12 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.to_spin.setValue(min(n - 1, 15))
         self.solution = None
         self.show_check.setChecked(False)
+        self.clock_gen += 1
+        self.clock_layout = self.clock_levels = self.clock_reading = None
+        self.clock_note = ""
+        self.clock_text.setText("")
+        if self.clock_check.isChecked():
+            self.start_clock_job("locate")
         self.fill_file_info()
         self.preset_optics()
         self.timing_note = "reading time stamps..."
@@ -694,6 +743,154 @@ class PlayerWindow(QtWidgets.QMainWindow):
             F["status"].setText(", ".join(f"{k}: {v}" for k, v in list(d.items())[:12]))
         else:
             F["status"].setText("-")
+        self.show_clock()
+
+    # ---- LED test clock ----
+    def clock_exposure(self, i=None):
+        """Exposure (s) of frame i: the RAVF frame header's, else the recording's."""
+        d = self.info[i] if i is not None and i < len(self.info) else {}
+        if d.get("exposure_ms"):
+            return d["exposure_ms"] * 1e-3
+        meta = getattr(self.mv, "metadata", {}) or {}
+        try:
+            return float(meta.get("INSTRUMENT-SHUTTER") or 0) * 1e-9 or None
+        except (TypeError, ValueError):
+            return None
+
+    def clock_stamp(self, i, frame=None):
+        """Frame i's time stamp as seconds of the day (as recorded: RAVF start of exposure)."""
+        t = self.times[i] if i < len(self.times) else np.nan
+        if not np.isfinite(t) and frame is not None and frame.time:
+            t = frame_time_s(frame.date, frame.time)
+        return float(t % 86400.0) if np.isfinite(t) else None
+
+    def on_clock_check(self, on):
+        if on and self.clock_layout is None and self.mv is not None:
+            self.start_clock_job("locate")
+        self.show_clock()
+        self.redraw()
+
+    def start_clock_job(self, job):
+        if self.mv is None or self.clock_thread is not None:
+            return
+        if not self.clock_check.isChecked():
+            self.clock_check.setChecked(True)          # starts "locate" itself when needed
+            if job == "locate":
+                return
+        if job == "all" and self.clock_layout is None:
+            job = "locate+all"
+        self.clock_thread = threading.Thread(target=self._clock_job, daemon=True,
+                                             args=(job, self.path, self.clock_gen))
+        self.clock_thread.start()
+
+    def _clock_job(self, job, path, gen):
+        from ..movie import open_movie
+        try:
+            with open_movie(path) as mv:
+                n = len(mv)
+                if "locate" in job:
+                    self.clock_note = "finding the LEDs..."
+                    ks = np.unique(np.linspace(0, n - 1, min(n, 40)).astype(int))
+                    frames = [mv.read(int(k)) for k in ks]
+                    stamps = [self.clock_stamp(int(k), f) for k, f in zip(ks, frames)]
+                    lay = testclock.locate([f.image for f in frames],
+                                           None if None in stamps else np.array(stamps))
+                    # each LED's levels from more frames (a Gray bit may be lit in few)
+                    ks = np.unique(np.linspace(0, n - 1, min(n, 400)).astype(int))
+                    fl = []
+                    for c, k in enumerate(ks):
+                        if gen != self.clock_gen:
+                            return
+                        fl.append(lay.flux(mv.read(int(k)).image))
+                        self.clock_note = f"LED levels {c + 1}/{len(ks)}"
+                    if gen != self.clock_gen:
+                        return
+                    self.clock_layout, self.clock_levels = lay, testclock.levels(fl)
+                    self.clock_note = ""
+                if "all" in job and self.clock_layout is not None:
+                    lay, fl, st = self.clock_layout, [], []
+                    for k in range(n):
+                        if gen != self.clock_gen:
+                            return
+                        fr = mv.read(k)
+                        fl.append(lay.flux(fr.image))
+                        st.append(self.clock_stamp(k, fr))
+                        if k % 20 == 0:
+                            self.clock_note = f"reading frames {k}/{n}"
+                    if None in st:
+                        self.clock_note = "frames without time stamps: no comparison"
+                    else:
+                        exp = self.clock_exposure()
+                        sm = testclock.summarize(np.array(fl), np.array(st), exp)
+                        self.clock_note = "All frames:\n" + testclock.summary_text(sm, exp)
+        except Exception as e:
+            if gen == self.clock_gen:
+                self.clock_note = f"test clock: {e}"
+        finally:
+            self.clock_thread = None
+            self.clock_ready.emit()
+
+    def on_clock_ready(self):
+        self.show_clock()
+        self.redraw()
+
+    def show_clock(self):
+        """Read the clock on the frame shown into the panel (and the LED marks)."""
+        C = getattr(self, "C", None)
+        if C is None:
+            return
+        self.clock_reading = None
+        lay, lv = self.clock_layout, self.clock_levels
+        if not self.clock_check.isChecked() or lay is None or self.img is None:
+            for k in C:
+                C[k].setText("-")
+            if lay is not None:
+                C["leds"].setText(lay.note)
+            return
+        i = self.index
+        stamp = self.clock_stamp(i, None)
+        r = self.clock_reading = testclock.decode(lay.flux(self.img), lv, stamp, self.clock_exposure(i))
+        C["leds"].setText(lay.note)
+        if r.valid:
+            C["clock"].setText(testclock.hms(r.tod) + "  (0.1 ms step)")
+            if r.start is not None:
+                j, sh, rising = r.edge
+                C["start"].setText(f"{testclock.hms(r.start, 6)}  (LED {j} {'on' if rising else 'off'}, "
+                                   f"lit {100 * sh:.0f} %)")
+            else:
+                C["start"].setText("within the 0.1 ms step" + ("" if r.edge is None else
+                                                                 " (exposure unknown)"))
+            C["offset"].setText("-" if r.offset is None else
+                                f"{r.offset * 1e3:+.4f} ms" if r.start is not None else
+                                f"{r.offset * 1e3:+.1f} .. {(r.offset + testclock.STEP_S) * 1e3:+.1f} ms")
+        else:
+            C["clock"].setText(r.why)
+            C["start"].setText("-")
+            C["offset"].setText("-")
+        C["gps"].setText(r.lock)
+        C["note"].setText("; ".join(r.notes) or "-")
+
+    def clock_circles(self):
+        """[(x, y, r, text, colour)] of the clock's LEDs on the frame shown: green on, yellow
+        partly lit, grey off; LED 0 and 21 of each strip labelled (S slow, F fast)."""
+        r, lay = self.clock_reading, self.clock_layout
+        if r is None or lay is None or not self.clock_check.isChecked():
+            return []
+        colours = {"on": QtGui.QColor("#00e676"), "part": QtGui.QColor("#ffd600"),
+                   "off": QtGui.QColor("#78909c")}
+        part = {(s, j): sh for s, j, sh in r.partial}
+        out = []
+        for s, name in ((testclock.SLOW, "S"), (testclock.FAST, "F")):
+            for j in range(testclock.N):
+                x, y = lay.xy[s, j]
+                if (s, j) in part:
+                    c, text = colours["part"], f"{100 * part[(s, j)]:.0f}%"
+                else:
+                    c, text = colours["on" if r.on[s, j] else "off"], ""
+                if j in (0, testclock.N - 1) and not text:
+                    text = f"{name}{j}"
+                out.append((float(x), float(y), 0.8 * lay.radius, text, c))
+        return out
 
     # ---- display ----
     def shown_image(self):
@@ -722,6 +919,8 @@ class PlayerWindow(QtWidgets.QMainWindow):
         if img is None:
             return
         self.view.markers = self.target_marker()
+        if img is self.img:                     # frames (the stack's star marks are its own)
+            self.view.circles = self.clock_circles()
         lv = self.levels
         lo, hi = lv.lo, max(lv.hi, lv.lo + 1e-6)
         disp = np.clip((np.asarray(img, np.float32) - lo) * (DISPLAY_STEPS / (hi - lo)),
@@ -885,6 +1084,9 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.view.update()
         if self.timing_note:
             self.D["timing"].setText(self.timing_note)
+        if self.clock_note != self.clock_text.text():
+            self.clock_text.setText(self.clock_note)
+        self.clock_all_b.setEnabled(self.clock_thread is None)
         self.status.setText(os.path.basename(self.path or "") + self.cursor_text())
 
     def cursor_text(self):

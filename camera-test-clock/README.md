@@ -148,6 +148,27 @@ The status line, sent once per second over USB, names the source: `boot`, `seria
   example 54 fps rather than 50). Otherwise every frame sees the same phase and only one switching
   direction.
 
+## Reading the clock in the player
+
+`pystarlight player RECORDING`, panel **Test clock** (key `t`):
+
+- **Finding the LEDs:** the player finds the two strips by itself, in 40 frames spread over the
+  recording (`Find LEDs` repeats this). The strips must lie along the sensor rows, but the ROI and
+  mirroring don't matter.
+- **For each frame shown, it gives:**
+  - the clock's time to its 0.1 ms step;
+  - the exposure start to a few µs, when exactly one 0.1 ms LED switched during the exposure;
+  - clock − stamp;
+  - the clock's GPS state (from ON / FIX).
+- **LED marks on the image:** green on, yellow partly lit (with its share), grey off. LED 0 and 21
+  of each strip are labelled S / F.
+- **Frames without a time:** when a carry (1 ms or more) falls in the exposure, the frame shows
+  no time. So does a code that is not valid.
+- **All frames:** clock − stamp over the file, drift, scatter, and the exposure that fits best
+  (rising and falling edges agree).
+
+The decoder is `src/pystarlight/capture/testclock.py`. Keep its layout in step with the firmware.
+
 ## Serial commands (115200 baud)
 
 | command | does |
