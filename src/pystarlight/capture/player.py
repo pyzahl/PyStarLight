@@ -480,12 +480,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
         g.addWidget(self.clock_check, 0, 0, 1, 2)
         g.addLayout(row, 1, 0, 1, 2)
         self.C = label_grid(g, [("leds", "LEDs"), ("clock", "Clock"), ("start", "Exp. start"),
+                                ("end", "Exp. end"), ("center", "Exp. center"), ("length", "Exposure"),
                                 ("offset", "Clock - stamp"), ("gps", "Clock GPS"), ("note", "Note")],
                             start=2)
         self.clock_text = QtWidgets.QLabel(wordWrap=True)
         self.clock_text.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
         self.clock_text.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        g.addWidget(self.clock_text, 8, 0, 1, 2)
+        g.addWidget(self.clock_text, 11, 0, 1, 2)
         return box
 
     def make_file_box(self):
@@ -855,21 +856,41 @@ class PlayerWindow(QtWidgets.QMainWindow):
         if r.valid:
             C["clock"].setText(testclock.hms(r.tod) + ("  (0.1 ms step)" if not r.edges or
                                                         r.edges[0][0] < 5 else ""))
+            exp = self.clock_exposure(i)
+            length = r.length if r.length is not None else exp
             if r.start is not None:
                 j, sh, rising = r.edge
-                C["start"].setText(f"{testclock.hms(r.start, 6)}  (LED {j} {'on' if rising else 'off'}, "
-                                   f"lit {100 * sh:.0f} %)" if len(r.edges) < 2 else
-                                   f"{testclock.hms(r.start, 6)}  (mean of {len(r.edges)} LEDs)")
+                how = (f"LED {j} {'on' if rising else 'off'}, lit {100 * sh:.0f} %" if len(r.edges) < 2 else
+                       f"{len(r.edges)} LEDs")
+                C["start"].setText(f"{testclock.hms(r.start, 6)}  ({how})")
+                if length:
+                    C["end"].setText(testclock.hms(r.start + length, 6))
+                    C["center"].setText(testclock.hms(r.start + length / 2, 6))
+                else:
+                    C["end"].setText("-")
+                    C["center"].setText("-")
             else:
                 C["start"].setText("within the 0.1 ms step" + ("" if r.edge is None else
                                                                  " (exposure unknown)"))
-            C["offset"].setText("-" if r.offset is None else
-                                f"{r.offset * 1e3:+.4f} ms" if r.start is not None else
-                                f"{r.offset * 1e3:+.1f} .. {(r.offset + testclock.STEP_S) * 1e3:+.1f} ms")
+                C["end"].setText("-")
+                C["center"].setText("-")
+            ltxt = "" if not length else \
+                f"{length * 1e6:.2f} µs" if length < 1e-3 else f"{length * 1e3:.3f} ms"
+            C["length"].setText("-" if not length else
+                                f"{ltxt}  (this frame, {len(r.edges)} LEDs)"
+                                if r.length is not None else f"{ltxt}  (recorded)")
+            if r.offset is None:
+                C["offset"].setText("-")
+            elif r.start is not None:
+                mid = "" if not length or not exp else \
+                    f", center {(r.offset + (length - exp) / 2) * 1e3:+.4f} ms"
+                C["offset"].setText(f"start {r.offset * 1e3:+.4f} ms{mid}")
+            else:
+                C["offset"].setText(f"{r.offset * 1e3:+.1f} .. {(r.offset + testclock.STEP_S) * 1e3:+.1f} ms")
         else:
             C["clock"].setText(r.why)
-            C["start"].setText("-")
-            C["offset"].setText("-")
+            for key in ("start", "end", "center", "length", "offset"):
+                C[key].setText("-")
         C["gps"].setText(r.lock)
         C["note"].setText("; ".join(r.notes) or "-")
 

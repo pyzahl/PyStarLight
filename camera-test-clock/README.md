@@ -157,7 +157,9 @@ The status line, sent once per second over USB, names the source: `boot`, `seria
   mirroring don't matter.
 - **For each frame shown, it gives:**
   - the clock's time to its 0.1 ms step;
-  - the exposure start to a few µs, when exactly one 0.1 ms LED switched during the exposure;
+  - the exposure start, end and centre: to a few µs at short exposures (one 0.1 ms LED switching),
+    to ~0.3 % of the exposure at long ones (the 100 ms decade); with two or more LEDs switching
+    (exposures over 0.1 s) the frame's own exposure length, else the recorded one;
   - clock − stamp;
   - the clock's GPS state (from ON / FIX).
 - **LED marks on the image:** green on, yellow partly lit (with its share), grey off. LED 0 and 21
