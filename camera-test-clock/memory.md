@@ -3,7 +3,22 @@
 Status 2026-12-22: **firmware V0.0** runs on the owner's ESP32 with both SK9822 strips attached and lit
 (demo mode, no GPS yet): two 22-LED strips, see "Two strips" and "Firmware V0.0". Compile + upload:
 `firmware/flash.sh` (`-c` compile only, `-m` serial monitor after, `-p PORT`). The clock starts at
-2026-01-01 on every boot: set it with `U <unix>` until GPS. The analysis tool is not
+2026-01-01 on every boot: set it with `U <unix>` until GPS, or by NTP: with
+`firmware/testclock_esp32/secrets.h` (git-ignored; template `secrets_example.h`: WIFI_SSID, WIFI_PASS,
+optional NTP_SERVER; HOME_SSID / HOME_PASS taken too) the io task (core 0) connects at boot while the
+face task waits paused (one all-off frame, then NO SPI traffic: LEDs dark, strips' clocks quiet), takes
+one SNTP time (a few ms; then the router as a second server), and on success restarts the ESP32: the
+system time runs on through esp_restart, an RTC_NOINIT flag says it is valid, so the clock then runs in a
+boot where WiFi never starts (owner: WiFi only for the clock setting, then all off). Serial `N` repeats
+it; skipped under GPS lock. On failure it says why (status, scan: is the network seen at 2.4 GHz).
+Status line: time source (boot / serial / ntp / gps) and CPU MHz. WiFi build: 78 % of flash.
+Works on the owner's network (2026-12-24, -80 dBm). Lessons on the way:
+- `sntp_get_sync_status()` returns COMPLETED once, then RESET: test the system time instead (set to 0
+  before the request).
+- Starting WiFi while the face ran gave steps up to 3 ms late: the face pauses now.
+- The SPI start once took 27-45 us instead of 10 (constant, any time, even with WiFi never started): the
+  code layout in the flash cache. face_task / face / pack / to_utc / to_local / get_model are IRAM_ATTR
+  now -> 10-11 us again. Watch `spi start` in the status after any firmware change. The analysis tool is not
 written; the files under `testclock/` are an earlier BCD prototype (see "Current files") and get rewritten.
 
 ## Goal
@@ -206,7 +221,10 @@ LED 0 = data input end. `FAST_LEDS` / `SLOW_LEDS` 22: LEDs the layout leaves ove
 | fast | VSPI 18 / 23 | Johnson 0.1 ms (0-4), 1 ms (5-9), 10 ms (10-14), 100 ms (15-19), gap (20), REF (21) |
 | slow | HSPI 14 / 13 | Gray seconds (0-5), gap (6), minutes (7-12), gap (13), hours (14-19), ON = REF (20), FIX (21) |
 
-- Brightness: `GLOBAL_DEFAULT` 6 (~20 %, owner: full is blinding); SK9822 global = LED current, no PWM, so
+- Colours (2026-12-24): per part, each lit channel at 255 only (bits COL_R 4 / G 2 / B 1, mixes): `FAST_COLORS`
+  per decade, `FAST_REF_COLOR`, `SEC_COLOR` red / `MIN_COLOR` green / `HOUR_COLOR` blue (owner's test),
+  `SLOW_REF_COLOR`, `FIX_COLOR`; live: serial `C <part> <colour>` (0..3, F, S, M, H, T, R, X, *; r g b w).
+- Brightness: `GLOBAL_DEFAULT` 2 since 2026-12-24 (owner; 1 = the lowest lit, 0 off), was 6; SK9822 global = LED current, no PWM, so
   dimming there keeps the timing (a genuine APA102's global is a slow PWM: 31 + filter). `G 0..31` live.
 - Suggested before cutting (2026-12-22, owner has more tape): a **1 s Johnson decade** on the fast strip
   (exposures 0.5-5 s, where the 100 ms decade switches twice and the Gray seconds give one equation
@@ -275,3 +293,23 @@ driver call); photodiode on fast LED 0 (switching delay / jitter from the LED's 
   10-50 us for exposures <= 8 ms, misses at ~200 ms, ~4 s per frame). To be replaced: `face.py` must mirror
   the firmware's two-strip layout.
 - `tests/`, `hardware/`: empty.
+
+## Camera test 1 (2026-12-24, owner: Data/FlashTest_CLOCK, read-only)
+
+VEYE IMX265M, GPS-triggered (camera stamps = truth), 50 fps, ROI 1976 x 396, 500 frames each, clock NOT on
+GPS and not set (time since boot, crystal). Lightly defocused (rings ~55 px, pitch 79.4 px); both strips
+mirrored in the image (physical LED j at image position 21 - j), slow row y 93, fast row y 317.
+Exposures 0.994 ms / 16.3 dB, 4.993 ms / 3.2 dB, 16.0 ms / 0 dB (this one clips: ~12000 px at 4094).
+Analysis scripts in the session scratch (leds.py, model.py, joint.py; not kept): LED flux in r 32 px
+circles, forward model of the firmware's on-times per LED (Johnson F_sq closed form, Gray per second,
+switch delays), per-LED gain + offset, clock offset + drift + exposure fitted.
+- REF steady to 0.5 % even at 1 ms: SK9822 global brightness is current, no PWM flicker.
+- LED gains differ by up to ~15 % (some LEDs at 0.85 of REF): per-LED gains are needed.
+- Joint fit 1 ms + 5 ms (shared LED ratios, one offset + drift): drift -8.73 +- 0.05 ppm (crystal),
+  exposure fitted 1025.8 +- 4.9 us (set 994) and 5036 +- 8 us (set 4993): +30..40 us (camera exposes
+  longer than its setting, or LED afterglow: to separate), per-frame clock time rms 5.6 us / 8.7 us.
+- Lesson for the test design: 50 fps = 20 ms is a multiple of the 1 ms and 10 ms decade periods, so the
+  fine decades show the same phase in every frame and a free per-LED gain absorbs it; the 0.1 ms decade
+  reads exactly 0.5 for exposures of whole ms. Next tests: an all-on clip (`A`) per setting for the LED
+  gains, a frame rate that is not a divisor (e.g. 47 fps or free run), exposures not whole ms
+  (e.g. 0.37, 2.3 ms), no clipping, and the clock set (NTP / GPS) to compare absolute times.

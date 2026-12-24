@@ -32,6 +32,21 @@
 #include "esp_heap_caps.h"
 #include "clock_types.h"
 #include "soc/gpio_reg.h"
+#if __has_include("secrets.h")
+#include "secrets.h"                                 // WIFI_SSID, WIFI_PASS [, NTP_SERVER]: git-ignored
+#endif
+#if !defined(WIFI_SSID) && defined(HOME_SSID)        // the owner's other projects name them HOME_*
+#define WIFI_SSID HOME_SSID
+#define WIFI_PASS HOME_PASS
+#endif
+#ifdef WIFI_SSID
+#include <WiFi.h>
+#include "esp_sntp.h"
+#include "esp_wifi.h"
+#ifndef NTP_SERVER
+#define NTP_SERVER "pool.ntp.org"
+#endif
+#endif
 
 /* =====================================================================================
 
@@ -64,9 +79,21 @@ That only changes how bright the LEDs look, not the timing.
 
 // ---------------- configuration ----------------
 #define SPI_HZ          20000000   // strip clock
-#define GLOBAL_DEFAULT  2          // 6/31 ~ 20 %. SK9822: global = LED current, no PWM: dim here.
+#define GLOBAL_DEFAULT  1          // 2/31 (1 = the lowest that lights, 0 = off). SK9822: global = LED current,
+                                   // no PWM: dim here.
                                    // A real APA102: its global is a slow PWM: use 31 and dim by filter
-#define CHANNEL         1          // colour channel lit: 0 blue, 1 green, 2 red
+// colours: channel bits, each lit channel fully at 255 (no PWM levels, so no flicker):
+// COL_R 4, COL_G 2, COL_B 1; mixes: 6 yellow, 3 cyan, 5 magenta, 7 white. Live: serial C (help: ?)
+#define COL_B 1
+#define COL_G 2
+#define COL_R 4
+#define FAST_COLORS     {COL_G, COL_G, COL_G, COL_G}   // per fast decade: 0.1 ms, 1 ms, 10 ms, 100 ms
+#define FAST_REF_COLOR  COL_G      // fast strip REF
+#define SEC_COLOR       COL_R      // Gray seconds (also the 17-bit day Gray, SLOW_DAY_GRAY)
+#define MIN_COLOR       COL_G      // Gray minutes
+#define HOUR_COLOR      COL_B      // Gray hours
+#define SLOW_REF_COLOR  COL_G      // slow strip ON (REF)
+#define FIX_COLOR       COL_G      // GPS fix + PPS lock
 #define FAST_SCLK       18         // VSPI IOMUX pins
 #define FAST_MOSI       23
 #define SLOW_SCLK       14         // HSPI IOMUX pins
@@ -103,6 +130,22 @@ static void gap(Strip &s, int n) { for (int i = 0; i < n; i++) add(s, K_GAP, 0, 
 static void pad(Strip &s, int leds) {
   if (s.n > leds) Serial.printf("WARNING: %s layout has %d LEDs, the strip %d\n", s.name, s.n, leds);
   while (s.n < leds) add(s, K_GAP, 0, 0, 255);
+}
+
+static uint8_t fast_colors[] = FAST_COLORS;
+static uint8_t fast_ref_color = FAST_REF_COLOR, sec_color = SEC_COLOR, min_color = MIN_COLOR,
+               hour_color = HOUR_COLOR, slow_ref_color = SLOW_REF_COLOR, fix_color = FIX_COLOR;
+
+static void apply_colors() {                         // slot colours from the settings (byte writes)
+  for (int i = 0; i < fast.n; i++) {
+    const Slot &q = fast.slot[i];
+    fast.col[i] = q.kind == K_JOHN ? fast_colors[q.a % (sizeof(fast_colors))] : fast_ref_color;
+  }
+  for (int i = 0; i < slow.n; i++) {
+    const Slot &q = slow.slot[i];
+    slow.col[i] = q.kind == K_REF ? slow_ref_color : q.kind == K_FIX ? fix_color
+                : q.kind == K_GM ? min_color : q.kind == K_GH ? hour_color : sec_color;
+  }
 }
 
 static void build_layout() {
@@ -143,7 +186,7 @@ static volatile uint8_t mode = M_RUN;
 static volatile uint8_t global_brightness = GLOBAL_DEFAULT;
 
 // fill s.on[] for UTC time t (us since 1970)
-static void face(Strip &s, int64_t t, bool fix, uint8_t md) {
+static void IRAM_ATTR face(Strip &s, int64_t t, bool fix, uint8_t md) {
   int64_t tod = mod_day(t);
   uint32_t sec = (uint32_t)(tod / 1000000);
   uint32_t gday = gray(sec + 22336);                 // codes 22336 .. 108735 of 2^17: cyclic
@@ -170,13 +213,18 @@ static void face(Strip &s, int64_t t, bool fix, uint8_t md) {
   }
 }
 
-static void pack(Strip &s, int k) {
+static void IRAM_ATTR pack(Strip &s, int k) {
   uint8_t *p = s.buf[k] + 4;                            // start frame: 4 zero bytes (left as allocated)
   uint8_t g = 0xE0 | (global_brightness & 31);
   for (int i = 0; i < s.n; i++, p += 4) {
     p[0] = g;
     p[1] = p[2] = p[3] = 0;
-    if (s.on[i]) p[1 + CHANNEL] = 255;               // frame order: B, G, R
+    if (s.on[i]) {                                   // frame order: B, G, R
+      uint8_t c = s.col[i];
+      if (c & COL_B) p[1] = 255;
+      if (c & COL_G) p[2] = 255;
+      if (c & COL_R) p[3] = 255;
+    }
   }
 }
 
@@ -211,13 +259,13 @@ static void spi_init(Strip &s, spi_host_device_t host, int sclk, int mosi) {
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static Model model = {0, 0, 1.0, 0, false, false};
 
-static inline int64_t to_utc(const Model &m, int64_t local) {
+static inline IRAM_ATTR int64_t to_utc(const Model &m, int64_t local) {
   return m.base_utc + (int64_t)llround((double)(local - m.base_local) * m.rate);
 }
-static inline int64_t to_local(const Model &m, int64_t utc) {
+static inline IRAM_ATTR int64_t to_local(const Model &m, int64_t utc) {
   return m.base_local + (int64_t)llround((double)(utc - m.base_utc) / m.rate);
 }
-static Model get_model() { portENTER_CRITICAL(&mux); Model m = model; portEXIT_CRITICAL(&mux); return m; }
+static IRAM_ATTR Model get_model() { portENTER_CRITICAL(&mux); Model m = model; portEXIT_CRITICAL(&mux); return m; }
 
 // date helpers (H. Hinnant's algorithms)
 static int64_t days_from_civil(int y, int m, int d) {
@@ -240,6 +288,10 @@ static void civil_from_days(int64_t z, int &y, int &m, int &d) {
   y = (int)(yoe + era * 400) + (m <= 2);
 }
 
+static const char *time_src = "boot";                // boot / serial / ntp (gps: model.gps)
+static volatile bool face_pause = true;              // NTP / boot: one all-off frame, then no SPI traffic
+static volatile bool face_paused = false;            // the face task is idle (acknowledges face_pause)
+
 static void set_utc(int64_t utc_us) {                // demo mode: anchor now at utc_us
   int64_t now = esp_timer_get_time();
   portENTER_CRITICAL(&mux);
@@ -252,7 +304,9 @@ static void set_utc(int64_t utc_us) {                // demo mode: anchor now at
 // ---------------- face task (core 1) ----------------
 static Stats stats = {0, 0, 0, 0, 1000000, 0, 0};
 
-static void face_task(void *) {
+// IRAM: the per-step code must not depend on where other code lands in the flash cache (a build once
+// took 27-45 us instead of 10 for the SPI start; the driver call itself stays in flash)
+static void IRAM_ATTR face_task(void *) {
   spi_init(fast, SPI3_HOST, FAST_SCLK, FAST_MOSI);   // VSPI
   spi_init(slow, SPI2_HOST, SLOW_SCLK, SLOW_MOSI);   // HSPI
 #if MARK_PIN >= 0
@@ -263,6 +317,20 @@ static void face_task(void *) {
   int k = 0;                                         // buffer being filled; the other may be on the wire
   bool fast_busy = false, slow_busy = false;
   for (;;) {
+    if (face_pause) {                                // LEDs off and the strips' clocks quiet (WiFi / RF)
+      if (fast_busy) spi_device_polling_end(fast.dev, portMAX_DELAY);
+      if (slow_busy) spi_device_polling_end(slow.dev, portMAX_DELAY);
+      fast_busy = slow_busy = false;
+      face(fast, 0, false, M_ALL_OFF); pack(fast, k);
+      face(slow, 0, false, M_ALL_OFF); pack(slow, k);
+      spi_device_polling_transmit(fast.dev, &fast.tr[k]);
+      spi_device_polling_transmit(slow.dev, &slow.tr[k]);
+      face_paused = true;
+      while (face_pause) vTaskDelay(pdMS_TO_TICKS(5));
+      face_paused = false;
+      gen = 0xffffffff;                              // resync on the (new) time
+      continue;
+    }
     Model m = get_model();
     int64_t now = esp_timer_get_time();
     bool resync = m.gen != gen || to_local(m, next) < now - STEP_US;
@@ -406,21 +474,151 @@ static bool self_test() {
 }
 
 // ---------------- serial (core 0) ----------------
+static const char *color_name(uint8_t c) {
+  static const char *n[] = {"off", "blue", "green", "cyan", "red", "magenta", "yellow", "white"};
+  return n[c & 7];
+}
+
 static void print_layout(Strip &s) {
   Serial.printf("%s strip: %d LEDs, %d bytes, %.1f us per transfer\n", s.name, s.n, s.bytes,
                 8e6 * s.bytes / SPI_HZ);
   for (int i = 0; i < s.n; i++) {
     const Slot &q = s.slot[i];
     const char *k[] = {"gap", "REF", "FIX", "john", "gday", "sec", "min", "hour"};
-    if (q.kind == K_JOHN) Serial.printf("  %2d %s %g ms led %d\n", i, k[q.kind], 0.1 * POW10[q.a], q.b);
-    else if (q.kind >= K_GDAY) Serial.printf("  %2d %s bit %d\n", i, k[q.kind], q.a);
-    else Serial.printf("  %2d %s\n", i, k[q.kind]);
+    if (q.kind == K_JOHN) Serial.printf("  %2d %s %g ms led %d", i, k[q.kind], 0.1 * POW10[q.a], q.b);
+    else if (q.kind >= K_GDAY) Serial.printf("  %2d %s bit %d", i, k[q.kind], q.a);
+    else Serial.printf("  %2d %s", i, k[q.kind]);
+    Serial.printf("%s%s\n", q.kind == K_GAP ? "" : "  ", q.kind == K_GAP ? "" : color_name(s.col[i]));
   }
 }
 
 static void help() {
-  Serial.println("T hh:mm:ss[.f]  D yyyy-mm-dd  U unix[.f]  A all on  O all off  R run  G 0..31  "
-                 "L layout  X self test  ? help");
+  Serial.println("T hh:mm:ss[.f]  D yyyy-mm-dd  U unix[.f]  N NTP sync (WiFi)  A all on  O all off  R run  "
+                 "G 0..31  L layout  X self test  ? help");
+  Serial.println("C <part> <colour>: part 0..3 = fast decade 0.1/1/10/100 ms, F fast REF, S seconds, "
+                 "M minutes, H hours, T all three, R slow REF, X FIX, * all; colour: r g b (rg = yellow), w");
+}
+
+// NTP over WiFi (only with secrets.h): one SNTP time sets the clock, then WiFi goes off again so it
+// cannot disturb the face. Runs in the io task (core 0); the face task on core 1 keeps going. A few ms
+// accurate: a start for the seconds, the GPS PPS takes over once locked (then NTP is skipped).
+#define NTP_MAGIC 0x4e545031u                        // 'NTP1': the system time was set by NTP before a restart
+RTC_NOINIT_ATTR static uint32_t ntp_magic;           // survives esp_restart (not a power-up)
+
+static void ntp_sync() {
+#ifdef WIFI_SSID
+  if (get_model().fix) { Serial.println("GPS lock: NTP skipped"); return; }
+  Serial.printf("NTP: WiFi '%s' ...\n", WIFI_SSID);
+  face_pause = true;                                 // LEDs off, no SPI clocking while WiFi is on
+  for (int i = 0; i < 100 && !face_paused; i++) vTaskDelay(pdMS_TO_TICKS(2));
+  WiFi.persistent(false);                            // no NVS writes
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  int64_t t0 = esp_timer_get_time();
+  while (WiFi.status() != WL_CONNECTED && esp_timer_get_time() - t0 < 20000000) vTaskDelay(pdMS_TO_TICKS(100));
+  if (WiFi.status() != WL_CONNECTED) {
+    int st = WiFi.status();
+    const char *why = st == WL_NO_SSID_AVAIL ? "network not found" : st == WL_CONNECT_FAILED ? "refused (password?)"
+                    : st == WL_CONNECTION_LOST ? "connection lost" : st == WL_DISCONNECTED ? "disconnected (password?)"
+                    : "status";
+    Serial.printf("NTP: no WiFi connection (20 s, %s, %d): clock not set\n", why, st);
+    WiFi.disconnect();
+    int n = WiFi.scanNetworks();                     // is it there at all? (2.4 GHz only)
+    bool seen = false;
+    for (int i = 0; i < n; i++)
+      if (WiFi.SSID(i) == WIFI_SSID) {
+        seen = true;
+        Serial.printf("NTP: '%s' is seen: channel %d, %d dBm, %s\n", WIFI_SSID, WiFi.channel(i), WiFi.RSSI(i),
+                      WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "open" : "encrypted");
+      }
+    if (!seen) Serial.printf("NTP: '%s' not among %d networks seen (2.4 GHz only: a 5 GHz-only network "
+                             "is invisible to the ESP32)\n", WIFI_SSID, n);
+    WiFi.scanDelete();
+  } else {
+    Serial.printf("NTP: WiFi up: IP %s, gateway %s, DNS %s, %d dBm\n", WiFi.localIP().toString().c_str(),
+                  WiFi.gatewayIP().toString().c_str(), WiFi.dnsIP().toString().c_str(), WiFi.RSSI());
+    IPAddress srv_ip;
+    if (WiFi.hostByName(NTP_SERVER, srv_ip)) Serial.printf("NTP: %s = %s\n", NTP_SERVER, srv_ip.toString().c_str());
+    else Serial.printf("NTP: %s does not resolve (DNS)\n", NTP_SERVER);
+    String gw = WiFi.gatewayIP().toString();
+    const char *servers[] = {NTP_SERVER, gw.c_str()};    // then the router (many serve NTP)
+    const int waits_s[] = {12, 6};
+    bool done = false;
+    const char *used = nullptr;
+    for (int k = 0; k < 2 && !done; k++) {
+      struct timeval zero = {0, 0};
+      settimeofday(&zero, nullptr);                  // so a set system time means: this sync arrived
+      sntp_set_sync_mode(SNTP_SYNC_MODE_IMMED);
+      sntp_set_time_sync_notification_cb(nullptr);
+      configTime(0, 0, servers[k]);
+      t0 = esp_timer_get_time();
+      while (!done && esp_timer_get_time() - t0 < waits_s[k] * 1000000LL) {   // (sntp_get_sync_status
+        vTaskDelay(pdMS_TO_TICKS(20));                                       //  resets after COMPLETED)
+        done = time(nullptr) > 1700000000;
+      }
+      if (done) used = servers[k];
+      else Serial.printf("NTP: no answer from %s (%d s)\n", servers[k], waits_s[k]);
+      if (!done) esp_sntp_stop();
+    }
+    if (!done) {
+      Serial.println("NTP: clock not set");
+    } else {
+      struct timeval tv;
+      portDISABLE_INTERRUPTS();                      // system time and esp_timer read together
+      gettimeofday(&tv, nullptr);
+      int64_t local = esp_timer_get_time();
+      portENABLE_INTERRUPTS();
+      int64_t utc = (int64_t)tv.tv_sec * 1000000LL + tv.tv_usec + (esp_timer_get_time() - local);
+      if (!get_model().fix) { set_utc(utc); time_src = "ntp"; }
+      Serial.printf("NTP: clock set from %s\n", used);
+      // WiFi leaves something running that slows the SPI start 10 -> 30-50 us even after WIFI_OFF and
+      // esp_wifi_deinit: restart without WiFi; the system time runs on through a software restart
+      ntp_magic = NTP_MAGIC;
+      Serial.println("NTP: restart without WiFi (the time is kept)");
+      Serial.flush();
+      esp_restart();
+    }
+    esp_sntp_stop();
+  }
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  esp_wifi_deinit();                                 // unload the driver too
+  if (getCpuFrequencyMhz() != 240) {                 // WiFi left the CPU at 80 MHz: the SPI start took 3x
+    Serial.printf("NTP: CPU at %u MHz after WiFi: back to 240\n", getCpuFrequencyMhz());
+    setCpuFrequencyMhz(240);
+  }
+  vTaskDelay(pdMS_TO_TICKS(300));                    // let the radio shut down before the face runs again
+  face_pause = false;
+#else
+  Serial.println("NTP: no secrets.h (WIFI_SSID / WIFI_PASS): built without WiFi");
+#endif
+}
+
+static void set_color(const char *arg) {
+  char part[4] = {0}, spec[8] = {0};
+  if (sscanf(arg, " %3s %7s", part, spec) != 2) { help(); return; }
+  uint8_t c = 0;
+  for (const char *q = spec; *q; q++) {
+    char ch = tolower(*q);
+    c |= ch == 'r' ? COL_R : ch == 'g' ? COL_G : ch == 'b' ? COL_B : ch == 'w' ? 7 : 0;
+  }
+  if (!c) { Serial.println("colour: letters r g b, or w"); return; }
+  char p0 = toupper(part[0]);
+  if (p0 >= '0' && p0 < '0' + (int)sizeof(fast_colors)) fast_colors[p0 - '0'] = c;
+  else if (p0 == 'F') fast_ref_color = c;
+  else if (p0 == 'S') sec_color = c;
+  else if (p0 == 'M') min_color = c;
+  else if (p0 == 'H') hour_color = c;
+  else if (p0 == 'T') sec_color = min_color = hour_color = c;
+  else if (p0 == 'R') slow_ref_color = c;
+  else if (p0 == 'X') fix_color = c;
+  else if (p0 == '*') {
+    for (auto &f : fast_colors) f = c;
+    fast_ref_color = sec_color = min_color = hour_color = slow_ref_color = fix_color = c;
+  } else { help(); return; }
+  apply_colors();
+  Serial.printf("colour %s: %s\n", part, color_name(c));
 }
 
 static void command(char *c) {
@@ -433,6 +631,7 @@ static void command(char *c) {
       if (sscanf(c + 1, "%d:%d:%lf", &hh, &mi, &ss) == 3) {
         if (m.fix) { Serial.println("GPS lock: T ignored"); break; }
         set_utc(day * DAY_US + (int64_t)hh * 3600000000LL + (int64_t)mi * 60000000LL + llround(ss * 1e6));
+        time_src = "serial";
       } else Serial.println("T hh:mm:ss[.f]");
       break;
     }
@@ -441,12 +640,13 @@ static void command(char *c) {
       if (sscanf(c + 1, "%d-%d-%d", &y, &mo, &d) == 3) {
         if (m.fix) { Serial.println("GPS lock: D ignored"); break; }
         set_utc(days_from_civil(y, mo, d) * DAY_US + mod_day(utc));
+        time_src = "serial";
       } else Serial.println("D yyyy-mm-dd");
       break;
     }
     case 'U': {
       double u;
-      if (sscanf(c + 1, "%lf", &u) == 1 && !m.fix) set_utc(llround(u * 1e6));
+      if (sscanf(c + 1, "%lf", &u) == 1 && !m.fix) { set_utc(llround(u * 1e6)); time_src = "serial"; }
       break;
     }
     case 'A': mode = M_ALL_ON; break;
@@ -455,6 +655,8 @@ static void command(char *c) {
     case 'G': { int g; if (sscanf(c + 1, "%d", &g) == 1) global_brightness = constrain(g, 0, 31); break; }
     case 'L': print_layout(fast); print_layout(slow); break;
     case 'X': Serial.println(self_test() ? "self test OK" : "self test FAILED"); break;
+    case 'N': ntp_sync(); break;
+    case 'C': set_color(c + 1); break;
     default: help();
   }
 }
@@ -473,14 +675,14 @@ static void status() {
   const char *mn[] = {"run", "all-on", "all-off"};
   Serial.printf("%04d-%02d-%02d %02lld:%02lld:%02lld.%01lld UTC  %s  %s  fix %d  steps %u  late max %lld us"
                 " (at .%06lld) >2 us %u  spi start %lld..%lld us  resync %u", y, mo, d, tod / 3600000000LL, tod / 60000000LL % 60,
-                tod / 1000000 % 60, tod / 100000 % 10, mn[mode], m.gps ? "gps" : "demo", m.fix,
+                tod / 1000000 % 60, tod / 100000 % 10, mn[mode], m.gps ? "gps" : time_src, m.fix,
                 s.steps, s.late_max, s.late_at, s.late_over, s.setup_min, s.setup_max, s.resync);
   if (m.gps) Serial.printf("  rate %+.3f ppm  pps resid %lld us", (m.rate - 1) * 1e6, pps_resid);
+  Serial.printf("  cpu %u MHz", getCpuFrequencyMhz());
   Serial.println();
 }
 
 static void io_task(void *) {
-  Serial.begin(115200);                              // UART interrupts on core 0
   Serial2.begin(GPS_BAUD, SERIAL_8N1, GPS_RX, GPS_TX);
   pinMode(PPS_PIN, INPUT_PULLDOWN);
   attachInterrupt(digitalPinToInterrupt(PPS_PIN), on_pps, RISING);
@@ -490,6 +692,22 @@ static void io_task(void *) {
   print_layout(slow);
   Serial.println(self_test() ? "self test OK" : "self test FAILED");
   help();
+#ifdef WIFI_SSID
+  if (esp_reset_reason() == ESP_RST_SW && ntp_magic == NTP_MAGIC) {   // back from the NTP restart
+    struct timeval tv;
+    portDISABLE_INTERRUPTS();
+    gettimeofday(&tv, nullptr);
+    int64_t local = esp_timer_get_time();
+    portENABLE_INTERRUPTS();
+    set_utc((int64_t)tv.tv_sec * 1000000LL + tv.tv_usec + (esp_timer_get_time() - local));
+    time_src = "ntp";
+    Serial.println("NTP: time kept through the restart, WiFi stays off");
+  } else {
+    ntp_sync();                                      // the start time (restarts when it worked)
+  }
+  ntp_magic = 0;
+#endif
+  face_pause = false;
   char line[64];
   int len = 0;
   int64_t next_status = esp_timer_get_time() + 1000000;
@@ -506,10 +724,15 @@ static void io_task(void *) {
 }
 
 void setup() {
+  Serial.begin(115200);
   build_layout();
+  apply_colors();
   set_utc(days_from_civil(2026, 1, 1) * DAY_US);     // until set: 2026-01-01 00:00:00 at boot
+  // setup() runs on core 1: WiFi / lwIP started here would put their interrupts on the face's core
+  // (the SPI start then took 28-45 us instead of 10). The io task (core 0) does the NTP start while the
+  // face task waits, LEDs off and the strips quiet.
+  xTaskCreatePinnedToCore(face_task, "face", 4096, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);  // paused
   xTaskCreatePinnedToCore(io_task, "io", 8192, nullptr, 2, nullptr, 0);
-  xTaskCreatePinnedToCore(face_task, "face", 4096, nullptr, configMAX_PRIORITIES - 1, nullptr, 1);
 }
 
 void loop() { vTaskDelete(nullptr); }                // core 1 belongs to the face task

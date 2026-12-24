@@ -12,6 +12,7 @@ struct Strip {
   Slot slot[MAX_SLOTS];
   int n = 0;
   uint8_t on[MAX_SLOTS];
+  uint8_t col[MAX_SLOTS];                // colour bits per LED (COL_R | COL_G | COL_B), each lit at 255
   uint8_t *buf[2] = {nullptr, nullptr};  // DMA buffers: start frame, LED frames, end zeros
   int bytes = 0;
   spi_device_handle_t dev = nullptr;

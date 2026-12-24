@@ -47,3 +47,6 @@ czfringilla*
 *.code-workspace
 # TESS / MAST downloads and their fits (tests/mast_lc.py, pystarlight transit)
 mast_data/
+
+# camera-test-clock firmware: WiFi credentials (secrets_example.h is the template)
+camera-test-clock/firmware/**/secrets.h
