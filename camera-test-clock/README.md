@@ -97,6 +97,12 @@ colons and the ON / FIX blink change.
   (PPS plus a valid RMC sentence). Without a lock they blink alternately: ON from .0 to .5 s, FIX from .5
   to 1.0 s. That means the time comes from NTP, the serial line or the boot default: good for the 0.1 ms
   pattern and the exposure, not for absolute UTC. The lock counts as lost 1.5 s after the last PPS.
+- **Calibration window** (off by default): with a switch from **GPIO 33 to GND** closed (or serial
+  `K`), all LEDs (the gap aside) are on from second :01 to :03 of every minute (`CAL_START_S`,
+  `CAL_LEN_S`). Frames fully inside give the decoder each LED's full brightness at the recording's
+  own exposure and gain; frames touching the window give no time. Needed for slow, whole-number
+  frame rates (1-4 fps), where every frame meets the clock at the same few phases and no LED is ever
+  fully lit by the clock's own pattern. Start such recordings at the full minute.
 - All LEDs are dark while the clock waits for NTP at boot (see below).
 
 ## Time sources
@@ -181,6 +187,7 @@ The decoder is `src/pystarlight/capture/testclock.py`. Keep its layout in step w
 | `R` / `A` / `O` | run the clock face / all LEDs on (the gap stays dark) / all off |
 | `G 0..31` | global brightness (SK9822 current) |
 | `C <part> <colour>` | colour: part `0`-`3` fast decade, `F` fast REF, `S` / `M` / `H` seconds / minutes / hours, `T` all three, `P` colons, `R` slow ON, `X` FIX, `*` all; colour from `r` `g` `b` (combined, e.g. `rg` = yellow) or `w` |
+| `K` | calibration window on / off (besides the GPIO 33 switch; not kept across a reboot) |
 | `L` | print the layout |
 | `X` | self test (one LED change per step and per field, all codes distinct) |
 | `?` | help |
@@ -189,7 +196,7 @@ Status line, once per second:
 
 ```
 2026-12-24 16:38:54.3 UTC  run  ntp  fix 0  steps 10000  late max 0 us (at .xxxxxx) >2 us 0
-    spi start 10..11 us  resync 0  [rate +x.xxx ppm  pps resid x us]  cpu 240 MHz
+    spi start 10..11 us  resync 0  [rate +x.xxx ppm  pps resid x us]  cal off  cpu 240 MHz
 ```
 
 The status line shows:

@@ -208,38 +208,22 @@ def locate(images, stamps=None, exposure=None):
     xy = np.zeros((2, N, 2))
     xy[FAST, :, 0], xy[FAST, :, 1] = fast["xs"][fidx], fast["yc"]
     radius = 0.4 * fast["p"]
-    # the slow strip, same direction: try each placement, keep the one that reads best
-    n = len(slow["xs"])
-    trials = []
-    for e in range(n):
-        idx = [e - d * (REF - j) for j in range(N)]
-        if min(idx) < 0 or max(idx) >= n:
-            continue
-        xy_try = xy.copy()
-        xy_try[SLOW, :, 0], xy_try[SLOW, :, 1] = slow["xs"][idx], slow["yc"]
-        lay = Layout(xy_try, radius)
+    # the slow strip: mounted with the fast one, LED j above LED j (owner): the fast strip's
+    # columns, moved by the small offset between the two strips' LED grids (under half a pitch)
+    dx = (slow["xs"][0] - fast["xs"][0] + 0.5 * fast["p"]) % fast["p"] - 0.5 * fast["p"]
+    x0 = xy[FAST, 0, 0]
+    xy[SLOW, :, 0] = x0 + dx + (xy[FAST, :, 0] - x0) * slow["p"] / fast["p"]
+    xy[SLOW, :, 1] = slow["yc"]
+    note = f"pitch {fast['p']:.1f} px, LED 0 at the {'left' if d > 0 else 'right'}"
+    if abs(dx) > 0.25 * fast["p"]:
+        note += f"; strips {dx:+.0f} px apart in x"
+    lay = Layout(xy, radius, note)
+    if stamps is not None:                               # a check, not a choice
         fl = np.array([lay.flux(im) for im in images])
         lv = levels(fl)
-        reads = [decode(f, lv, None if stamps is None else stamps[k], exposure) for k, f in enumerate(fl)]
-        ok = [r for r in reads if r.valid]
-        if stamps is not None:
-            offs = np.array([r.offset for r in ok if r.offset is not None])
-            tol = max(2e-3, 0.1 * (exposure or 0))
-            score = int(np.sum(np.abs(offs - np.median(offs)) < tol)) if len(offs) else 0
-        else:
-            score = len(ok)
-        trials.append((score, e, lay))
-    if not trials:
-        raise ValueError("slow strip shorter than 22 LEDs in the frame")
-    trials.sort(key=lambda t: -t[0])
-    best = trials[0]
-    note = f"pitch {fast['p']:.1f} px, LED 0 at the {'left' if d > 0 else 'right'}"
-    if best[0] == 0:
-        note += "; the slow strip gives no valid time"
-    elif len(trials) > 1 and trials[1][0] == best[0]:
-        note += "; slow strip placement ambiguous"
-    best[2].note = note
-    return best[2]
+        if not any(decode(f, lv, stamps[k], exposure).valid for k, f in enumerate(fl)):
+            lay.note += "; no frame reads: check the LED marks"
+    return lay
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +239,7 @@ class Levels:
     hi: np.ndarray                      # (2, 22) full-on level (whole exposure lit)
     lit: np.ndarray                     # (2, 22) bool: seen lit in these frames
     cross: np.ndarray = field(default_factory=lambda: np.zeros(2))   # spill from each neighbour
+    cal: int = 0                        # calibration frames the on levels came from
 
 
 def unmix(f, cross):
@@ -296,9 +281,35 @@ def levels(fluxes):
     reads ~1.5 % low (a 2.4 ms split between LEDs coming on and going off at 99 ms, small stop)."""
     fl = np.asarray(fluxes, float)
     c = _spill(fl, _levels(fl))
-    lv = _levels(unmix(fl, c))
+    u = unmix(fl, c)
+    lv = _levels(u)
     lv.cross = c
+    cal = calibration_frames(u)
+    if len(cal):                    # the clock's all-on window: every LED's own full level, directly
+        on = np.median(u[cal], axis=0)
+        for s in range(2):
+            for j in range(N):
+                if not (s == FAST and j == GAP) and on[s, j] - lv.lo[s, j] > 0:
+                    lv.hi[s, j], lv.lit[s, j] = float(on[s, j]), True
+        lv.cal = len(cal)
     return lv
+
+
+def calibration_frames(fl):
+    """Frames inside the clock's calibration window (firmware CAL_START_S / CAL_LEN_S: all LEDs on
+    for a moment each minute, when its switch is on): every LED lit in the recording (gap aside)
+    at >= 85 % of its brightest. Never by chance: the slow strip would have to read 22:40:40."""
+    fl = np.asarray(fl, float)
+    mx = fl.max(axis=0)
+    mn = fl.min(axis=0)
+    dark = np.array([np.median(mn[s][mn[s] < 0.3 * mx[s]]) if np.any(mn[s] < 0.3 * mx[s]) else mn[s].min()
+                     for s in range(2)])[:, None]
+    use = mx - dark > 0.2 * (mx - dark).max(axis=1, keepdims=True)
+    use[FAST, GAP] = False
+    if use[SLOW, :20].sum() < 15:                   # the Gray bits must be part of it
+        return np.zeros(0, int)
+    ok = np.all(((fl - dark) >= 0.85 * (mx - dark)) | ~use, axis=(1, 2))
+    return np.flatnonzero(ok)
 
 
 def _levels(fluxes):
@@ -312,7 +323,14 @@ def _levels(fluxes):
     mx, mn = fl.max(axis=0), fl.min(axis=0)
     lo, hi, lit = np.zeros((2, N)), np.zeros((2, N)), np.zeros((2, N), bool)
     for s in range(2):
-        dark = float(np.median(mn[s]))
+        # dark: from the LEDs seen off (most of a strip may stay lit through a short recording:
+        # minutes and hours bits; their minima are lit levels)
+        # (at a frame rate commensurate with the clock an LED may show the same small share in every
+        # frame: take the gap, dark by design, or the darkest LEDs, bits that stay off)
+        if s == FAST and mx[s, GAP] < 0.1 * mx[s].max():
+            dark = float(np.median(fl[:, s, GAP]))
+        else:
+            dark = float(np.median(np.sort(mn[s])[:3]))
         full = float(np.max(mx[s] - dark))
         on_hi, count = np.zeros(N), np.zeros(N, int)
         for blk in BLOCKS[s]:
@@ -335,7 +353,9 @@ def _levels(fluxes):
                 lit[s, j] = lit[s, j] or ok
                 x, span = fl[:, s, j], hi[s, j] - dark
                 low = x < mn[s, j] + 0.05 * span
-                lo[s, j] = float(np.median(x[low])) if mx[s, j] - mn[s, j] > 0.5 * span and low.sum() >= 3 \
+                # its own off level only when seen (nearly) off: at a frame rate commensurate with
+                # the clock a LED may show the same partial share in every frame
+                lo[s, j] = float(np.median(x[low])) if mn[s, j] - dark < 0.03 * span and low.sum() >= 3 \
                     else dark
     return Levels(lo, hi, lit)
 
@@ -385,6 +405,13 @@ def decode(f, lv, stamp=None, exposure=None):
     r = Reading(share, on, partial)
     a, b = bool(on[SLOW, ON]), bool(on[SLOW, FIX])
     r.lock = "locked" if a and b else "no lock" if a != b else "?"
+    gray_bits = share[SLOW, SLOW_DATA]
+    if np.all(gray_bits > 0.85):            # all 18 Gray bits on: only the calibration window does that
+        r.why = "calibration (all LEDs on)"
+        return r
+    if np.all(gray_bits > PART_LO):         # every Gray bit at least partly lit: part of the exposure in it
+        r.why = "touches the calibration window"
+        return r
     if exposure and exposure >= STEP_S:
         return _decode_long(r, lv, stamp, exposure)
     # Gray time of day
@@ -589,7 +616,8 @@ def summarize(fluxes, stamps, exposure):
     stamps = np.asarray(stamps, float)
     lv = levels(fl)
     reads = [decode(f, lv, stamps[k], exposure) for k, f in enumerate(fl)]
-    out = {"frames": len(reads), "valid": sum(r.valid for r in reads)}
+    out = {"frames": len(reads), "valid": sum(r.valid for r in reads),
+           "calibration": sum(r.why.startswith("calibration") for r in reads)}
     clean = np.array([r.offset for r in reads if r.valid and r.edge is None and not r.partial
                       and r.offset is not None])
     if len(clean):
@@ -643,7 +671,8 @@ def summarize(fluxes, stamps, exposure):
 
 
 def summary_text(sm, exposure=None):
-    lines = [f"{sm['valid']} of {sm['frames']} frames read"]
+    lines = [f"{sm['valid']} of {sm['frames']} frames read"
+             + (f", {sm['calibration']} in the calibration window" if sm.get("calibration") else "")]
     if "step_offset" in sm:
         med, lo, hi, n = sm["step_offset"]
         lines.append(f"clock - stamp, {n} whole frames: {med * 1e3:+.2f} ms "

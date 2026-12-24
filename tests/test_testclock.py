@@ -5,11 +5,21 @@ import pytest
 
 from pystarlight.capture import testclock as tc
 
+CAL = (1, 3)                    # firmware calibration window: seconds 1 .. 3 of each minute, all on
 
-def state(t):
+
+def in_cal(t):
+    return CAL[0] <= t % 60 < CAL[1]
+
+
+def state(t, cal=False):
     """(2, 22) LED states of the clock (current firmware, no GPS lock) at time of day t (s),
-    each LED switching after its own delay."""
+    each LED switching after its own delay; with cal, all on (gap aside) in the calibration window."""
     out = np.zeros((2, tc.N), bool)
+    if cal and in_cal(t):
+        out[:] = True
+        out[tc.FAST, tc.GAP] = False
+        return out
     for s in (tc.SLOW, tc.FAST):
         for j in range(tc.N):
             u = t - tc.delay_us(s, j) * 1e-6
@@ -36,10 +46,16 @@ def state(t):
     return out
 
 
-def exact_share(a, T):
+def exact_share(a, T, cal=False):
     """(2, 22) lit share of [a, a + T]: the fast decades exactly (square waves), the slow strip
     sampled (it changes at the second and the half second only)."""
-    share = np.mean([state(t) for t in np.linspace(a, a + T, 400 if T > 1e-3 else 27)], axis=0)
+    share = np.mean([state(t, cal) for t in np.linspace(a, a + T, 400 if T > 1e-3 else 27)], axis=0)
+    pieces = [(a, a + T, False)]
+    if cal:                                          # split at the calibration window's edges
+        m0 = np.floor(a / 60) * 60
+        edges = sorted({x for k in (0, 60) for x in (m0 + k + CAL[0], m0 + k + CAL[1]) if a < x < a + T})
+        bounds = [a] + edges + [a + T]
+        pieces = [(x, y, in_cal(0.5 * (x + y))) for x, y in zip(bounds[:-1], bounds[1:])]
     for j in range(20):
         d, i = divmod(j, 5)
         S = tc.STEP_S * 10 ** d
@@ -48,14 +64,14 @@ def exact_share(a, T):
         def F(x, P=P, phi=phi):
             y = x - phi
             return P / 2 * np.floor(y / P) + min(y % P, P / 2)
-        share[tc.FAST, j] = (F(a + T) - F(a)) / T
+        share[tc.FAST, j] = sum((y - x) if inside else F(y) - F(x) for x, y, inside in pieces) / T
     return share
 
 
-def render(a, T, rng, W=1000, H=120, pitch=40.0, spill=0.0):
+def render(a, T, rng, W=1000, H=120, pitch=40.0, spill=0.0, cal=False):
     """A frame exposed from clock time a for T s: LED 0 at the right (mirrored), Gaussian
     spots, a dim 23rd LED beyond LED 21 (light from its neighbour)."""
-    share = exact_share(a, T)
+    share = exact_share(a, T, cal)
     img = 100.0 + rng.normal(0, 2, (H, W))
     yy, xx = np.mgrid[-10:11, -10:11]
     spot = np.exp(-(xx ** 2 + yy ** 2) / (2 * 3.0 ** 2))
@@ -172,3 +188,24 @@ def test_exposure_of_single_frames():
     assert len(both) >= 10
     assert max(abs(r.length - T) for r, _ in both) < 2e-3
     assert max(abs(r.start - x) for r, x in both) < 1e-3
+
+
+def test_calibration_window_at_one_fps():
+    """1 fps, 0.5 s, the same phase in every frame: no LED is ever fully lit by the clock's own
+    pattern, so the levels come from the calibration window (all LEDs on, seconds 1-3)."""
+    rng = np.random.default_rng(13)
+    T, offset = 0.499994, -0.0905
+    a = 45296.3 + 0.615 + np.arange(70)                # exposures from x.915 s, as recorded
+    frames = [render(x, T, rng, cal=True) for x in a]
+    stamps = a - offset
+    lay = tc.locate(frames[::2], stamps[::2], T)
+    fl = np.array([lay.flux(f) for f in frames])
+    assert len(tc.calibration_frames(fl)) == 2          # 12:35:01.915 and 12:36:01.915
+    lv = tc.levels(fl)
+    assert lv.cal == 2
+    reads = [tc.decode(f, lv, stamps[k], T) for k, f in enumerate(fl)]
+    why = [r.why for r in reads if not r.valid]
+    assert why.count("calibration (all LEDs on)") == 2 and why.count("touches the calibration window") == 4
+    timed = [(r, x) for r, x in zip(reads, a) if r.start is not None]
+    assert len(timed) >= 60
+    assert max(abs(r.start - x) for r, x in timed) < 0.01 * T

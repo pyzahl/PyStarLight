@@ -852,7 +852,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
         i = self.index
         stamp = self.clock_stamp(i, None)
         r = self.clock_reading = testclock.decode(lay.flux(self.img), lv, stamp, self.clock_exposure(i))
-        C["leds"].setText(lay.note)
+        C["leds"].setText(lay.note + (f"; levels from {lv.cal} calibration frames" if lv.cal else ""))
         if r.valid:
             C["clock"].setText(testclock.hms(r.tod) + ("  (0.1 ms step)" if not r.edges or
                                                         r.edges[0][0] < 5 else ""))

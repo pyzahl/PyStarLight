@@ -117,6 +117,11 @@ That only changes how bright the LEDs look, not the timing.
                                    // + first decade's LED delay; calibrate on a scope / photodiode
 #define MARK_PIN        2          // high from each full second to the half second (on-board LED on most
                                    // WROOM boards; scope trigger: rises at the trigger moment); -1: off
+#define CAL_PIN         33         // calibration switch to GND (internal pull-up; open = off): all LEDs
+                                   // on during the calibration window each minute; -1: no switch
+#define CAL_START_S     1          // calibration window: seconds CAL_START_S .. + CAL_LEN_S of each minute
+#define CAL_LEN_S       2          // (the decoder takes each LED's full level from frames fully inside it:
+                                   // 2 s fit any exposure up to 1 s at any phase)
 // ------------------------------------------------
 
 static const int64_t DAY_US = 86400LL * 1000000LL;
@@ -307,6 +312,9 @@ static void set_utc(int64_t utc_us) {                // demo mode: anchor now at
   portEXIT_CRITICAL(&mux);
 }
 
+static volatile bool cal_on = false;                 // calibration window active: switch or serial K
+static volatile bool cal_soft = false;               // serial K (not kept across a reboot)
+
 // ---------------- face task (core 1) ----------------
 static Stats stats = {0, 0, 0, 0, 1000000, 0, 0};
 
@@ -347,6 +355,10 @@ static void IRAM_ATTR face_task(void *) {
     int64_t sub = mod_day(next) % 1000000;
     bool slow_due = resync || sub == 0 || sub == 500000;   // .5: colons, ON / FIX blink
     uint8_t md = mode;
+    if (md == M_RUN && cal_on) {                     // calibration window: all LEDs on (gaps dark)
+      uint32_t sm = (uint32_t)(mod_day(next) / 1000000 % 60);
+      if (sm >= CAL_START_S && sm < CAL_START_S + CAL_LEN_S) md = M_ALL_ON;
+    }
     face(fast, next, m.fix, md);                     // built while the last transfer still runs
     pack(fast, k);
     if (slow_due) { face(slow, next, m.fix, md); pack(slow, k); }
@@ -500,7 +512,7 @@ static void print_layout(Strip &s) {
 
 static void help() {
   Serial.println("T hh:mm:ss[.f]  D yyyy-mm-dd  U unix[.f]  N NTP sync (WiFi)  A all on  O all off  R run  "
-                 "G 0..31  L layout  X self test  Q time (us)  ? help");
+                 "G 0..31  L layout  X self test  Q time (us)  K calibration window  ? help");
   Serial.println("C <part> <colour>: part 0..3 = fast decade 0.1/1/10/100 ms, F fast REF, S seconds, "
                  "M minutes, H hours, T all three, P colons, R slow REF, X FIX, * all; colour: r g b (rg = yellow), w");
 }
@@ -656,6 +668,8 @@ static void command(char *c) {
     case 'X': Serial.println(self_test() ? "self test OK" : "self test FAILED"); break;
     case 'N': ntp_sync(); break;
     case 'Q': Serial.printf("Q %lld\n", (long long)utc); break;   // the clock's UTC (us) at the command
+    case 'K': cal_soft = !cal_soft; Serial.printf("calibration window (serial) %s\n", cal_soft ? "on" : "off");
+              break;
     case 'C': set_color(c + 1); break;
     default: help();
   }
@@ -678,13 +692,16 @@ static void status() {
                 tod / 1000000 % 60, tod / 100000 % 10, mn[mode], m.gps ? "gps" : time_src, m.fix,
                 s.steps, s.late_max, s.late_at, s.late_over, s.setup_min, s.setup_max, s.resync);
   if (m.gps) Serial.printf("  rate %+.3f ppm  pps resid %lld us", (m.rate - 1) * 1e6, pps_resid);
-  Serial.printf("  cpu %u MHz", getCpuFrequencyMhz());
+  Serial.printf("  cal %s  cpu %u MHz", cal_on ? "on" : "off", getCpuFrequencyMhz());
   Serial.println();
 }
 
 static void io_task(void *) {
   Serial2.begin(GPS_BAUD, SERIAL_8N1, GPS_RX, GPS_TX);
   pinMode(PPS_PIN, INPUT_PULLDOWN);
+#if CAL_PIN >= 0
+  pinMode(CAL_PIN, INPUT_PULLUP);
+#endif
   attachInterrupt(digitalPinToInterrupt(PPS_PIN), on_pps, RISING);
   delay(200);
   Serial.println("\ncamera-test-clock: fast + slow strip, demo mode until GPS PPS + RMC");
@@ -706,6 +723,11 @@ static void io_task(void *) {
       else if (len < (int)sizeof(line) - 1) line[len++] = c;
     }
     poll_gps();
+#if CAL_PIN >= 0
+    cal_on = cal_soft || digitalRead(CAL_PIN) == LOW;
+#else
+    cal_on = cal_soft;
+#endif
     if (esp_timer_get_time() >= next_status) { status(); next_status += 1000000; }
     vTaskDelay(1);
   }

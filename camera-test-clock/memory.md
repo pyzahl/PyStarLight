@@ -503,3 +503,22 @@ exposure ~0.54 ms shorter than the recorded 90.995 ms. Next: 9 fps, 99 ms (phase
   frames with the recorded length sit 1 ms off (recorded length ~0.85 ms long?). Recorded vs measured:
   -0.55 % here, +0.9 % at 99 ms: opposite signs -> likely a level scale error (spill 2.3 %, correction
   first order), not the camera. Precision ~0.3 % per frame either way (owner asked for 10 %).
+
+### Slow whole-number rates and the calibration window (2026-12-24 night)
+
+- Owner: "slow rates do not check out" (4 fps 200 ms 22:16, 1 fps 500 ms 22:19). Causes: (1) the slow strip
+  was placed 2 LEDs off (trial placement scored by decoding, but nothing decoded): now fixed to the fast
+  strip's columns (owner: strips mounted rigidly, LED j above LED j); (2) strip "dark" = median of all
+  minima, a lit level when the minutes / hours bits stay on through a short clip: now the gap (fast) or
+  the 3 darkest minima (slow); own off level only within 3 % of dark; (3) at whole-number rates every
+  frame meets the clock's 1 s cycle at the same 1 / 2 / 4 / 6 / 9 phases: at 1 fps no 100 ms LED is ever
+  fully lit -> no levels from the clip itself; at 4 fps per-phase lengths 193 / 203 / 197 / 203 ms.
+- Calibration window (owner: at the full minute + 1 s, default OFF, a physical switch): firmware
+  `CAL_PIN` 33 to GND (pull-up), `CAL_START_S` 1, `CAL_LEN_S` 2 (2 s so a 0.5 s exposure at the clip's
+  .915 phase fits inside), serial `K` toggles too, status `cal on/off`: all LEDs on (gap dark). Decoder:
+  `calibration_frames` (all lit LEDs >= 85 % of their brightest, Gray bits part of it: never by chance,
+  22:40:40), levels' hi from them (`Levels.cal`), frames with all 18 Gray bits > 85 %: "calibration",
+  all > 6 %: "touches the calibration window". Test at 1 fps 0.5 s (simulated). Firmware compiled, NOT
+  flashed (clock far away), switch not wired yet.
+- Results after (1)-(2): 6 fps length 155.35 ms vs recorded 155.66 (-0.2 %), 473 us rms; 4 fps 198.96 ms,
+  1.86 ms rms; 1 fps unreadable until a clip with the window.
