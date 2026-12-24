@@ -88,12 +88,12 @@ That only changes how bright the LEDs look, not the timing.
 #define COL_G 2
 #define COL_R 4
 #define FAST_COLORS     {COL_G, COL_G, COL_G, COL_G}   // per fast decade: 0.1 ms, 1 ms, 10 ms, 100 ms
-#define FAST_REF_COLOR  COL_G      // fast strip REF
+#define FAST_REF_COLOR  (COL_R | COL_B)   // fast strip REF: magenta (special LEDs in mixes, data in pure colours)
 #define SEC_COLOR       COL_R      // Gray seconds (also the 17-bit day Gray, SLOW_DAY_GRAY)
 #define MIN_COLOR       COL_G      // Gray minutes
 #define HOUR_COLOR      COL_B      // Gray hours
-#define SLOW_REF_COLOR  COL_G      // slow strip ON (REF)
-#define FIX_COLOR       COL_G      // GPS fix + PPS lock
+#define SLOW_REF_COLOR  (COL_R | COL_B)   // slow strip ON (REF): magenta, as the fast REF
+#define FIX_COLOR       (COL_R | COL_G)   // GPS fix + PPS lock: yellow
 #define FAST_SCLK       18         // VSPI IOMUX pins
 #define FAST_MOSI       23
 #define SLOW_SCLK       14         // HSPI IOMUX pins

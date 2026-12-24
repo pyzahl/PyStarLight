@@ -1,5 +1,7 @@
 # camera-test-clock: plan and decisions
 
+Reference for users (layout, blocks, special LEDs, GPS lock, commands): `README.md`.
+
 Status 2026-12-22: **firmware V0.0** runs on the owner's ESP32 with both SK9822 strips attached and lit
 (demo mode, no GPS yet): two 22-LED strips, see "Two strips" and "Firmware V0.0". Compile + upload:
 `firmware/flash.sh` (`-c` compile only, `-m` serial monitor after, `-p PORT`). The clock starts at
@@ -224,6 +226,7 @@ LED 0 = data input end. `FAST_LEDS` / `SLOW_LEDS` 22: LEDs the layout leaves ove
 - Colours (2026-12-24): per part, each lit channel at 255 only (bits COL_R 4 / G 2 / B 1, mixes): `FAST_COLORS`
   per decade, `FAST_REF_COLOR`, `SEC_COLOR` red / `MIN_COLOR` green / `HOUR_COLOR` blue (owner's test),
   `SLOW_REF_COLOR`, `FIX_COLOR`; live: serial `C <part> <colour>` (0..3, F, S, M, H, T, R, X, *; r g b w).
+  Extra LEDs in two-channel mixes since 2026-12-24 (owner: tell them apart): both REF / ON magenta, FIX yellow.
 - Brightness: `GLOBAL_DEFAULT` 2 since 2026-12-24 (owner; 1 = the lowest lit, 0 off), was 6; SK9822 global = LED current, no PWM, so
   dimming there keeps the timing (a genuine APA102's global is a slow PWM: 31 + filter). `G 0..31` live.
 - Suggested before cutting (2026-12-22, owner has more tape): a **1 s Johnson decade** on the fast strip
