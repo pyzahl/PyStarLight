@@ -7,6 +7,24 @@ uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`pystarlight tesscut`: TESS pixel series from MAST** around a star, as a FITS frame folder that
+  `pystarlight analyze` opens with the target aperture set: TESScut cut-outs of the full-frame images
+  (SPOC or TICA, any sector, 200 s from sector 56) or the 2 min / 20 s target pixel files. Finds what
+  TESS has at a position (sectors with dates, camera / CCD, target pixel files), keeps the event window
+  (`--event`, `--hours`), the cube's cosmic-ray and timing keywords and exposure-start UTC at the
+  spacecraft. An asteroid (`--asteroid`) is placed as seen from TESS (JPL Horizons): its track over the
+  frames, its closest approach to the star, or without a star the TIC star on its track. A small window
+  (`--gui`) shows the median frame with the track and a quick light curve. Tested on (488) Kreusa,
+  2023-11-30, sector 72: the star and the dip cadence found from the asteroid and the time alone.
+- **`pystarlight tessocc`: TESS occultations fitted on the pixels.** For a tesscut folder with an
+  asteroid: the star (its own image) plus the moving asteroid (MAST's TESS PRF along its track seen from
+  TESS, offset and rate fitted near the star) plus background, with free dips around the closest
+  approach. Gives the conjunction time from the asteroid's track, independent of the dip, the dip depth
+  per cadence, a best centre time from both (with an honest error: jackknife, and the miss distance
+  that a real occultation cannot have), the depth expected for the event duration with TESS's
+  cosmic-ray removal (2 s frames, min/max dropped in blocks of 10) and the chord the depth implies.
+  Figure and JSON next to the folder; a Fit model button in the tesscut window. (488) Kreusa,
+  2023-11-30: dip 6.1 % (24 sigma), centre 18:23:41 UTC -55/+54 s, chord ~151 km.
 - **IOTA North America submission files** after the IOTA-NA Instructions for Data Submission (revision
   20260717c), written with every result into a folder named as the instructions want
   (`YYYYMMDD_<number>_<name>_<Last>_POS|NEG`): the report as Tangra's JSON report (`<base>.json`, which

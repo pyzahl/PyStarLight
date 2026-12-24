@@ -5,6 +5,8 @@
     pystarlight player FILE     play a recording with its GPS / time stamps, frame status, stack & solve
     pystarlight camera          record on the Raspberry Pi 5 (GPS-timed frames)
     pystarlight retime FILE     frame times from a GPS 1PPS LED flash: RAVF copy with UTC times
+    pystarlight tesscut STAR    TESS pixels from MAST around a star (an asteroid's track too); --gui
+    pystarlight tessocc FOLDER  fit a tesscut folder: star + moving asteroid (TESS PRF), centre time
     pystarlight movie FILE      compressed copy: H.264 MP4 (to look at) or --lossless FFV1 MKV
     pystarlight config ...      the private config: init, path, show, sites
     pystarlight settings        the private config in a form editor (Qt)
@@ -31,6 +33,10 @@ TOOLS = {
     "camera": ("record on the Raspberry Pi 5: live view, GPS-timed RAVF / SER", "pystarlight.capture.app"),
     "retime": ("frame times from a GPS 1PPS LED flash in the field: a RAVF copy with UTC times",
                "pystarlight.retime"),
+    "tesscut": ("TESS pixel series from MAST (TESScut / target pixel files) as a FITS frame folder",
+                "pystarlight.tesscut"),
+    "tessocc": ("fit a TESS occultation by a moving asteroid on the pixels: centre time, depth",
+                "pystarlight.tessocc"),
     "movie": ("compressed copy of a recording: H.264 MP4 to look at, or --lossless FFV1 MKV",
               "pystarlight.tangra"),
     "config": ("the private config: init, path, show, sites", "pystarlight.config"),
