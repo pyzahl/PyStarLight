@@ -1,11 +1,12 @@
 // camera-test-clock: GPS LED reference clock for camera timing (first sketch, 2026-12-18)
 //
 // Two APA102 / SK9822 strips, each on its own hardware SPI port (see camera-test-clock/memory.md):
-//   FAST strip (VSPI), 20 LEDs: Johnson decades 0.1 ms, 1 ms, 10 ms, 100 ms (5 LEDs each, fastest first
-//                      at the data input); optional gaps between groups and a REF at the far end.
-//   SLOW strip (HSPI), 20 LEDs: time of day in cyclic Gray code, seconds 6, minutes 6, hours 6 bits
+//   FAST strip (VSPI), 22 LEDs: Johnson decades 0.1 ms, 1 ms, 10 ms, 100 ms (5 LEDs each, fastest first
+//                      at the data input), a dark gap, REF (always on) at the far end.
+//   SLOW strip (HSPI), 22 LEDs: time of day in cyclic Gray code, seconds 6, minutes 6, hours 6 bits
 //                      (LSB first, seconds at the data input; or one 17-bit Gray of the second of the
-//                      day), then ON (REF, always on) and FIX (GPS fix + PPS lock).
+//                      day), a dark gap between the fields, then ON (REF, always on) and FIX (GPS fix +
+//                      PPS lock). LEDs left over on a strip (FAST_LEDS / SLOW_LEDS) are sent dark.
 // All LEDs are only fully on or off (one colour channel at 255, no PWM levels).
 //
 // Time: demo mode (no GPS): free running on the ESP32 crystal, set over USB serial (115200 baud):
@@ -22,7 +23,7 @@
 // LED i of a strip switches about (32 + 32 i) / SPI_HZ after its transfer starts (APA102: as the data
 // passes; SK9822: check, it may latch at the following zero frame). The decoder subtracts these delays.
 //
-// Power: one channel at 255 with global 31 is ~20 mA per lit LED; ~45 LEDs, about half lit: < 0.5 A.
+// Power: one channel at 255 with global 31 is ~20 mA per lit LED (global 6: ~4 mA); 44 LEDs, half lit: < 0.5 A.
 // Feed the strips from 5 V, common ground with the ESP32; 3.3 V data/clock usually works on short leads.
 
 #include <Arduino.h>
@@ -32,9 +33,39 @@
 #include "clock_types.h"
 #include "soc/gpio_reg.h"
 
+/* =====================================================================================
+
+Strip	ESP32 SPI	CLK (CI)	DATA (DI)
+Fast: four Johnson decades (0.1 / 1 / 10 / 100 ms)	VSPI (SPI3_HOST)	GPIO 18	GPIO 23
+Slow: ON, hours, minutes, seconds (Gray),       FIX	HSPI (SPI2_HOST)	GPIO 14	GPIO 13
+
+The other pins in the firmware:
+
+GPIO 4: GPS PPS input.
+GPIO 16 / 17: GPS UART2 (RX / TX).
+GPIO 2: marker output, high from each full second to the half second. Use it for scope checks.
+Wiring notes for SK9822 strips:
+
+Input end: connect to the end marked DI / CI, where the arrows on the tape point away.
+Power: run the strips from their own 5 V supply. Connect that supply's GND to the ESP32's GND.
+Level shifter: the ESP32 drives 3.3 V into 5 V LED inputs, and the firmware sends data at 20 MHz.
+Short wires often work without help, but a 74AHCT125 or 74HCT245 makes the signal reliable.\
+If LEDs flicker or show the wrong pattern without a shifter, lower SPI_HZ. At 2 MHz,
+one 20-LED frame still takes only about 0.4 ms. That is longer than the 100 µs step, though,
+so the timing would have to be checked again.
+SK9822 vs APA102: the firmware's end frame
+(4 zero bytes plus extra zero bytes for the strip length)
+is enough for the SK9822, so no change should be needed. 
+The SK9822 handles the 5-bit brightness value differently
+(it sets the LED current rather than dimming by fast switching).
+That only changes how bright the LEDs look, not the timing.
+
+====================================================================================== */
+
 // ---------------- configuration ----------------
 #define SPI_HZ          20000000   // strip clock
-#define GLOBAL_DEFAULT  31         // APA102: keep 31 (its global brightness is a slow PWM); dim by filter
+#define GLOBAL_DEFAULT  2          // 6/31 ~ 20 %. SK9822: global = LED current, no PWM: dim here.
+                                   // A real APA102: its global is a slow PWM: use 31 and dim by filter
 #define CHANNEL         1          // colour channel lit: 0 blue, 1 green, 2 red
 #define FAST_SCLK       18         // VSPI IOMUX pins
 #define FAST_MOSI       23
@@ -44,10 +75,13 @@
 #define GPS_RX          16
 #define GPS_TX          17
 #define GPS_BAUD        9600
-#define GAP             0          // dark LEDs between groups (0: none; 20-LED strips have no room)
+#define FAST_LEDS       22         // LEDs on the fast strip (layout padded with dark LEDs to this)
+#define SLOW_LEDS       22         // LEDs on the slow strip
+#define FAST_GAP        0          // dark LEDs between the fast decades (3 gaps)
+#define SLOW_GAP        1          // dark LEDs between the slow Gray fields (2 gaps: S _ M _ H)
 #define FAST_DECADES    4          // 0.1 ms, 1 ms, 10 ms, 100 ms
 #define SLOW_DAY_GRAY   0          // 1: 17-bit Gray of the second of the day; 0: S, M, H fields, 6 bits each
-#define FAST_REF        0          // 1: REF LED at the fast strip's far end (needs a 21st LED)
+#define FAST_REF        1          // 1: dark gap + REF LED at the fast strip's far end (LEDs 21, 22)
 #define STEP_US         100        // fastest decade's step
 #define LEAD_US         12         // start this early: spi_device_polling_start takes 9-10 us (measured),
                                    // + first decade's LED delay; calibrate on a scope / photodiode
@@ -65,30 +99,36 @@ static Strip fast, slow;
 static void add(Strip &s, Kind k, uint8_t a = 0, uint8_t b = 0, uint8_t g = 0) {
   if (s.n < MAX_SLOTS) s.slot[s.n++] = Slot{k, a, b, g};
 }
-static void gap(Strip &s) { for (int i = 0; i < GAP; i++) add(s, K_GAP, 0, 0, 255); }
+static void gap(Strip &s, int n) { for (int i = 0; i < n; i++) add(s, K_GAP, 0, 0, 255); }
+static void pad(Strip &s, int leds) {
+  if (s.n > leds) Serial.printf("WARNING: %s layout has %d LEDs, the strip %d\n", s.name, s.n, leds);
+  while (s.n < leds) add(s, K_GAP, 0, 0, 255);
+}
 
 static void build_layout() {
   fast.name = "fast";
   for (int d = 0; d < FAST_DECADES; d++) {
     for (int i = 0; i < 5; i++) add(fast, K_JOHN, d, i, d);
-    if (d < FAST_DECADES - 1) gap(fast);
+    if (d < FAST_DECADES - 1) gap(fast, FAST_GAP);
   }
 #if FAST_REF
+  gap(fast, 1);
   add(fast, K_REF, 0, 0, 254);
 #endif
+  pad(fast, FAST_LEDS);
   slow.name = "slow";
 #if SLOW_DAY_GRAY
   for (int b = 0; b < 17; b++) add(slow, K_GDAY, b, 0, 0);
 #else
   for (int b = 0; b < 6; b++) add(slow, K_GS, b, 0, 0);
-  gap(slow);
+  gap(slow, SLOW_GAP);
   for (int b = 0; b < 6; b++) add(slow, K_GM, b, 0, 1);
-  gap(slow);
+  gap(slow, SLOW_GAP);
   for (int b = 0; b < 6; b++) add(slow, K_GH, b, 0, 2);
 #endif
-  gap(slow);
   add(slow, K_REF, 0, 0, 254);
   add(slow, K_FIX, 0, 0, 253);
+  pad(slow, SLOW_LEDS);
 }
 
 // ---------------- codes ----------------

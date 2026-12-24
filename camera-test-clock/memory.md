@@ -1,7 +1,9 @@
 # camera-test-clock: plan and decisions
 
-Status 2026-12-18: **firmware V0.0** runs on the owner's ESP32 (demo mode, no strips or GPS attached yet):
-two 20-LED strips, see "Two strips (decided 2026-12-18)" and "Firmware V0.0". The analysis tool is not
+Status 2026-12-22: **firmware V0.0** runs on the owner's ESP32 with both SK9822 strips attached and lit
+(demo mode, no GPS yet): two 22-LED strips, see "Two strips" and "Firmware V0.0". Compile + upload:
+`firmware/flash.sh` (`-c` compile only, `-m` serial monitor after, `-p PORT`). The clock starts at
+2026-01-01 on every boot: set it with `U <unix>` until GPS. The analysis tool is not
 written; the files under `testclock/` are an earlier BCD prototype (see "Current files") and get rewritten.
 
 ## Goal
@@ -194,19 +196,25 @@ Reference: the owner's race timer / clock, github pyzahl/race-timer-counter-cloc
 `Core/Src/op_modes.c` (STM32, WS2812 7-segment HH:MM, 96-LED ring of the last digit with a blue
 seconds dot and a green 1-turn-per-second dot with a comet tail, redrawn every 50 ms).
 
-## Two strips (decided 2026-12-18, owner: two strips of 20 LEDs each, own data line each)
+## Two strips (decided 2026-12-18; 22 LEDs each since 2026-12-22, owner's SK9822 tape)
 
-LED 0 = data input end. No gap LEDs (no room); dark gaps only if LEDs merge in the image (`GAP`).
+LED 0 = data input end. `FAST_LEDS` / `SLOW_LEDS` 22: LEDs the layout leaves over are sent dark.
+`FAST_GAP` (between decades, 0) / `SLOW_GAP` (between Gray fields, 1) dark LEDs.
 
-| strip | SPI, pins clk / data | LEDs 0..19 |
+| strip | SPI, pins clk / data | LEDs 0..21 |
 |---|---|---|
-| fast | VSPI 18 / 23 | Johnson 0.1 ms (0-4), 1 ms (5-9), 10 ms (10-14), 100 ms (15-19) |
-| slow | HSPI 14 / 13 | Gray seconds 6 bits (0-5), minutes 6 (6-11), hours 6 (12-17), ON = REF (18), FIX (19) |
+| fast | VSPI 18 / 23 | Johnson 0.1 ms (0-4), 1 ms (5-9), 10 ms (10-14), 100 ms (15-19), gap (20), REF (21) |
+| slow | HSPI 14 / 13 | Gray seconds (0-5), gap (6), minutes (7-12), gap (13), hours (14-19), ON = REF (20), FIX (21) |
+
+- Brightness: `GLOBAL_DEFAULT` 6 (~20 %, owner: full is blinding); SK9822 global = LED current, no PWM, so
+  dimming there keeps the timing (a genuine APA102's global is a slow PWM: 31 + filter). `G 0..31` live.
+- Suggested before cutting (2026-12-22, owner has more tape): a **1 s Johnson decade** on the fast strip
+  (exposures 0.5-5 s, where the 100 ms decade switches twice and the Gray seconds give one equation
+  only): fast 27, or 31 with one gap between decades. Not built: waits for the owner's cut lengths.
 
 - Gray fields LSB first: seconds g(s + 2), minutes g(m + 2), **hours 6 bits g(h + 20)** (codes 20..43 of
   64, cyclic; the owner wanted 3 x 6). At a carry several fields change at the same instant (one LED each).
-- No REF on the fast strip (`FAST_REF` 1 needs a 21st LED): the decoder takes each LED's full-on level from
-  frames where it is certainly on, or the slow strip's ON LED.
+- REF on the fast strip (`FAST_REF` 1, behind a gap): each strip has its own brightness reference.
 - Alternatives discussed and set aside: one 17-bit Gray of the second of the day v -> g(v + 22336)
   (cyclic, one LED per second always; still in the firmware as `SLOW_DAY_GRAY 1`); Gray-coded BCD digits
   (20 LEDs, several LEDs per carry, hour tens 0..2 not cyclic in 2 bits).
