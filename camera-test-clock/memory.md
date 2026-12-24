@@ -475,3 +475,18 @@ pick failed on this recording before the fix). Result: 900 of 901 frames, scatte
 is commensurate with the 100 ms decade (every frame meets it at the same phase: shares 0.42 on / 0.58 off
 in all frames), so start and exposure length are degenerate: +0.31 ms = the start 0.31 ms later, or the
 exposure ~0.54 ms shorter than the recorded 90.995 ms. Next: 9 fps, 99 ms (phase moves 11 ms per frame).
+
+### 10 fps / 9 fps long exposures 20:19 and 20:22 + decoder fixes (2026-12-24 evening)
+
+- Levels: an LED not seen clearly on in >= 3 frames takes its block's on level (minute LED 10 was lit only
+  partly, in the one frame of its change: hi = that partial value -> "seconds do not read" at frame 0);
+  "lit at all" judged per block (red seconds ~4x dimmer than magenta ON).
+- **Neighbour spill**: an off LED shows 1.6-2 % of each neighbour's light (pinhole stop's halo; 0.8-1.2 % at
+  the 26 us recording). Without correction a partly lit LED next to dark ones reads ~1.2 % low: at 99 ms a
+  2.4 ms split between LEDs coming on (-61.4 ms) and going off (-59.1 ms); their mean was right. Now
+  `levels` estimates c per strip from clearly-off LEDs, `unmix` subtracts c (f[j-1] + f[j+1]) first.
+- Results with it (clock - camera at the first frame / trend of the 26 us recordings, -4.374 ppm):
+  20:12 10 fps 91 ms -57.55 / -57.69; 20:19 10 fps 91 ms -59.49 / -59.53; 20:22 9 fps 99 ms -60.19 / -60.31.
+  Scatter per frame 267-347 us (was 600-1180). Left: 0.3-0.5 ms on/off split, which fits an exposure
+  ~0.9 ms longer than recorded (9 fps fit 99.83 vs 98.94 ms): tentative. Stamps sit at +5 ms after each
+  GPS second (trigger offset).

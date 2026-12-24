@@ -254,34 +254,89 @@ class Levels:
     lo: np.ndarray                      # (2, 22) off level of each LED
     hi: np.ndarray                      # (2, 22) full-on level (whole exposure lit)
     lit: np.ndarray                     # (2, 22) bool: seen lit in these frames
+    cross: np.ndarray = field(default_factory=lambda: np.zeros(2))   # spill from each neighbour
+
+
+def unmix(f, cross):
+    """LED light without the spill of its two neighbours (halo, defocus, a small stop's
+    diffraction): f - c (f[j-1] + f[j+1]) per strip, f (..., 2, 22)."""
+    f = np.asarray(f, float)
+    out = f.copy()
+    for s in range(2):
+        nb = np.zeros(f.shape[:-2] + (N,))
+        nb[..., 1:] += np.clip(f[..., s, :-1], 0, None)
+        nb[..., :-1] += np.clip(f[..., s, 1:], 0, None)
+        out[..., s, :] -= cross[s] * nb
+    return out
+
+
+def _spill(fl, lv):
+    """Per strip: the share of each neighbour's light an LED shows while it is clearly off."""
+    sh = (fl - lv.lo) / np.where(lv.hi - lv.lo > 0, lv.hi - lv.lo, 1.0)
+    c = np.zeros(2)
+    for s in range(2):
+        ys, xs = [], []
+        for j in range(1, N - 1):
+            off = sh[:, s, j] < 0.02
+            if off.sum() < 10:
+                continue
+            nb = fl[off, s, j - 1] + fl[off, s, j + 1]
+            ys.append(fl[off, s, j] - np.median(fl[off, s, j]))
+            xs.append(nb - np.median(nb))
+        if xs:
+            x, y = np.concatenate(xs), np.concatenate(ys)
+            if np.sum(x * x) > 0:
+                c[s] = float(np.clip(np.sum(x * y) / np.sum(x * x), 0.0, 0.1))
+    return c
 
 
 def levels(fluxes):
-    """Each LED's own off / on level from frames (K, 2, 22). An LED never seen lit takes its
-    block's on level (same colour), one never seen off the strip's dark level."""
+    """Levels (below) of the LED light with the neighbours' spill taken out first: an LED's full
+    level is mostly seen with lit neighbours, so without that a partly lit LED next to dark ones
+    reads ~1.5 % low (a 2.4 ms split between LEDs coming on and going off at 99 ms, small stop)."""
+    fl = np.asarray(fluxes, float)
+    c = _spill(fl, _levels(fl))
+    lv = _levels(unmix(fl, c))
+    lv.cross = c
+    return lv
+
+
+def _levels(fluxes):
+    """Each LED's own off / on level from frames (K, 2, 22): medians of the frames clearly off /
+    on (the extremes sit a few noise sigma out, which a long exposure turns into time: T x share
+    error). An LED not seen fully on in at least 3 frames (never lit, or lit only partly, e.g. a
+    minute bit during the one frame of its change) takes its block's on level (same colour); one
+    never seen off the strip's dark level. 'Lit at all' is judged within the block: the colours
+    differ by ~4x (red seconds against a magenta ON)."""
     fl = np.asarray(fluxes, float)
     mx, mn = fl.max(axis=0), fl.min(axis=0)
     lo, hi, lit = np.zeros((2, N)), np.zeros((2, N)), np.zeros((2, N), bool)
     for s in range(2):
         dark = float(np.median(mn[s]))
         full = float(np.max(mx[s] - dark))
-        lit[s] = mx[s] - dark > 0.15 * full
-        lit_hi = mx[s][lit[s]]
-        strip_hi = float(np.median(lit_hi)) if len(lit_hi) else dark + 1.0
+        on_hi, count = np.zeros(N), np.zeros(N, int)
         for blk in BLOCKS[s]:
             b = list(blk)
-            seen = [mx[s, j] for j in b if lit[s, j]]
-            block_hi = max(seen) if seen else strip_hi
+            bmax = max(mx[s, j] - dark for j in b)
             for j in b:
-                hi[s, j] = mx[s, j] if lit[s, j] else block_hi
-                lo[s, j] = mn[s, j] if mx[s, j] - mn[s, j] > 0.5 * (hi[s, j] - dark) else dark
-                # medians of the clearly on / off frames: the extremes sit a few noise sigma out,
-                # which a long exposure turns into time (T x share error)
-                x, span = fl[:, s, j], hi[s, j] - lo[s, j]
-                if lit[s, j] and np.sum(x > hi[s, j] - 0.05 * span) >= 3:
-                    hi[s, j] = float(np.median(x[x > hi[s, j] - 0.05 * span]))
-                if np.sum(x < lo[s, j] + 0.05 * span) >= 3:
-                    lo[s, j] = float(np.median(x[x < lo[s, j] + 0.05 * span]))
+                lit[s, j] = mx[s, j] - dark > max(0.05 * full, 0.3 * bmax)
+                x = fl[:, s, j]
+                top = x >= mx[s, j] - 0.05 * abs(mx[s, j] - dark)
+                on_hi[j], count[j] = float(np.median(x[top])), int(top.sum())
+        lit_hi = [on_hi[j] for j in range(N) if lit[s, j] and count[j] >= 3]
+        strip_hi = float(np.median(lit_hi)) if lit_hi else dark + 1.0
+        for blk in BLOCKS[s]:
+            b = list(blk)
+            ref = [on_hi[j] for j in b if lit[s, j] and count[j] >= 3]
+            block_hi = float(np.median(ref)) if ref else strip_hi
+            for j in b:
+                ok = lit[s, j] and count[j] >= 3 and on_hi[j] - dark >= 0.6 * (block_hi - dark)
+                hi[s, j] = on_hi[j] if ok else block_hi
+                lit[s, j] = lit[s, j] or ok
+                x, span = fl[:, s, j], hi[s, j] - dark
+                low = x < mn[s, j] + 0.05 * span
+                lo[s, j] = float(np.median(x[low])) if mx[s, j] - mn[s, j] > 0.5 * span and low.sum() >= 3 \
+                    else dark
     return Levels(lo, hi, lit)
 
 
@@ -320,7 +375,7 @@ def decode(f, lv, stamp=None, exposure=None):
     """Read one frame: f (2, 22) LED light, lv its Levels, stamp the frame's start of exposure
     (time of day, s) or None, exposure its length (s) or None (no exposure start then)."""
     span = np.where(lv.hi - lv.lo > 0, lv.hi - lv.lo, 1.0)
-    share = (np.asarray(f, float) - lv.lo) / span
+    share = (unmix(f, lv.cross) - lv.lo) / span
     on = share > 0.5
     partial = [(FAST, j, float(share[FAST, j])) for j in range(20)
                if PART_LO < share[FAST, j] < PART_HI and lv.lit[FAST, j]]

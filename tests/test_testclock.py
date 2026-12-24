@@ -52,7 +52,7 @@ def exact_share(a, T):
     return share
 
 
-def render(a, T, rng, W=1000, H=120, pitch=40.0):
+def render(a, T, rng, W=1000, H=120, pitch=40.0, spill=0.0):
     """A frame exposed from clock time a for T s: LED 0 at the right (mirrored), Gaussian
     spots, a dim 23rd LED beyond LED 21 (light from its neighbour)."""
     share = exact_share(a, T)
@@ -64,6 +64,10 @@ def render(a, T, rng, W=1000, H=120, pitch=40.0):
             amp = 30.0 if j == tc.N else 1000.0 * share[s, j]
             x = int(920 - pitch * j)
             img[y - 10:y + 11, x - 10:x + 11] += amp * spot
+            for nb in (j - 1, j + 1):                   # halo: some light on the neighbours
+                if 0 <= nb < tc.N and j < tc.N:
+                    xn = int(920 - pitch * nb)
+                    img[y - 10:y + 11, xn - 10:xn + 11] += spill * amp * spot
     return img
 
 
@@ -127,12 +131,14 @@ def test_edge_at_a_carry():
     assert abs(r.start - a) < 3e-6
 
 
-def test_long_exposure():
-    """9.7 fps, 99 ms: the 100 ms decade times each frame (one LED switching, sometimes none)."""
+@pytest.mark.parametrize("spill", [0.0, 0.016])
+def test_long_exposure(spill):
+    """9.7 fps, 99 ms: the 100 ms decade times each frame (one LED switching, sometimes none);
+    with 1.6 % of each LED's light on its neighbours (a small stop's halo) as in a real recording."""
     rng = np.random.default_rng(7)
     T, offset = 0.099, -0.0493
     a = 45296.3 + 0.0137 + np.arange(60) / 9.7      # not 10 fps: that meets the decade in one phase
-    frames = [render(x, T, rng) for x in a]
+    frames = [render(x, T, rng, spill=spill) for x in a]
     stamps = a - offset
     lay = tc.locate(frames[::2], stamps[::2], T)
     fl = np.array([lay.flux(f) for f in frames])
@@ -143,6 +149,10 @@ def test_long_exposure():
     assert len(timed) >= 0.8 * len(reads)
     assert all(15 <= r.edges[0][0] < 20 for r, _ in timed)
     assert max(abs(r.start - x) for r, x in timed) < 0.5e-3
+    assert abs(lv.cross[tc.FAST] - spill) < 0.004
     sm = tc.summarize(fl, stamps, T)
     assert abs(sm["offset"] - offset) < 100e-6
     assert 0 < sm["rising"] < sm["events"] and abs(sm["exposure_fit_us"] - 99000) < 1000
+    up = [r.offset for r in reads if r.edge and r.edge[2]]
+    down = [r.offset for r in reads if r.edge and not r.edge[2]]
+    assert abs(np.mean(up) - np.mean(down)) < 300e-6          # no split by direction
