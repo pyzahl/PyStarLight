@@ -156,3 +156,19 @@ def test_long_exposure(spill):
     up = [r.offset for r in reads if r.edge and r.edge[2]]
     down = [r.offset for r in reads if r.edge and not r.edge[2]]
     assert abs(np.mean(up) - np.mean(down)) < 300e-6          # no split by direction
+
+
+def test_exposure_of_single_frames():
+    """6 fps, 160 ms: two 100 ms steps in most frames give each frame's start and length."""
+    rng = np.random.default_rng(11)
+    T = 0.160
+    a = 45296.3 + 0.0237 + np.arange(36) / 6.0 + rng.uniform(0, 0.05, 36)
+    frames = [render(x, T, rng) for x in a]
+    lay = tc.locate(frames, a, T)
+    fl = np.array([lay.flux(f) for f in frames])
+    lv = tc.levels(fl)
+    reads = [tc.decode(f, lv, x, T) for f, x in zip(fl, a)]
+    both = [(r, x) for r, x in zip(reads, a) if r.length is not None]
+    assert len(both) >= 10
+    assert max(abs(r.length - T) for r, _ in both) < 2e-3
+    assert max(abs(r.start - x) for r, x in both) < 1e-3

@@ -490,3 +490,16 @@ exposure ~0.54 ms shorter than the recorded 90.995 ms. Next: 9 fps, 99 ms (phase
   Scatter per frame 267-347 us (was 600-1180). Left: 0.3-0.5 ms on/off split, which fits an exposure
   ~0.9 ms longer than recorded (9 fps fit 99.83 vs 98.94 ms): tentative. Stamps sit at +5 ms after each
   GPS second (trigger offset).
+
+### Start / end / length: 9 fps 26 us (21:07) and 6 fps 155.66 ms (21:49)
+
+- 21:07, 9 fps, shortest exposure (the camera's minimum is 26 us): 128 events, free fit (start, drift,
+  length): start - stamp -72.3847 ms +- 0.8 us, length 26.6 +- 1.2 us, end -72.3581 ms; scatter 3.34 us as
+  at 54 fps. -0.26 ms from the 19:40 line extrapolated over 87 min: the free crystal (0.05 ppm), not the
+  camera. Script `~/clocktest/ana/startend.py` (uses the first edge per frame only).
+- 20:22 (99 ms) by the same fit: start +- 32 us, length 99.83 +- 0.045 ms vs recorded 98.94.
+- 21:49, 6 fps, 155.66 ms: decoder now solves start + length per frame from >= 2 switching LEDs
+  (`Reading.length`): 260 of 390 frames, length 154.80 ms, 490 us rms (0.3 %), start 401 us rms; 1-LED
+  frames with the recorded length sit 1 ms off (recorded length ~0.85 ms long?). Recorded vs measured:
+  -0.55 % here, +0.9 % at 99 ms: opposite signs -> likely a level scale error (spill 2.3 %, correction
+  first order), not the camera. Precision ~0.3 % per frame either way (owner asked for 10 %).

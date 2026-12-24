@@ -353,6 +353,7 @@ class Reading:
     start: float | None = None          # exposure start by the clock (one switching 0.1 ms LED)
     edge: tuple | None = None           # (led, share, rising) of that LED (the first)
     edges: list = field(default_factory=list)   # [(led, share, rising, t_switch)] long exposures
+    length: float | None = None         # exposure length of this frame from >= 2 switching LEDs (s)
     offset: float | None = None         # clock - stamp (s): start, else the step's begin
     lock: str = ""                      # GPS lock of the clock: 'locked' / 'no lock' / '?'
     notes: list = field(default_factory=list)
@@ -562,9 +563,15 @@ def _decode_long(r, lv, stamp, exposure):
         r.tod = v0 + S
         r.start = float(np.mean(starts))
         r.edge = (r.edges[0][0], r.edges[0][1], r.edges[0][2])
-        if len(starts) > 1:
-            r.notes.append(f"{len(starts)} LEDs switched: starts agree to "
-                           f"{(max(starts) - min(starts)) * 1e6:.0f} µs")
+        if len(r.edges) > 1:
+            # start and length of this frame alone: t = start + T (1 - s) coming on, start + T s
+            # going off, one equation per switching LED (switches one step apart)
+            A = np.array([[1.0, (1 - x) if up else x] for _, x, up, _ in r.edges])
+            y = np.array([t_sw for *_, t_sw in r.edges]) - r.edges[0][3]
+            (a0, Tf), *_ = np.linalg.lstsq(A, y, rcond=None)
+            if 0.5 * T < Tf < 2 * T:
+                r.start, r.length = float(a0 + r.edges[0][3]), float(Tf)
+                r.notes.append(f"{len(r.edges)} LEDs switched: this frame's exposure {Tf * 1e3:.2f} ms")
     r.notes.append(f"timed by the {S * 1e3:g} ms decade (exposure {T * 1e3:g} ms)")
     if stamp is not None and np.isfinite(stamp):
         r.offset = wrap_day((r.start if r.start is not None else r.tod) - stamp)
@@ -621,6 +628,9 @@ def summarize(fluxes, stamps, exposure):
                outliers=int((~good).sum()))
     if good.sum() > 3:
         out["offset_err_us"] = out["rms_us"] / np.sqrt(good.sum())
+    lens = np.array([r.length for _, r in ev if r.length is not None])
+    if len(lens) >= 3:
+        out["frame_length"] = (float(np.median(lens)), float(np.std(lens)), len(lens))
     if 0 < rising.sum() < len(rising):
         span, step = max(100e-6, 0.02 * exposure), max(0.25e-6, exposure / 4000)
         Ts = np.arange(max(step, exposure - span), exposure + span, step)
@@ -646,6 +656,10 @@ def summary_text(sm, exposure=None):
         lines.append(f"scatter {sm['rms_us']:.2f} µs rms, {sm['outliers']} outliers"
                      + (f", offset ± {sm['offset_err_us']:.2f} µs" if "offset_err_us" in sm else "")
                      + (f" (exposure {exposure * 1e6:.1f} µs)" if exposure else ""))
+    if "frame_length" in sm:
+        med, sd, n = sm["frame_length"]
+        lines.append(f"exposure of single frames ({n} with 2+ LEDs switching): {med * 1e3:.3f} ms, "
+                     f"{sd * 1e6:.0f} µs rms")
     if "exposure_fit_us" in sm:
         lines.append(f"exposure that fits best: {sm['exposure_fit_us']:.2f} µs")
     return "\n".join(lines)
