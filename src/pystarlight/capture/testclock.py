@@ -162,9 +162,9 @@ def _slot_flux(images, xs, yc, r):
     return np.array([_disc_sums(img, xy, r) for img in images])     # (frames, slots)
 
 
-def locate(images, stamps=None):
+def locate(images, stamps=None, exposure=None):
     """Layout of the clock in these frames (a few dozen, spread over the recording; stamps:
-    their times of day in s, start of exposure, or None)."""
+    their times of day in s, start of exposure, or None; exposure in s, or None)."""
     images = [np.asarray(im, np.float32) for im in images]
     mx = np.max(images, axis=0)
     bands = _bands(mx)
@@ -177,25 +177,32 @@ def locate(images, stamps=None):
     for (_, _, yc), col in zip(bands, cols):
         p, xs = _slots(col, min(pitches))
         fl = _slot_flux(images, xs, yc, 0.4 * p)
-        found.append(dict(yc=yc, p=p, xs=xs, fl=fl, var=float(np.mean(np.std(fl, axis=0)))))
-    # the fast strip: its 0.1 / 1 / 10 ms LEDs change from frame to frame
-    fi = int(np.argmax([b["var"] for b in found]))
-    fast, slow = found[fi], found[1 - fi]
-    top, low = fast["fl"].max(axis=0), fast["fl"].min(axis=0)
-    lit = top > 0.3 * np.sort(top)[-20:].mean()
-    steady = lit & (low > 0.5 * top)
-    cands = []                                              # (decade LEDs seen lit, direction, slots)
-    for d in (1, -1):                                       # +1: LED 0 at the left
-        for e in range(len(lit)):
-            idx = [e - d * (REF - j) for j in range(N)]
-            if min(idx) < 0 or max(idx) >= len(lit):
-                continue
-            # REF always on, the gap dark; at a frame rate commensurate with a decade (50 fps:
-            # 20 x 1 ms) a decade may show the same state in every frame, so not all need be lit
-            if steady[e] and not lit[idx[GAP]]:
-                cands.append((int(sum(lit[idx[j]] for j in range(GAP))), d, idx))
-    cands.sort(key=lambda c: -c[0])
-    if not cands or cands[0][0] < 10 or (len(cands) > 1 and cands[1][0] == cands[0][0]):
+        found.append(dict(yc=yc, p=p, xs=xs, fl=fl))
+    # the fast strip: REF always on next to the dark gap, the 20 decade LEDs seen lit (at long
+    # exposures its faster decades are a steady half: not "the strip that changes most")
+
+    def fast_cands(b):
+        top, low = b["fl"].max(axis=0), b["fl"].min(axis=0)
+        lit = top > 0.3 * np.sort(top)[-20:].mean()
+        steady = lit & (low > 0.5 * top)
+        out = []                                            # (decade LEDs seen lit, direction, slots)
+        for d in (1, -1):                                   # +1: LED 0 at the left
+            for e in range(len(lit)):
+                idx = [e - d * (REF - j) for j in range(N)]
+                if min(idx) < 0 or max(idx) >= len(lit):
+                    continue
+                # at a frame rate commensurate with a decade (50 fps: 20 x 1 ms) a decade may show
+                # the same state in every frame, so not all of them need be lit
+                if steady[e] and not lit[idx[GAP]]:
+                    out.append((int(sum(lit[idx[j]] for j in range(GAP))), d, idx))
+        return sorted(out, key=lambda c: -c[0])
+
+    cands = [fast_cands(b) for b in found]
+    best = [c[0][0] if c else -1 for c in cands]
+    fi = int(np.argmax(best))
+    fast, slow, cands = found[fi], found[1 - fi], cands[fi]
+    if not cands or cands[0][0] < 10 or (len(cands) > 1 and cands[1][0] == cands[0][0]) \
+            or best[1 - fi] == best[fi]:
         raise ValueError("fast strip not recognised: no single dark gap next to an always-on REF")
     _, d, fidx = cands[0]
     xy = np.zeros((2, N, 2))
@@ -213,11 +220,12 @@ def locate(images, stamps=None):
         lay = Layout(xy_try, radius)
         fl = np.array([lay.flux(im) for im in images])
         lv = levels(fl)
-        reads = [decode(f, lv, None if stamps is None else stamps[k]) for k, f in enumerate(fl)]
+        reads = [decode(f, lv, None if stamps is None else stamps[k], exposure) for k, f in enumerate(fl)]
         ok = [r for r in reads if r.valid]
         if stamps is not None:
             offs = np.array([r.offset for r in ok if r.offset is not None])
-            score = int(np.sum(np.abs(offs - np.median(offs)) < 2e-3)) if len(offs) else 0
+            tol = max(2e-3, 0.1 * (exposure or 0))
+            score = int(np.sum(np.abs(offs - np.median(offs)) < tol)) if len(offs) else 0
         else:
             score = len(ok)
         trials.append((score, e, lay))
@@ -267,6 +275,13 @@ def levels(fluxes):
             for j in b:
                 hi[s, j] = mx[s, j] if lit[s, j] else block_hi
                 lo[s, j] = mn[s, j] if mx[s, j] - mn[s, j] > 0.5 * (hi[s, j] - dark) else dark
+                # medians of the clearly on / off frames: the extremes sit a few noise sigma out,
+                # which a long exposure turns into time (T x share error)
+                x, span = fl[:, s, j], hi[s, j] - lo[s, j]
+                if lit[s, j] and np.sum(x > hi[s, j] - 0.05 * span) >= 3:
+                    hi[s, j] = float(np.median(x[x > hi[s, j] - 0.05 * span]))
+                if np.sum(x < lo[s, j] + 0.05 * span) >= 3:
+                    lo[s, j] = float(np.median(x[x < lo[s, j] + 0.05 * span]))
     return Levels(lo, hi, lit)
 
 
@@ -281,7 +296,8 @@ class Reading:
     states: list | None = None          # Johnson states [0.1 ms, 1 ms, 10 ms, 100 ms]
     tod: float | None = None            # clock time of day at the 0.1 ms step seen (s)
     start: float | None = None          # exposure start by the clock (one switching 0.1 ms LED)
-    edge: tuple | None = None           # (led, share, rising) of that LED
+    edge: tuple | None = None           # (led, share, rising) of that LED (the first)
+    edges: list = field(default_factory=list)   # [(led, share, rising, t_switch)] long exposures
     offset: float | None = None         # clock - stamp (s): start, else the step's begin
     lock: str = ""                      # GPS lock of the clock: 'locked' / 'no lock' / '?'
     notes: list = field(default_factory=list)
@@ -313,6 +329,8 @@ def decode(f, lv, stamp=None, exposure=None):
     r = Reading(share, on, partial)
     a, b = bool(on[SLOW, ON]), bool(on[SLOW, FIX])
     r.lock = "locked" if a and b else "no lock" if a != b else "?"
+    if exposure and exposure >= STEP_S:
+        return _decode_long(r, lv, stamp, exposure)
     # Gray time of day
     if any(s == SLOW for s, _, _ in partial):
         r.notes.append("the second changes during the exposure (slow LEDs partly lit)")
@@ -344,9 +362,9 @@ def decode(f, lv, stamp=None, exposure=None):
         s0, s1 = INV.get(tuple(p0)), INV.get(tuple(p1))
         if s0 is not None and s1 is not None:
             if (s0 + 1) % 10 == s1:
-                edge, states[0] = (j, sh, True), s1          # comes on at the start of s1
+                edge, states[0] = (j, sh, True), s0          # comes on at the start of s1 = s0 + 1
             elif (s1 + 1) % 10 == s0:
-                edge, states[0] = (j, sh, False), s0         # goes off at the start of s0
+                edge, states[0] = (j, sh, False), s1         # goes off at the start of s0 = s1 + 1
     elif len(first) > 1:
         r.notes.append("several 0.1 ms LEDs partly lit: exposure longer than one step?")
     if None in states:
@@ -356,14 +374,143 @@ def decode(f, lv, stamp=None, exposure=None):
     r.states = states
     frac = sum(st * STEP_S * 10 ** d for d, st in enumerate(states))
     r.tod = h * 3600 + m * 60 + s + frac
+    if edge is not None:
+        # the switch: the step after the state before it. At a carry (9 -> 0, LED 4 off) the slower
+        # decades' and the seconds' LEDs latch a few µs after LED 4 (data passes LED by LED): in a
+        # frame that reads at all they still show the state before the carry, so always count
+        # from the state before (+ 0.1 ms) and never from the 0 after it
+        r.tod += STEP_S
     r.valid = True
     if edge is not None and exposure:
         j, sh, rising = edge
         t_switch = r.tod + delay_us(FAST, j) * 1e-6
         r.start = t_switch - (exposure * (1 - sh) if rising else exposure * sh)
         r.edge = edge
+        r.edges = [(j, sh, rising, t_switch)]
     elif edge is not None:
         r.edge = edge
+    if stamp is not None and np.isfinite(stamp):
+        r.offset = wrap_day((r.start if r.start is not None else r.tod) - stamp)
+    return r
+
+
+def _decade_runs(bits, part, shares):
+    """States before an exposure in which the partly lit LEDs `part` of a Johnson decade each
+    switched once: [(state before, [(led, step 1.., rising)])]. Step k goes from state s to s + 1
+    and changes LED s % 5 (on below 5, off from 5); the other LEDs keep their state's value."""
+    n = len(part)
+    out = []
+    for s0 in range(10):
+        steps = [((s0 + k) % 5, k + 1, (s0 + k) % 10 < 5) for k in range(n)]
+        if sorted(j for j, _, _ in steps) != sorted(part):
+            continue
+        if any(bits[j] != JOHNSON[s0][j] for j in range(5) if j not in part):
+            continue
+        # order in time: a LED coming on earlier is lit longer, one going off earlier shorter
+        t = [(1 - shares[j]) if up else shares[j] for j, _, up in steps]
+        if any(t[k] > t[k + 1] + 0.05 for k in range(n - 1)):
+            continue
+        out.append((s0, steps))
+    return out
+
+
+def _decode_long(r, lv, stamp, exposure):
+    """Exposures of 0.1 ms and longer: the slowest decade whose LEDs switch at most once in the
+    exposure (T < 5 steps) times it; faster decades are averaged out and not read. Each partly
+    lit LED of that decade gives the start, t_switch - T (1 - s) coming on, t_switch - T s
+    going off; carries into slower decades and the seconds are followed through (a carry LED that
+    latched after the exposure shows the state before it: counted from the state before)."""
+    T = exposure
+    usable = [d for d in range(4) if T < 5 * STEP_S * 10 ** d]
+    if not usable:
+        r.why = f"exposure {T:.2f} s: too long for the decades (< 0.5 s)"
+        return r
+    d0 = usable[0]
+    S = STEP_S * 10 ** d0
+    sh, on = r.share, r.on
+    r.partial = [(st, j, x) for st, j, x in r.partial if st == SLOW or j >= 5 * d0]
+    part = {d: [j - 5 * d for st, j, _ in r.partial if st == FAST and 5 * d <= j < 5 * d + 5]
+            for d in range(d0, 4)}
+    bits = {d: [int(x) for x in on[FAST, 5 * d:5 * d + 5]] for d in range(d0, 4)}
+    runs = _decade_runs(bits[d0], part[d0], sh[FAST, 5 * d0:5 * d0 + 5])
+    if len(runs) != 1:
+        r.why = (f"the {S * 1e3:g} ms decade does not read" if not runs else
+                 f"the {S * 1e3:g} ms decade reads {len(runs)} ways")
+        return r
+    s0, steps = runs[0]
+    # a carry into the next decade happens inside the exposure when this one passes 9 -> 0; its LED
+    # latches µs later: partly lit, or still the state before (never the state after)
+    carry = any((s0 + k - 1) % 10 == 9 for _, k, _ in steps)
+    # when in the exposure the carry came: the share of LED 4 going off (9 -> 0) is the part
+    # before it. Slower LEDs fully lit or dark show the state before it when it came late, the
+    # state after it when it came early (long exposures); partly lit: the state before
+    after = carry and float(sh[FAST, 5 * d0 + 4]) < 0.5
+    pre = {d0: s0}
+    for d in range(d0 + 1, 4):
+        st = None
+        if not part[d]:
+            st = INV.get(tuple(bits[d]))
+            if st is not None and after:
+                st = (st - 1) % 10
+        elif len(part[d]) == 1 and carry:
+            j = part[d][0]
+            p0, p1 = list(bits[d]), list(bits[d])
+            p0[j], p1[j] = 0, 1
+            a, b = INV.get(tuple(p0)), INV.get(tuple(p1))
+            if a is not None and b == (a + 1) % 10:
+                st = a
+            elif b is not None and a == (b + 1) % 10:
+                st = b
+        if st is None:
+            r.why = f"the {STEP_S * 10 ** d * 1e3:g} ms decade does not read"
+            return r
+        pre[d] = st
+        carry = carry and st == 9
+    full_second = carry                              # the 100 ms decade passes 9 -> 0 inside
+    # Gray seconds: partly lit LEDs only with a full second inside; then the value before it
+    sp = [j for st, j, _ in r.partial if st == SLOW]
+    vals = []
+    for combo in range(1 << len(sp)):
+        b2 = on[SLOW].copy()
+        for k, j in enumerate(sp):
+            b2[j] = bool(combo >> k & 1)
+        v = [ungray(sum(int(b2[first + k]) << k for k in range(6))) - off for _, first, off in FIELDS]
+        if 0 <= v[0] < 24 and 0 <= v[1] < 60 and 0 <= v[2] < 60:
+            vals.append(v[0] * 3600 + v[1] * 60 + v[2])
+    if sp and full_second:
+        pairs = [v for v in vals if (v + 1) % 86400 in vals]
+        sec = pairs[0] if len(pairs) == 1 else None
+    elif sp:
+        sec = None
+    else:
+        sec = vals[0] if vals else None
+        if sec is not None and full_second and after:
+            sec = (sec - 1) % 86400
+    if sec is None:
+        r.why = "the seconds do not read" + (" (a change not matched by the decades)" if sp else "")
+        return r
+    r.hms = (sec // 3600, sec // 60 % 60, sec % 60)
+    r.states = [pre.get(d) for d in range(4)]
+    v0 = sec + sum(pre[d] * STEP_S * 10 ** d for d in range(d0, 4))
+    r.valid = True
+    if not steps:                                    # inside one step of this decade
+        r.tod = v0
+        r.notes.append(f"exposure inside one {S * 1e3:g} ms step: start within it")
+    else:
+        starts, r.edges = [], []
+        for j, k, up in steps:
+            jj = 5 * d0 + j
+            t_sw = v0 + k * S + delay_us(FAST, jj) * 1e-6
+            x = float(sh[FAST, jj])
+            starts.append(t_sw - (T * (1 - x) if up else T * x))
+            r.edges.append((jj, x, up, t_sw))
+        r.tod = v0 + S
+        r.start = float(np.mean(starts))
+        r.edge = (r.edges[0][0], r.edges[0][1], r.edges[0][2])
+        if len(starts) > 1:
+            r.notes.append(f"{len(starts)} LEDs switched: starts agree to "
+                           f"{(max(starts) - min(starts)) * 1e6:.0f} µs")
+    r.notes.append(f"timed by the {S * 1e3:g} ms decade (exposure {T * 1e3:g} ms)")
     if stamp is not None and np.isfinite(stamp):
         r.offset = wrap_day((r.start if r.start is not None else r.tod) - stamp)
     return r
@@ -385,27 +532,31 @@ def summarize(fluxes, stamps, exposure):
                       and r.offset is not None])
     if len(clean):
         out["step_offset"] = (float(np.median(clean)), float(clean.min()), float(clean.max()), len(clean))
-    ev = [(k, r) for k, r in enumerate(reads) if r.valid and r.edge is not None]
+    ev = [(k, r) for k, r in enumerate(reads) if r.valid and r.edges]
     out["events"] = len(ev)
     if len(ev) < 4 or not exposure:
         return out
     k = np.array([e[0] for e in ev])
-    s = np.array([e[1].edge[1] for e in ev])
-    rising = np.array([e[1].edge[2] for e in ev])
-    tc = np.array([e[1].tod + delay_us(FAST, e[1].edge[0]) * 1e-6 for e in ev])
     t = stamps[k] - stamps[k[0]]
+    edges = [r.edges for _, r in ev]
+    rising = np.array([sum(up for _, _, up, _ in ed) > len(ed) / 2 for ed in edges])
+
+    def offsets(T):
+        return wrap_day(np.array([np.mean([t_sw - (T * (1 - x) if up else T * x) for _, x, up, t_sw in ed])
+                                  for ed in edges]) - stamps[k])
 
     def fit(T):
-        o = wrap_day(tc - np.where(rising, T * (1 - s), T * s) - stamps[k])
+        o = offsets(T)
         A = np.column_stack([np.ones_like(o), t])
-        good = np.abs(o - np.median(o)) < 1e-3                # a misread second is 1 s off
+        good = np.abs(o - np.median(o)) < max(1e-3, 0.2 * T)    # a misread second is 1 s off
         c = np.zeros(2)
-        for _ in range(3):
+        for _ in range(4):
             if good.sum() < 3:
                 break
             c = np.linalg.lstsq(A[good], o[good], rcond=None)[0]
             res = o - A @ c
-            good = np.abs(res - np.median(res[good])) < 50e-6
+            mad = 1.4826 * np.median(np.abs(res[good] - np.median(res[good])))
+            good = np.abs(res - np.median(res[good])) < max(50e-6, 5 * mad)
         res = o - A @ c
         return c, res, good
 
@@ -413,8 +564,11 @@ def summarize(fluxes, stamps, exposure):
     c, res, good = fit(exposure)
     out.update(offset=float(c[0]), drift_ppm=float(c[1] * 1e6), rms_us=float(np.std(res[good]) * 1e6),
                outliers=int((~good).sum()))
+    if good.sum() > 3:
+        out["offset_err_us"] = out["rms_us"] / np.sqrt(good.sum())
     if 0 < rising.sum() < len(rising):
-        Ts = np.arange(max(0.0, exposure - 100e-6), exposure + 100e-6, 0.25e-6)
+        span, step = max(100e-6, 0.02 * exposure), max(0.25e-6, exposure / 4000)
+        Ts = np.arange(max(step, exposure - span), exposure + span, step)
         sp = []
         for T in Ts:
             _, rr, g = fit(T)
@@ -429,12 +583,13 @@ def summary_text(sm, exposure=None):
         med, lo, hi, n = sm["step_offset"]
         lines.append(f"clock - stamp, {n} whole frames: {med * 1e3:+.2f} ms "
                      f"({lo * 1e3:+.2f} .. {hi * 1e3:+.2f}; each to its 0.1 ms step)")
-    lines.append(f"{sm['events']} frames with one switching 0.1 ms LED"
+    lines.append(f"{sm['events']} frames with a switching LED"
                  + (f" ({sm['rising']} coming on)" if "rising" in sm else ""))
     if "offset" in sm:
         lines.append(f"clock - stamp at the first: {sm['offset'] * 1e3:+.4f} ms, "
                      f"drift {sm['drift_ppm']:+.2f} ppm")
         lines.append(f"scatter {sm['rms_us']:.2f} µs rms, {sm['outliers']} outliers"
+                     + (f", offset ± {sm['offset_err_us']:.2f} µs" if "offset_err_us" in sm else "")
                      + (f" (exposure {exposure * 1e6:.1f} µs)" if exposure else ""))
     if "exposure_fit_us" in sm:
         lines.append(f"exposure that fits best: {sm['exposure_fit_us']:.2f} µs")

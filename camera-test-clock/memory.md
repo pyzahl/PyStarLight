@@ -449,3 +449,29 @@ came out 1 s off, and the plain least-squares start of the robust line was dragg
 events "outliers", exposure at the -120 us bound: the earlier unexplained -120 us runs were most likely
 this). Now: per-LED max for lit / levels, robust line starts from the median offset (1 ms gate).
 Test recordings on the Pi deleted at the owner's request (keep, keep2, 2026-12-23: ~22 GB).
+
+### Owner's 65 s GPS recording 2026-12-24 19:40:00 UTC (54 fps, 26 us, 3510 frames) + player decoder
+
+Player panel Test clock (`capture/testclock.py`, playing only: no version bump, no CHANGELOG, owner).
+Run on the Pi with a copy in `~/clocktest/ana/` (`tc_pi.py`): 3426 of 3510 frames read (84: a carry in
+the exposure), 763 edge events (416 rising): clock - camera -49.289 ms at 19:40:00 (= -43.25 at 19:17
+plus -4.4 ppm x 23 min), drift -4.39 ppm, scatter **3.34 us rms, |res| 99 % 6.3 us, max < 12 us**, no
+trend over the 65 s (10 s means within +-0.3 us), exposure fit 26.75 us. Decoder bug found on it and
+fixed: at a 1 ms carry (LED 4 off, 9 -> 0) the slower decades' LEDs latch 1.6-8 us later, so a frame
+that reads shows the 1 ms digit before the carry: count the switch from the state before + 0.1 ms
+(13 events were 1 ms off). The scratch scripts (edges.py) have the same flaw, unfixed: use testclock.
+
+### Long exposure: owner's 10 fps / 91 ms recording 2026-12-24 20:12:00 UTC (90 s, pinhole stop)
+
+Decoder extended (`_decode_long`, exposures >= 0.1 ms): the slowest decade whose LEDs switch at most
+once (T < 5 steps) times the frame; carries into slower decades / seconds: partly lit -> state before,
+fully lit or dark -> before if the carry came late in the exposure, after if early (share of LED 4 of
+the timing decade); levels = medians of clearly on / off frames (the max sat ~3 sigma high: at 99 ms
+that biased the offset by 0.17 ms in the simulation); locate finds the fast strip by its pattern (at
+long exposures its faster decades are a steady 50 %, the slow strip varies more: the player's auto
+pick failed on this recording before the fix). Result: 900 of 901 frames, scatter 623 us rms per frame
+(share noise 0.007 x 91 ms), clock - camera **-57.374 +- 0.021 ms**, drift -4.47 ppm. The trend of the
+26 us recordings (-43.253 at 19:17, -49.289 at 19:40: -4.374 ppm) predicts -57.687 ms: +0.31 ms. 10 fps
+is commensurate with the 100 ms decade (every frame meets it at the same phase: shares 0.42 on / 0.58 off
+in all frames), so start and exposure length are degenerate: +0.31 ms = the start 0.31 ms later, or the
+exposure ~0.54 ms shorter than the recorded 90.995 ms. Next: 9 fps, 99 ms (phase moves 11 ms per frame).

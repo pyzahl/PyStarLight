@@ -794,7 +794,8 @@ class PlayerWindow(QtWidgets.QMainWindow):
                     frames = [mv.read(int(k)) for k in ks]
                     stamps = [self.clock_stamp(int(k), f) for k, f in zip(ks, frames)]
                     lay = testclock.locate([f.image for f in frames],
-                                           None if None in stamps else np.array(stamps))
+                                           None if None in stamps else np.array(stamps),
+                                           self.clock_exposure(int(ks[0])))
                     # each LED's levels from more frames (a Gray bit may be lit in few)
                     ks = np.unique(np.linspace(0, n - 1, min(n, 400)).astype(int))
                     fl = []
@@ -852,11 +853,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
         r = self.clock_reading = testclock.decode(lay.flux(self.img), lv, stamp, self.clock_exposure(i))
         C["leds"].setText(lay.note)
         if r.valid:
-            C["clock"].setText(testclock.hms(r.tod) + "  (0.1 ms step)")
+            C["clock"].setText(testclock.hms(r.tod) + ("  (0.1 ms step)" if not r.edges or
+                                                        r.edges[0][0] < 5 else ""))
             if r.start is not None:
                 j, sh, rising = r.edge
                 C["start"].setText(f"{testclock.hms(r.start, 6)}  (LED {j} {'on' if rising else 'off'}, "
-                                   f"lit {100 * sh:.0f} %)")
+                                   f"lit {100 * sh:.0f} %)" if len(r.edges) < 2 else
+                                   f"{testclock.hms(r.start, 6)}  (mean of {len(r.edges)} LEDs)")
             else:
                 C["start"].setText("within the 0.1 ms step" + ("" if r.edge is None else
                                                                  " (exposure unknown)"))
