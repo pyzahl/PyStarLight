@@ -494,7 +494,7 @@ static void print_layout(Strip &s) {
 
 static void help() {
   Serial.println("T hh:mm:ss[.f]  D yyyy-mm-dd  U unix[.f]  N NTP sync (WiFi)  A all on  O all off  R run  "
-                 "G 0..31  L layout  X self test  ? help");
+                 "G 0..31  L layout  X self test  Q time (us)  ? help");
   Serial.println("C <part> <colour>: part 0..3 = fast decade 0.1/1/10/100 ms, F fast REF, S seconds, "
                  "M minutes, H hours, T all three, R slow REF, X FIX, * all; colour: r g b (rg = yellow), w");
 }
@@ -502,9 +502,6 @@ static void help() {
 // NTP over WiFi (only with secrets.h): one SNTP time sets the clock, then WiFi goes off again so it
 // cannot disturb the face. Runs in the io task (core 0); the face task on core 1 keeps going. A few ms
 // accurate: a start for the seconds, the GPS PPS takes over once locked (then NTP is skipped).
-#define NTP_MAGIC 0x4e545031u                        // 'NTP1': the system time was set by NTP before a restart
-RTC_NOINIT_ATTR static uint32_t ntp_magic;           // survives esp_restart (not a power-up)
-
 static void ntp_sync() {
 #ifdef WIFI_SSID
   if (get_model().fix) { Serial.println("GPS lock: NTP skipped"); return; }
@@ -572,18 +569,13 @@ static void ntp_sync() {
       int64_t utc = (int64_t)tv.tv_sec * 1000000LL + tv.tv_usec + (esp_timer_get_time() - local);
       if (!get_model().fix) { set_utc(utc); time_src = "ntp"; }
       Serial.printf("NTP: clock set from %s\n", used);
-      // WiFi leaves something running that slows the SPI start 10 -> 30-50 us even after WIFI_OFF and
-      // esp_wifi_deinit: restart without WiFi; the system time runs on through a software restart
-      ntp_magic = NTP_MAGIC;
-      Serial.println("NTP: restart without WiFi (the time is kept)");
-      Serial.flush();
-      esp_restart();
     }
     esp_sntp_stop();
   }
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
-  esp_wifi_deinit();                                 // unload the driver too
+  esp_wifi_deinit();                                 // unload the driver too: WiFi is off for good
+  // (no restart: a restart kept the system time but lost the boot, ~250 ms: camera test 2026-12-24)
   if (getCpuFrequencyMhz() != 240) {                 // WiFi left the CPU at 80 MHz: the SPI start took 3x
     Serial.printf("NTP: CPU at %u MHz after WiFi: back to 240\n", getCpuFrequencyMhz());
     setCpuFrequencyMhz(240);
@@ -656,6 +648,7 @@ static void command(char *c) {
     case 'L': print_layout(fast); print_layout(slow); break;
     case 'X': Serial.println(self_test() ? "self test OK" : "self test FAILED"); break;
     case 'N': ntp_sync(); break;
+    case 'Q': Serial.printf("Q %lld\n", (long long)utc); break;   // the clock's UTC (us) at the command
     case 'C': set_color(c + 1); break;
     default: help();
   }
@@ -693,19 +686,7 @@ static void io_task(void *) {
   Serial.println(self_test() ? "self test OK" : "self test FAILED");
   help();
 #ifdef WIFI_SSID
-  if (esp_reset_reason() == ESP_RST_SW && ntp_magic == NTP_MAGIC) {   // back from the NTP restart
-    struct timeval tv;
-    portDISABLE_INTERRUPTS();
-    gettimeofday(&tv, nullptr);
-    int64_t local = esp_timer_get_time();
-    portENABLE_INTERRUPTS();
-    set_utc((int64_t)tv.tv_sec * 1000000LL + tv.tv_usec + (esp_timer_get_time() - local));
-    time_src = "ntp";
-    Serial.println("NTP: time kept through the restart, WiFi stays off");
-  } else {
-    ntp_sync();                                      // the start time (restarts when it worked)
-  }
-  ntp_magic = 0;
+  ntp_sync();                                        // the start time; WiFi off and unloaded afterwards
 #endif
   face_pause = false;
   char line[64];
