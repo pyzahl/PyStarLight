@@ -206,7 +206,8 @@ def test_calibration_window_at_one_fps():
     assert lv.cal == 2
     reads = [tc.decode(f, lv, stamps[k], T) for k, f in enumerate(fl)]
     why = [r.why for r in reads if not r.valid]
-    assert why.count("calibration (all LEDs on)") == 2 and why.count("touches the calibration window") == 4
+    assert why.count("calibration (all LEDs on)") >= 2           # (frames mostly inside count too)
+    assert why.count("calibration (all LEDs on)") + why.count("touches the calibration window") == 6
     timed = [(r, x) for r, x in zip(reads, a) if r.start is not None]
     assert len(timed) >= 60
     assert max(abs(r.start - x) for r, x in timed) < 0.01 * T

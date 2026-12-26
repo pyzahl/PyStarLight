@@ -241,6 +241,7 @@ class Levels:
     cross: np.ndarray = field(default_factory=lambda: np.zeros(2))   # spill from each neighbour
     cal: int = 0                        # calibration frames the on levels came from
     own: np.ndarray | None = None       # (2, 22) bool: on level seen in the clip's own frames
+    noise: np.ndarray = field(default_factory=lambda: np.zeros((2, N)))   # share rms, fully on / off
 
 
 def unmix(f, cross):
@@ -277,6 +278,21 @@ def _spill(fl, lv):
 
 
 def levels(fluxes):
+    """Levels of the LED light (see _levels_core), with each LED's share noise (rms in the frames
+    where it is clearly on or off: faint LEDs, e.g. red seconds through a small stop, ~8 %)."""
+    fl = np.asarray(fluxes, float)
+    lv = _levels_core(fl)
+    sh = (unmix(fl, lv.cross) - lv.lo) / np.where(lv.hi - lv.lo > 0, lv.hi - lv.lo, 1.0)
+    for s in range(2):
+        for j in range(N):
+            x = sh[:, s, j]
+            parts = [x[x > 0.75] - 1, x[x < 0.25]]
+            dev = np.concatenate([p for p in parts if len(p) >= 3]) if any(len(p) >= 3 for p in parts) else []
+            lv.noise[s, j] = float(1.4826 * np.median(np.abs(dev - np.median(dev)))) if len(dev) >= 6 else 0.0
+    return lv
+
+
+def _levels_core(fluxes):
     """Levels (below) of the LED light with the neighbours' spill taken out first: an LED's full
     level is mostly seen with lit neighbours, so without that a partly lit LED next to dark ones
     reads ~1.5 % low (a 2.4 ms split between LEDs coming on and going off at 99 ms, small stop)."""
@@ -317,7 +333,8 @@ def levels(fluxes):
 def calibration_frames(fl):
     """Frames inside the clock's calibration window (firmware CAL_START_S / CAL_LEN_S: all LEDs on
     for a moment each minute, when its switch is on): every LED lit in the recording (gap aside)
-    at >= 85 % of its brightest. Never by chance: the slow strip would have to read 22:40:40."""
+    at >= 60 % of its brightest (in the window the strips sag: the red seconds LEDs to ~75 %).
+    Never by chance: all 18 Gray bits lit, the slow strip would have to read 22:40:40."""
     fl = np.asarray(fl, float)
     mx = fl.max(axis=0)
     mn = fl.min(axis=0)
@@ -327,8 +344,13 @@ def calibration_frames(fl):
     use[FAST, GAP] = False
     if use[SLOW, :20].sum() < 15:                   # the Gray bits must be part of it
         return np.zeros(0, int)
-    ok = np.all(((fl - dark) >= 0.85 * (mx - dark)) | ~use, axis=(1, 2))
-    return np.flatnonzero(ok)
+    ok = np.all(((fl - dark) >= 0.6 * (mx - dark)) | ~use, axis=(1, 2))
+    cand = np.flatnonzero(ok)
+    if len(cand) > 1:               # frames only partly inside the window are dimmer: keep the full ones
+        span = np.where(mx - dark > 0, mx - dark, 1)
+        lvl = np.array([np.median(((fl[k] - dark) / span)[use]) for k in cand])
+        cand = cand[lvl >= 0.92 * lvl.max()]
+    return cand
 
 
 def _levels(fluxes):
@@ -376,7 +398,9 @@ def _levels(fluxes):
                 low = x < mn[s, j] + 0.05 * span
                 # its own off level only when seen (nearly) off: at a frame rate commensurate with
                 # the clock a LED may show the same partial share in every frame
-                lo[s, j] = float(np.median(x[low])) if mn[s, j] - dark < 0.03 * span and low.sum() >= 3 \
+                # (dim LEDs, the red seconds, sit ~10 % of their span above the strip's dark: scattered
+                # light; a constant partial share at a commensurate rate is higher, e.g. 17 %)
+                lo[s, j] = float(np.median(x[low])) if mn[s, j] - dark < 0.15 * span and low.sum() >= 3 \
                     else dark
     return Levels(lo, hi, lit, own=own)
 
@@ -421,13 +445,15 @@ def decode(f, lv, stamp=None, exposure=None):
     on = share > 0.5
     partial = [(FAST, j, float(share[FAST, j])) for j in range(20)
                if PART_LO < share[FAST, j] < PART_HI and lv.lit[FAST, j]]
+    # slow strip: partly lit only clearly beyond its noise (faint red seconds: ~8 %)
     partial += [(SLOW, j, float(share[SLOW, j])) for j in SLOW_DATA
-                if SLOW_PART[0] < share[SLOW, j] < SLOW_PART[1] and lv.lit[SLOW, j]]
+                if max(SLOW_PART[0], 4 * lv.noise[SLOW, j]) < share[SLOW, j]
+                < min(SLOW_PART[1], 1 - 4 * lv.noise[SLOW, j]) and lv.lit[SLOW, j]]
     r = Reading(share, on, partial)
     a, b = bool(on[SLOW, ON]), bool(on[SLOW, FIX])
     r.lock = "locked" if a and b else "no lock" if a != b else "?"
     gray_bits = share[SLOW, SLOW_DATA]
-    if np.all(gray_bits > 0.85):            # all 18 Gray bits on: only the calibration window does that
+    if np.all(gray_bits > 0.6):             # all 18 Gray bits on: only the calibration window does that
         r.why = "calibration (all LEDs on)"
         return r
     if np.all(gray_bits > PART_LO):         # every Gray bit at least partly lit: part of the exposure in it

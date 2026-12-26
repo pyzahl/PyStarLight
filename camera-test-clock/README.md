@@ -177,6 +177,43 @@ The status line, sent once per second over USB, names the source: `boot`, `seria
 
 The decoder is `src/pystarlight/capture/testclock.py`. Keep its layout in step with the firmware.
 
+## First results and recording tips
+
+VEYE IMX265 on the Pi, GPS-triggered, December 2026. The clock ran on its own crystal (no GPS module
+yet, about −4.4 ppm and wandering), so the absolute offset is not yet a GPS-to-GPS comparison.
+
+| clip (UTC) | rate, exposure (recorded) | frames read | exposure measured | clock − stamp |
+|---|---|---|---|---|
+| 12-24 19:40 | 54 fps, 26 µs | all | 25.9 µs | −49.289 ms, scatter 3.3 µs |
+| 12-24 21:07 | 9 fps, 26 µs | all | 26.6 µs | −72.387 ms |
+| 12-24 20:22 | 9 fps, 98.94 ms | all | 99.40 ms | |
+| 12-24 21:49 | 6 fps, 155.66 ms | all | 155.25 ms (per frame 155.35 ± 0.47) | |
+| 12-24 22:16 | 4 fps, 199.99 ms | all | 199.35 ms | |
+| 12-24 23:09 | 54 fps, 4.936 ms | all | 4.742 ± 0.008 ms (−3.9 %) | −22.79 ms |
+| 12-24 23:23 | 3 fps, 133 ms | all | 132.04 ms (per frame 132.51) | only 3 phases |
+| 12-24 23:28 | 54 fps, 0.994 ms | 408 of 540 | 1.0228 ± 0.004 ms (+2.9 %) | 108 calibration frames |
+| 12-24 23:12 | 1 fps, 149.99 ms, window on | 59 of 65 | 146.01 ms (−2.7 %, uncertain) | −22.30 ms (recorded exp.) |
+
+- **The 3.3 µs scatter** at 54 fps is a sawtooth about 11 µs wide: probably the camera starting
+  the exposure on its line clock, not the clock's ISR latency. The stamps sit about 5 ms after the GPS
+  second (trigger delay).
+- **The exposure length differs from the recorded value by up to 4 %** (23:09, 23:28): check the VEYE
+  exposure setting against the clock with a GPS-locked clock before trusting it.
+- **Pick a frame rate that sweeps the clock's phase.** A whole-number rate is commensurate with the
+  clock's 1 s cycle, so only a few phases (3 fps: 3) show up. A rate like 2.9 fps (344828 µs period,
+  `parse_rate` takes it) or 54 fps sweeps every phase and gives rising and falling edges.
+- **1 fps is a single phase.** Every frame looks alike, and each length comes from two LEDs 100 ms
+  apart, T = 0.1 s / (1 − s₁ − s₂). A few % of level error becomes a few % of exposure: the 23:12
+  result (−2.7 %) is good to ±2-5 %, not to its formal ±0.01 %. The start then leans on the length;
+  with the recorded exposure it fits the trend, the free fit is 2.3 ms off. Still within 10 %.
+- **Without the calibration window, 1 fps did not read at all;** with it every frame did. Switch it on
+  (GPIO 33 to GND, or `K`) for slow rates and start the recording at the full minute.
+- **The red seconds LEDs are the weak point:** in the pinhole image about 4× fainter than the others,
+  8.5 % noise from frame to frame. The decoder uses each LED's own noise for the partly-lit test.
+  Brighter seconds (e.g. yellow, `C S rg` or `SEC_COLOR`) would help.
+- **Remaining failures** at 1 ms exposure (about 4 %): a 10 ms / 100 ms carry inside the exposure
+  that the carry chain cannot settle.
+
 ## Serial commands (115200 baud)
 
 | command | does |
