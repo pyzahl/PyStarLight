@@ -112,3 +112,5 @@ ignore = ["E731", "B008", "B905"]
 "src/pystarlight/timestamps/ocr.py" = ["ALL"]
 "src/pystarlight/wcs/manual.py" = ["ALL"]
 "src/pystarlight/wcs/astrometry_client.py" = ["ALL"]
+# Experiment scripts kept as they were run (docs/ideas/tess).
+"docs/ideas/tess/scripts/*" = ["ALL"]
