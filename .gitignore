@@ -50,3 +50,5 @@ mast_data/
 
 # camera-test-clock firmware: WiFi credentials (secrets_example.h is the template)
 camera-test-clock/firmware/**/secrets.h
+# phone snaps and clips of the clock (Pixel names), kept out of git
+camera-test-clock/**/PXL_*

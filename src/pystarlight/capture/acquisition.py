@@ -13,6 +13,22 @@ import time
 from .cameras import try_call
 from .slipguard import buffer_rows  # slipguard
 
+DAY_NS = 86_400 * 10**9
+
+
+def host_stamp(ts_ns, mono_ns=None):
+    """A buffer's host time stamp -> (Pi clock ns, CLOCK_MONOTONIC ns or None).
+
+    Aravis stamps buffers on the real-time clock up to 0.8 / 0.9.2, on CLOCK_MONOTONIC from 0.9.3
+    ("use monotonic time"): a monotonic stamp is years before any UTC start time, so an armed
+    recording never started. A stamp near neither clock is passed through."""
+    real = time.time_ns()
+    if abs(ts_ns - real) < DAY_NS:
+        return ts_ns, mono_ns
+    mono = time.monotonic_ns()
+    if abs(ts_ns - mono) < DAY_NS:
+        return ts_ns + (real - mono), ts_ns if mono_ns is None else mono_ns
+    return ts_ns, mono_ns
 
 class Grabber(threading.Thread):
     """Pops frames from the stream and holds on to only the newest *undecoded* buffer.
@@ -110,7 +126,7 @@ class Grabber(threading.Thread):
             if last_id is not None and fid > last_id + 1:
                 self.dropped += fid - last_id - 1
             last_id = fid
-            frame_ns = buf.get_system_timestamp()
+            frame_ns, mono_ns = host_stamp(buf.get_system_timestamp(), getattr(buf, "mono_ns", None))
             starts = getattr(self.stream, "starts", 0)
             if self.frame_period_ns is not None:
                 if last_ns is not None and starts == last_starts:   # not across a restart
@@ -127,7 +143,7 @@ class Grabber(threading.Thread):
             pulse = None
             if stamper is not None:
                 # the driver's CLOCK_MONOTONIC stamp where the backend has it: no Pi-clock round trip
-                pulse = stamper(frame_ns, getattr(buf, "mono_ns", None))   # None: not anchored yet
+                pulse = stamper(frame_ns, mono_ns)   # None: not anchored yet
                 if (stamper is last_stamper and last_pulse is not None and pulse is not None
                         and stamper.settled):   # not while the rate changes
                     gap = pulse - last_pulse
