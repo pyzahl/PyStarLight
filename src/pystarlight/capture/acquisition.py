@@ -19,9 +19,10 @@ DAY_NS = 86_400 * 10**9
 def host_stamp(ts_ns, mono_ns=None):
     """A buffer's host time stamp -> (Pi clock ns, CLOCK_MONOTONIC ns or None).
 
-    Aravis stamps buffers on the real-time clock up to 0.8 / 0.9.2, on CLOCK_MONOTONIC from 0.9.3
-    ("use monotonic time"): a monotonic stamp is years before any UTC start time, so an armed
-    recording never started. A stamp near neither clock is passed through."""
+    Aravis stamps buffers on the real-time clock up to 0.8.36, on CLOCK_MONOTONIC from 0.8.37 and
+    0.9.3 ("all: use monotonic time"): a monotonic stamp is years before any UTC start time, so an
+    armed recording never started (seen with 0.8.37 on Debian). A stamp near neither clock is
+    passed through."""
     real = time.time_ns()
     if abs(ts_ns - real) < DAY_NS:
         return ts_ns, mono_ns
