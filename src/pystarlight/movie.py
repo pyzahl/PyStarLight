@@ -48,18 +48,36 @@ class MovieReader:
         raise NotImplementedError
 
     def read(self, index: int) -> Frame:
+        """Read one frame (implemented by each reader).
+
+        Args:
+            index (int): frame number, 0-based.
+
+        Returns:
+            Frame: pixels, date / time and status.
+        """
         raise NotImplementedError
 
     def close(self) -> None:
+        """Release the file; safe to call more than once."""
         pass
 
     @property
     def shape(self) -> tuple[int, int]:
+        """Frame shape (rows, columns), from frame 0."""
         return self.read(0).image.shape
 
     def frames(self, start: int = 0, stop: Optional[int] = None, step: int = 1) -> Iterator[Frame]:
-        """Yield frames start..stop (stop inclusive, like PyMovie's 'stop at frame').
-        A negative step runs backwards."""
+        """Iterate over frames start..stop (stop inclusive, like PyMovie's 'stop at frame').
+
+        Args:
+            start (int): first frame.
+            stop (int | None): last frame, included; None: the last (step > 0) or frame 0 (step < 0).
+            step (int): frame step; negative runs backwards.
+
+        Yields:
+            Frame: each frame in turn.
+        """
         if stop is None:
             stop = len(self) - 1 if step > 0 else 0
         rng = range(start, stop + 1, step) if step > 0 else range(start, stop - 1, step)
@@ -96,6 +114,16 @@ class AviReader(MovieReader):
     """
 
     def __init__(self, path: str, sharpcap_timestamps: bool = False):
+        """Open a video through OpenCV's FFmpeg backend.
+
+        Args:
+            path (str): the video.
+            sharpcap_timestamps (bool): read the .NET-ticks time stamp in the first 8 bytes of each
+                frame (SharpCap 8-bit AVI).
+
+        Raises:
+            IOError: the file cannot be opened.
+        """
         import cv2
         self._cv2 = cv2
         self.path = str(path)
@@ -131,6 +159,18 @@ class AviReader(MovieReader):
             self._next = index
 
     def read(self, index: int) -> Frame:
+        """Read one frame.
+
+        Args:
+            index (int): frame number, 0-based.
+
+        Returns:
+            Frame: pixels (native dtype), date / time when the format carries them
+            (8-bit gray; time stamps only for SharpCap).
+
+        Raises:
+            IOError: the frame cannot be read.
+        """
         self._seek(index)
         ok, bgr = self._cap.read()
         if not ok:
@@ -143,6 +183,7 @@ class AviReader(MovieReader):
         return Frame(index, img, date, time)
 
     def close(self):
+        """Release the OpenCV capture."""
         self._cap.release()
 
 
@@ -157,6 +198,14 @@ class SerReader(MovieReader):
     RGB/BGR files (ColorID 100/101) are converted to gray; Bayer data is read as mono."""
 
     def __init__(self, path: str):
+        """Open a SER file (memory-mapped).
+
+        An unfinished recording of PyStarLight's capture (a `.times` sidecar) is read with the sidecar's
+        time stamps (a warning says so); a `.ser.meta.json` sidecar adds station data to the metadata.
+
+        Args:
+            path (str): the .ser file.
+        """
         self.path = str(path)
         with open(self.path, 'rb') as f:
             hdr = f.read(SER_HEADER_SIZE)
@@ -221,6 +270,15 @@ class SerReader(MovieReader):
         return self._count
 
     def read(self, index: int) -> Frame:
+        """Read one frame.
+
+        Args:
+            index (int): frame number, 0-based.
+
+        Returns:
+            Frame: pixels (native dtype), date / time when the format carries them
+            (UTC from the trailer or the .times sidecar).
+        """
         raw = self._data[index]
         if self.planes == 1:
             img = np.array(raw[:, :, 0], dtype=self.dtype.newbyteorder('='))
@@ -234,6 +292,7 @@ class SerReader(MovieReader):
         return Frame(index, img, date, time)
 
     def close(self):
+        """Drop the memory map; safe to call twice."""
         self.__dict__.pop('_data', None)        # safe to call twice
 
 
@@ -297,6 +356,17 @@ class AdvReader(MovieReader):
     (PyMovie's aav_bad_frames list)."""
 
     def __init__(self, path: str):
+        """Open an ADV2 / AAV file in Adv2's global slot.
+
+        Frame 0's exposure goes into the metadata as EXPOSURE-S (the time stamps read are the exposure
+        start, station.time_reference).
+
+        Args:
+            path (str): the .adv / .aav file.
+
+        Raises:
+            ImportError: Adv2's native library does not load on this machine.
+        """
         _patch_adv2_for_numpy2()
         self.path = str(path)
         with _ADV_LOCK:
@@ -328,6 +398,20 @@ class AdvReader(MovieReader):
         return self._r.CountMainFrames
 
     def read(self, index: int) -> Frame:
+        """Read one frame.
+
+        Args:
+            index (int): frame number, 0-based.
+
+        Returns:
+            Frame: pixels (native dtype), date / time when the format carries them.
+
+        The time is Adv2's StartOfExposureTimestamp (as PyMovie); a zero mid-exposure time means no
+        time stamp (date / time None). AAV frames get status['bad_integration'].
+
+        Raises:
+            IOError: Adv2 reports an error for the frame.
+        """
         with _ADV_LOCK:
             if _ADV_OWNER is not self:          # another reader (or a close) took the slot
                 self._open()
@@ -348,6 +432,7 @@ class AdvReader(MovieReader):
         return Frame(index, image, date or None, time, status)
 
     def close(self):
+        """Close the file if this reader holds Adv2's global slot; safe to call twice."""
         global _ADV_OWNER
         with _ADV_LOCK:
             if _ADV_OWNER is self:
@@ -363,6 +448,11 @@ class RavfReader(MovieReader):
     changing the file (`capture.recorder.repair` finishes it in place); `recovered` is True."""
 
     def __init__(self, path: str):
+        """Open a RAVF file; an unfinished one (no index) is read by rebuilding the index, the file unchanged.
+
+        Args:
+            path (str): the .ravf file.
+        """
         from ravf import RavfReader as _Ravf
         from ravf.ravf_header import RavfHeader
         from ravf.ravf_index import RavfIndex
@@ -390,6 +480,18 @@ class RavfReader(MovieReader):
         return self._r.frame_count()
 
     def read(self, index: int) -> Frame:
+        """Read one frame.
+
+        Args:
+            index (int): frame number, 0-based.
+
+        Returns:
+            Frame: pixels (native dtype), date / time when the format carries them
+            (start of exposure), RAVF status.
+
+        Raises:
+            IOError: the ravf package reports an error for the frame.
+        """
         err, image, info, status = self._r.getPymovieMainImageAndStatusData(self._fh, index)
         if err:
             raise IOError(f'RAVF frame {index}: {err}')
@@ -397,6 +499,7 @@ class RavfReader(MovieReader):
                      info.get('start_timestamp_time'), dict(status))
 
     def close(self):
+        """Close the file."""
         self._fh.close()
 
 
@@ -418,6 +521,14 @@ class FitsFolderReader(MovieReader):
     PATTERNS = ('*.fits', '*.fit', '*.fts')
 
     def __init__(self, folder: str):
+        """Open a folder of single-frame FITS files (natural sort order).
+
+        Args:
+            folder (str): the folder (.fits, .fit, .fts).
+
+        Raises:
+            IOError: no FITS files in it.
+        """
         from astropy.io import fits
         self._fits = fits
         self.path = str(folder)
@@ -433,6 +544,18 @@ class FitsFolderReader(MovieReader):
         return len(self.files)
 
     def read(self, index: int) -> Frame:
+        """Read one frame.
+
+        Args:
+            index (int): frame number, 0-based.
+
+        Returns:
+            Frame: pixels (native dtype), date / time when the format carries them
+            (DATE-OBS, else MIDTIME), uint16.
+
+        Big-endian float data is clipped to 1..65535 first; QHY174M frames with partial GPS data are
+        rebuilt from GPS_ST / GPS_SU and flagged status['gps_partial'].
+        """
         img, hdr = self._fits.getdata(self.files[index], 0, header=True)
         if img.dtype in (np.dtype('>f8'), np.dtype('>f4')):
             img = np.clip(img, 1, 65535)
@@ -454,9 +577,18 @@ class FitsFolderReader(MovieReader):
 # --------------------------------------------------------------------------- factory
 
 def object_name(metadata: dict, path: str | os.PathLike | None = None) -> str:
-    """The observed object as the recording names it: OBJNAME (RAVF, ADV), OBJECT (FITS), else
-    the file name's part before the date, as ASTRID names files (<object>_<yyyymmdd>_...;
-    'None' when nothing was entered there). '' if none."""
+    """The observed object as the recording names it.
+
+    OBJNAME (RAVF, ADV), OBJECT (FITS), else the file name's part before the date, as ASTRID names
+    files (<object>_<yyyymmdd>_...; 'None' when nothing was entered there).
+
+    Args:
+        metadata (dict): the recording's metadata.
+        path (str | os.PathLike | None): the recording's path.
+
+    Returns:
+        str: the object; '' if none.
+    """
     for key in ('OBJNAME', 'OBJECT', 'Object', 'OBJ-NAME'):
         v = str(metadata.get(key, '') or '').strip()
         if v and v != 'None':
@@ -469,7 +601,15 @@ def object_name(metadata: dict, path: str | os.PathLike | None = None) -> str:
 
 
 def open_movie(path: str, **kwargs) -> MovieReader:
-    """Open a movie file or a FITS folder. kwargs go to the reader (e.g. sharpcap_timestamps)."""
+    """Open a movie file or a FITS folder with the reader for its format.
+
+    Args:
+        path (str): file or folder.
+        **kwargs: passed to AviReader (e.g. sharpcap_timestamps).
+
+    Returns:
+        MovieReader: the open reader (a context manager).
+    """
     p = Path(path)
     if p.is_dir():
         return FitsFolderReader(str(p))
@@ -484,5 +624,12 @@ def open_movie(path: str, **kwargs) -> MovieReader:
 
 
 def split_fields(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Interlaced video: (top field = even rows, bottom field = odd rows)."""
+    """The two fields of an interlaced frame.
+
+    Args:
+        image (numpy.ndarray): the frame.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: (top field = even rows, bottom field = odd rows), views.
+    """
     return image[0::2, :], image[1::2, :]

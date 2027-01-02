@@ -31,7 +31,14 @@ NEAR_TIMEOUT_S = 120          # local solve near the expected position, then the
 
 
 def scale_hint(header) -> Optional[float]:
-    """Arcsec per pixel from FOCALLEN and XPIXSZ, None if either is missing."""
+    """Plate scale from the FITS header's optics.
+
+    Args:
+        header (dict | astropy.io.fits.Header): FOCALLEN (mm) and XPIXSZ (um).
+
+    Returns:
+        float | None: arcsec per pixel; None if either is missing.
+    """
     f, pix = header.get('FOCALLEN'), header.get('XPIXSZ')
     return 206.265 * float(pix) / float(f) if f and pix else None
 
@@ -47,8 +54,20 @@ def _site(header, site=None):
 
 
 def alt_az(ra, dec, time_iso, site):
-    """(altitude, azimuth) in degrees of RA/Dec at that UTC time and site. Offline: astropy's
-    bundled Earth-orientation data, no download (arcsecond-level errors don't matter here)."""
+    """Altitude and azimuth of a sky position at a time and site.
+
+    Offline: astropy's bundled Earth-orientation data, no download (arcsecond-level errors do not
+    matter here).
+
+    Args:
+        ra (float): right ascension, deg.
+        dec (float): declination, deg.
+        time_iso (str): UTC time, ISO format.
+        site (dict): {'lat', 'lon' (deg), 'ele' (m)}.
+
+    Returns:
+        tuple[float, float]: (altitude, azimuth), deg.
+    """
     import astropy.units as u
     from astropy.coordinates import AltAz, EarthLocation, SkyCoord
     from astropy.time import Time
@@ -62,7 +81,15 @@ def alt_az(ra, dec, time_iso, site):
 
 
 def field_size(wcs, shape) -> tuple[float, float]:
-    """(width, height) of the field in degrees, between the midpoints of opposite edges."""
+    """Size of the field between the midpoints of opposite edges.
+
+    Args:
+        wcs (astropy.wcs.WCS): the solution.
+        shape (tuple[int, int]): image (height, width).
+
+    Returns:
+        tuple[float, float]: (width, height), deg.
+    """
     from astropy.coordinates import SkyCoord
     h, w = shape
 
@@ -74,6 +101,15 @@ def field_size(wcs, shape) -> tuple[float, float]:
 
 
 def hms_dms(ra, dec) -> tuple[str, str]:
+    """Sexagesimal text of a sky position.
+
+    Args:
+        ra (float): right ascension, deg.
+        dec (float): declination, deg.
+
+    Returns:
+        tuple[str, str]: ('hhhmmmss.ss', '+ddhmmmss') as astropy writes them (RA to 0.1 s, Dec to 1").
+    """
     from astropy.coordinates import SkyCoord
     c = SkyCoord(ra, dec, unit='deg')
     with np.errstate(invalid='ignore'):     # astropy 8 + numpy 2.5 warn spuriously (radec_text)
@@ -88,14 +124,35 @@ def solve_stack(image: np.ndarray, header: dict, n_stars: int = 5, workdir: str 
                 cancel: Optional[threading.Event] = None,
                 center: Optional[tuple[float, float]] = None, radius_deg: float = 2.0,
                 timeout: Optional[float] = None) -> dict:
-    """Solve `image` with astrometry.net (local solve-field, or nova with the API key from
-    [astrometry] in the config: see solve_astrometry_net) and describe the field; see the
-    module doc. Blocks for up to the config's timeout: use a thread.
+    """Solve a stacked image with astrometry.net or ASTAP and describe the field (see the module doc).
 
-    center: (ra, dec) deg where the field is expected (e.g. the last solution, the target),
-    searched within radius_deg; if the solve fails there it is tried once more without it.
-    timeout: seconds for the whole-sky solve (a local one; None: the config's, else none): a DSLR
-    photo without a plate-scale hint would search all scales for many minutes."""
+    Local solvers when installed, else nova with the API key from [astrometry] (see
+    solve_astrometry_net). Hot pixels are removed first. Blocks for up to the config's timeout: use a
+    thread.
+
+    Args:
+        image (numpy.ndarray): the stack.
+        header (dict): its FITS header (FOCALLEN, XPIXSZ, DATE-OBS, SITELAT / SITELONG / SITEELEV).
+        n_stars (int): brightest stars to identify.
+        workdir (str): folder for the solver's files.
+        dest (str | None): the WCS file; None: workdir/stack.wcs.fit.
+        scale_arcsec (float | None): plate scale hint; None: from the header.
+        use_simbad (bool): SIMBAD look-ups for names.
+        site (dict | None): observer site for alt / az; None: the header's, else the config's.
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up.
+        center (tuple[float, float] | None): (ra, dec) deg where the field is expected (e.g. the last
+            solution, the target), searched within radius_deg; if the solve fails there it is tried
+            once more without it.
+        radius_deg (float): search radius, deg.
+        timeout (float | None): seconds for the whole-sky solve (a local one; None: the config's, else
+            none): a DSLR photo without a plate-scale hint would search all scales for many minutes.
+
+    Returns:
+        dict: 'job_id', 'wcs' (path), 'width', 'height', 'center' (ra, dec, ra_hms, dec_dms),
+        'scale_arcsec', 'north_deg', 'mirrored', 'field_deg', 'time', 'altaz', 'site', 'stars' and
+        'scale_warning' when the solution disagrees with the hint.
+    """
     from ..config import load
     cfg = load()
     img = np.array(image, dtype=np.float32)
@@ -199,7 +256,21 @@ def solve_fits(path: str, n_stars: int = 5, scale_arcsec: Optional[float] = None
                use_simbad: bool = True, log: Callable[[str], None] = print,
                cancel: Optional[threading.Event] = None,
                center: Optional[tuple[float, float]] = None, radius_deg: float = 2.0) -> dict:
-    """solve_stack for a FITS file; writes <stem>.wcs.fit and <stem>.solve.json next to it."""
+    """solve_stack for a FITS file; writes <stem>.wcs.fit and <stem>.solve.json next to it.
+
+    Args:
+        path (str): the FITS file.
+        n_stars (int): brightest stars to identify.
+        scale_arcsec (float | None): plate scale hint.
+        use_simbad (bool): SIMBAD look-ups for names.
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up.
+        center (tuple[float, float] | None): expected field centre (ra, dec), deg.
+        radius_deg (float): search radius, deg.
+
+    Returns:
+        dict: solve_stack's result plus 'stack' (the FITS path).
+    """
     from astropy.io import fits
     p = Path(path)
     with fits.open(p) as hdul:
@@ -222,6 +293,14 @@ def _json(v):
 
 
 def describe(out: dict) -> str:
+    """The result of solve_stack as text: centre, field, scale, orientation, pointing, stars.
+
+    Args:
+        out (dict): solve_stack's result.
+
+    Returns:
+        str: several lines.
+    """
     c = out['center']
     lines = [f"Centre  RA {c['ra_hms']}  Dec {c['dec_dms']}   ({c['ra']:.4f}, {c['dec']:+.4f} deg)",
              f"Field   {out['field_deg'][0]:.2f} x {out['field_deg'][1]:.2f} deg, "
@@ -240,6 +319,11 @@ def describe(out: dict) -> str:
 
 
 def main(argv=None):
+    """Command line: python -m pystarlight.wcs.solve_stack STACK.fits [--stars] [--scale] [--no-simbad].
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('fits', help='stacked frame (FITS)')
     ap.add_argument('--stars', type=int, default=5, help='brightest stars to identify (default 5)')

@@ -68,7 +68,15 @@ def _simbad_ask(query):
 
 
 def radec_text(ra: float, dec: float) -> str:
-    """'hh:mm:ss.s +dd:mm:ss.s', or '' without a position."""
+    """Sky position as sexagesimal text.
+
+    Args:
+        ra (float): right ascension, deg.
+        dec (float): declination, deg.
+
+    Returns:
+        str: 'hh:mm:ss.s +dd:mm:ss.s', or '' without a finite position.
+    """
     if not (math.isfinite(ra) and math.isfinite(dec)):
         return ''
     from astropy.coordinates import SkyCoord
@@ -95,12 +103,23 @@ class FieldStar:
 
     @property
     def radec(self) -> str:
+        """The star's position as 'hh:mm:ss.s +dd:mm:ss.s' (radec_text)."""
         return radec_text(self.ra, self.dec)
 
     def label(self) -> str:
+        """Name and magnitude, e.g. 'HD 197161 V=8.12'.
+
+        Returns:
+            str: the label ('?' without a name).
+        """
         return f'{self.name or "?"}{self.mag_text()}'
 
     def mag_text(self) -> str:
+        """The magnitude part of the label.
+
+        Returns:
+            str: ' V=..' when known, else ' G=..', else ''.
+        """
         if self.vmag is not None:
             return f' V={self.vmag:.2f}'
         return f' G={self.gmag:.2f}' if self.gmag is not None else ''
@@ -110,8 +129,21 @@ def brightest_stars(image: np.ndarray, n: int = 3, min_sep: int = 15, border: in
                     saturation: Optional[float] = None,
                     stamp: Optional[tuple[int, int]] = None) -> list[FieldStar]:
     """The n brightest stars by fitted flux (not by peak, so wide and saturated stars rank right).
-    stamp: (top, bottom) rows of a burnt-in timestamp (VTI, ADV) never searched; default:
-    detected (solve.stamp_rows), else its saturated digits would be the "brightest stars"."""
+
+    Args:
+        image (numpy.ndarray): the image (or stack).
+        n (int): stars returned.
+        min_sep (int): smallest distance between two peaks, px; peaks in a found star's halo
+            (3 FWHM) belong to it.
+        border (int): rows / columns at the edge not searched, px.
+        saturation (float | None): level counted as saturated; None: 98 % of the brightest pixel.
+        stamp (tuple[int, int] | None): (top, bottom) rows of a burnt-in timestamp (VTI, ADV), never
+            searched; None: detected (solve.stamp_rows), else its saturated digits would be the
+            "brightest stars".
+
+    Returns:
+        list[FieldStar]: up to n stars (position, flux, FWHM, saturated), brightest first.
+    """
     from ..globaltrack import fit_peak
     from .solve import stamp_rows
     img = np.asarray(image, dtype=np.float64)
@@ -141,7 +173,15 @@ def brightest_stars(image: np.ndarray, n: int = 3, min_sep: int = 15, border: in
 
 
 def astrometry_annotations(job_id: int, api_key: Optional[str] = None) -> list[dict]:
-    """Named objects astrometry.net found in a solved job: [{'names', 'x', 'y', 'type', 'vmag'}]."""
+    """Named objects astrometry.net found in a solved job.
+
+    Args:
+        job_id (int): the job.
+        api_key (str | None): astrometry.net API key; None: from the private config.
+
+    Returns:
+        list[dict]: [{'names', 'x', 'y', 'type', 'vmag'}].
+    """
     from ..config import load
     from .astrometry_client import Client
     c = Client(tracer=lambda m: None)
@@ -156,7 +196,23 @@ def astrometry_annotations(job_id: int, api_key: Optional[str] = None) -> list[d
 def simbad_lookup(ra: float, dec: float, radius_arcsec: float = 10.0,
                   timeout: float = SIMBAD_TIMEOUT_S) -> Optional[dict]:
     """Nearest SIMBAD object with a V magnitude (else nearest at all) within the radius.
-    Gives up after `timeout` s (TimeoutError): astroquery's network calls have no time limit."""
+
+    astroquery's network calls have no time limit, so the query runs in a thread that is left
+    behind when it does not answer in time.
+
+    Args:
+        ra (float): right ascension, deg.
+        dec (float): declination, deg.
+        radius_arcsec (float): search radius, arcsec.
+        timeout (float): seconds to wait.
+
+    Returns:
+        dict | None: the object (main_id, ids, vmag, sep_arcsec), None if nothing there.
+
+    Raises:
+        TimeoutError: SIMBAD did not answer in time.
+        ImportError: astroquery missing.
+    """
     _require_simbad()
     box = {}
 
@@ -223,9 +279,25 @@ def _catalog(catalog):
 
 def name_star(s: FieldStar, wcs, annotations: list, use_simbad: bool = True,
               match_px: float = 5.0, log=print, radius_arcsec: float = 10.0, catalog=None) -> FieldStar:
-    """Fill RA/Dec, and name/IDs/magnitude from astrometry.net annotations, the local catalogue
-    (a localcat.LocalGaia; 'auto' finds it) and, if that has no star there, SIMBAD (searched
-    within radius_arcsec; wide fields need more than the default, see simbad_radius)."""
+    """Fill a star's RA/Dec, and name / IDs / magnitude where available.
+
+    Sources in order: astrometry.net annotations, the local catalogue (a localcat.LocalGaia; 'auto'
+    finds it) and, if that has no star there, SIMBAD. A proper name from astrometry.net stays; HD /
+    BD names give way to the catalogue's. After a SIMBAD failure SIMBAD is skipped for a while.
+
+    Args:
+        s (FieldStar): the star (changed in place).
+        wcs (astropy.wcs.WCS): plate solution for its pixel position.
+        annotations (list[dict]): astrometry.net annotations (astrometry_annotations).
+        use_simbad (bool): ask SIMBAD when the local catalogue has no star there.
+        match_px (float): annotation match radius, px.
+        log (Callable[[str], None]): messages.
+        radius_arcsec (float): catalogue / SIMBAD search radius (wide fields need more: simbad_radius).
+        catalog (localcat.LocalGaia | str | None): local catalogue, 'auto' or None.
+
+    Returns:
+        FieldStar: the same star, filled in.
+    """
     global _simbad_down_until
     catalog = _catalog(catalog)
     s.ra, s.dec = (float(v) for v in wcs.all_pix2world(s.x, s.y, 0))
@@ -264,8 +336,18 @@ def name_star(s: FieldStar, wcs, annotations: list, use_simbad: bool = True,
 
 
 def simbad_object(name: str, timeout: float = SIMBAD_TIMEOUT_S) -> Optional[dict]:
-    """SIMBAD's object of that name: {'name', 'ra', 'dec', 'vmag', 'ids'} or None; gives up
-    after `timeout` s (TimeoutError)."""
+    """SIMBAD's object of that name.
+
+    Args:
+        name (str): object name (e.g. 'HD 197161').
+        timeout (float): seconds to wait.
+
+    Returns:
+        dict | None: {'name', 'ra', 'dec', 'vmag', 'ids'}, None if SIMBAD does not know it.
+
+    Raises:
+        TimeoutError: SIMBAD did not answer in time.
+    """
     _require_simbad()
     box = {}
 
@@ -299,8 +381,15 @@ def simbad_object(name: str, timeout: float = SIMBAD_TIMEOUT_S) -> Optional[dict
 
 
 def parse_radec(text: str) -> Optional[tuple[float, float]]:
-    """(ra, dec) in degrees from '20:40:52.0 +45:14:06', '20 40 52.0 +45 14 06' (hours, deg) or
-    '310.2168 45.2349' (deg); None if the text is not coordinates."""
+    """Sky position from text.
+
+    Args:
+        text (str): '20:40:52.0 +45:14:06', '20 40 52.0 +45 14 06' (hours, deg) or
+            '310.2168 45.2349' (deg).
+
+    Returns:
+        tuple[float, float] | None: (RA, Dec) in degrees; None if the text is not coordinates.
+    """
     t = text.strip()
     if not t or any(ch.isalpha() for ch in t.replace('h', '').replace('m', '').replace('s', '')
                     .replace('d', '')):
@@ -321,15 +410,30 @@ def parse_radec(text: str) -> Optional[tuple[float, float]]:
 def find_star(text: str, wcs, shape: tuple, catalog=None, epoch: Optional[float] = None,
               simbad: bool = True, log=print, times: Optional[tuple[float, float]] = None,
               site: Optional[dict] = None) -> Optional[dict]:
-    """A star given by name or position for marking it on the image: {'name', 'ids', 'gmag',
-    'vmag', 'ra', 'dec', 'source'} or None.
+    """A star given by name or position, for marking it on the image.
+
     Gaia DR3 / UCAC4 / TYC / HIP names are looked for in the local catalogue in the solved field
     (offline, also stars too faint to show), without one at the VO services (GAVO / ESA, as the
-    camera's target; simbad=True allows the network); RA/Dec text is named after the catalogue star within
-    5"; an asteroid ('(476) Hedwig', '2003 SB60') gives the star on its path during the recording
-    (times: first and last JD; site: {'lat', 'lon', 'alt_m'}; wcs.asteroid, JPL Horizons) with
-    'asteroid' set; anything else (HD 197161, ...) is asked from SIMBAD (simbad=True), and a name
-    SIMBAD does not know from Horizons as an asteroid name."""
+    camera's target; simbad=True allows the network). RA/Dec text is named after the catalogue star
+    within 5". An asteroid ('(476) Hedwig', '2003 SB60') gives the star on its path during the
+    recording (wcs.asteroid, JPL Horizons) with 'asteroid' set. Anything else (HD 197161, ...) is
+    asked from SIMBAD, and a name SIMBAD does not know from Horizons as an asteroid name.
+
+    Args:
+        text (str): star name, catalogue ID, coordinates or asteroid.
+        wcs (astropy.wcs.WCS): plate solution (field centre and size).
+        shape (tuple): image shape (height, width).
+        catalog (localcat.LocalGaia | None): local catalogue.
+        epoch (float | None): decimal year (proper motions).
+        simbad (bool): allow network services (VO, SIMBAD, Horizons).
+        log (Callable[[str], None]): messages.
+        times (tuple[float, float] | None): first and last JD of the recording (asteroids).
+        site (dict | None): {'lat', 'lon', 'alt_m'} of the observer (asteroids).
+
+    Returns:
+        dict | None: {'name', 'ids', 'gmag', 'vmag', 'ra', 'dec', 'source'[, 'asteroid']}; None when
+        not found.
+    """
     from .localcat import parse_star_id, star_entry
     h, w = shape[:2]
     ra0, dec0 = (float(v) for v in wcs.pixel_to_world_values((w - 1) / 2, (h - 1) / 2))
@@ -390,8 +494,16 @@ def _vo_star(text: str, epoch: Optional[float], log) -> Optional[dict]:
 
 
 def simbad_radius(wcs) -> float:
-    """SIMBAD search radius for a solution: 10", or 2 pixels on coarse scales (a 24 mm lens:
-    20"/px, where peak fit and solution are good to a pixel or so)."""
+    """SIMBAD search radius for a solution: 10", or 2 pixels on coarse scales.
+
+    On a 24 mm lens (20"/px) peak fit and solution are good to a pixel or so.
+
+    Args:
+        wcs (astropy.wcs.WCS): the plate solution.
+
+    Returns:
+        float: radius, arcsec.
+    """
     from astropy.wcs.utils import proj_plane_pixel_scales
     scale = float(np.mean(proj_plane_pixel_scales(wcs.celestial))) * 3600.0
     return max(10.0, 2.0 * scale)
@@ -400,7 +512,22 @@ def simbad_radius(wcs) -> float:
 def identify(image: np.ndarray, wcs, n: int = 3, job_id: Optional[int] = None,
              annotations: Optional[list] = None, use_simbad: bool = True,
              match_px: float = 5.0, log=print, catalog='auto') -> list[FieldStar]:
-    """Brightest n stars of the (stacked) image with RA/Dec, and names where available."""
+    """Brightest n stars of the (stacked) image with RA/Dec, and names where available.
+
+    Args:
+        image (numpy.ndarray): the plate-solved image.
+        wcs (astropy.wcs.WCS): its solution.
+        n (int): stars to identify.
+        job_id (int | None): astrometry.net job for annotations.
+        annotations (list | None): annotations already fetched (skips job_id).
+        use_simbad (bool): ask SIMBAD where the local catalogue has nothing.
+        match_px (float): annotation match radius, px.
+        log (Callable[[str], None]): messages.
+        catalog (localcat.LocalGaia | str | None): local catalogue, 'auto' or None.
+
+    Returns:
+        list[FieldStar]: the stars, brightest first.
+    """
     stars = brightest_stars(image, n)
     ann = _annotations(job_id, annotations, log)
     radius = simbad_radius(wcs)
@@ -411,11 +538,26 @@ def identify(image: np.ndarray, wcs, n: int = 3, job_id: Optional[int] = None,
 def identify_positions(image: np.ndarray, wcs, positions: dict, search: float = 8.0,
                        job_id: Optional[int] = None, annotations: Optional[list] = None,
                        use_simbad: bool = True, log=print, catalog='auto') -> dict:
-    """Name the stars in given apertures: {name: (x, y)} -> {name: FieldStar}.
+    """Name the stars in given apertures.
 
-    Each position is refined with a peak fit on `image` (use the stack that was plate-solved,
-    so the pixel position belongs to the same frames as the WCS). If no star is found the
-    aperture centre is looked up as is."""
+    Each position is refined with a peak fit on `image` (use the stack that was plate-solved, so the
+    pixel position belongs to the same frames as the WCS). If no star is found the aperture centre is
+    looked up as is.
+
+    Args:
+        image (numpy.ndarray): the plate-solved image.
+        wcs (astropy.wcs.WCS): its solution.
+        positions (dict): {name: (x, y)}, px.
+        search (float): peak-fit search radius, px.
+        job_id (int | None): astrometry.net job for annotations.
+        annotations (list | None): annotations already fetched.
+        use_simbad (bool): ask SIMBAD where the local catalogue has nothing.
+        log (Callable[[str], None]): messages.
+        catalog (localcat.LocalGaia | str | None): local catalogue, 'auto' or None.
+
+    Returns:
+        dict: {name: FieldStar}.
+    """
     from ..globaltrack import fit_peak
     img = np.asarray(image, dtype=np.float64)
     ann = _annotations(job_id, annotations, log)
@@ -442,10 +584,24 @@ def _nice_name(names: list[str]) -> str:
 
 
 def save_stars(path: str, stars: list[FieldStar]):
+    """Save identified stars as JSON.
+
+    Args:
+        path (str): the file.
+        stars (list[FieldStar]): the stars.
+    """
     with open(path, 'w') as f:
         json.dump([asdict(s) for s in stars], f, indent=1)
 
 
 def load_stars(path: str) -> list[FieldStar]:
+    """Load stars saved by save_stars.
+
+    Args:
+        path (str): the file.
+
+    Returns:
+        list[FieldStar]: the stars.
+    """
     with open(path) as f:
         return [FieldStar(**d) for d in json.load(f)]

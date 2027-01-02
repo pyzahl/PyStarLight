@@ -32,6 +32,14 @@ TIME_SOURCE = {'GPS': 'a', 'NTP': 'b'}
 
 
 def report_path(movie: str | Path) -> Path:
+    """Where the IOTA-ES report of a movie is written.
+
+    Args:
+        movie (str | pathlib.Path): the movie.
+
+    Returns:
+        pathlib.Path: <movie>.report.txt.
+    """
     movie = Path(movie)
     return movie.with_name(movie.stem + '.report.txt')
 
@@ -93,9 +101,21 @@ def _own(observers, observer: dict) -> bool:
 
 def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95,
                 time_source_default: str = 'GPS') -> str:
-    """The IOTA-ES report form of an event.json record (see the module doc). time_source_default
-    ('GPS', 'NTP' or ''): the time source when the recording names none, said in ExtraComments.
-    The observing method: the recording's, else the config's (own recordings), else a (video)."""
+    """The IOTA-ES report form of an event.json record (see the module doc).
+
+    The observing method: the recording's, else the config's (own recordings), else a (video).
+
+    Args:
+        event (dict): the event.json record.
+        observer (dict | None): the config's [observer] (used when the recording names our observer
+            or none).
+        acc_ci (float): confidence level of the D / R accuracy (0.95 = 1.96 sigma, as PyOTE).
+        time_source_default (str): 'GPS', 'NTP' or '': the time source when the recording names none,
+            said in ExtraComments.
+
+    Returns:
+        str: the report form.
+    """
     observer = observer or {}
     rec = event.get('recording') or {}
     meta = {str(k).upper(): v for k, v in (rec.get('metadata') or {}).items()}
@@ -323,6 +343,18 @@ def report_text(event: dict, observer: dict | None = None, acc_ci: float = 0.95,
 
 def write_report(path: str | Path, event: dict, observer: dict | None = None, acc_ci: float = 0.95,
                  time_source_default: str = 'GPS') -> Path:
+    """Write the IOTA-ES report form of an event.json record.
+
+    Args:
+        path (str | pathlib.Path): the file.
+        event (dict): the event.json record.
+        observer (dict | None): the config's [observer].
+        acc_ci (float): confidence level of the D / R accuracy.
+        time_source_default (str): time source when the recording names none.
+
+    Returns:
+        pathlib.Path: the file written.
+    """
     path = Path(path)
     path.write_text(report_text(event, observer, acc_ci, time_source_default), encoding='utf-8')
     return path

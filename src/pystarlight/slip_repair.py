@@ -49,7 +49,15 @@ MIN_RUN = 3                     # decided rows a phase must hold to count (else 
 
 # ---------------------------------------------------------------------------- files
 def frame_blocks(path):
-    """(width, height, depth, [(offset of pixel data, length)]) of a RAVF or SER file."""
+    """Geometry and pixel blocks of a RAVF or SER file.
+
+    Args:
+        path (str): the recording.
+
+    Returns:
+        tuple[int, int, int, list[tuple[int, int]]]: (width, height, bit depth, [(offset of the pixel
+        data, length)] per frame).
+    """
     with open(path, "rb") as f:
         if path.lower().endswith(".ravf"):
             from .capture import ravf_writer as rw
@@ -72,13 +80,31 @@ def frame_blocks(path):
 
 
 def read_frame(f, block, w, h):
+    """One frame's pixels as stored (little-endian 16-bit words).
+
+    Args:
+        f (BinaryIO): the open recording.
+        block (tuple[int, int]): (offset, length) from frame_blocks.
+        w (int): width, px.
+        h (int): height, px.
+
+    Returns:
+        numpy.ndarray: (h, w) uint16, read-only view of the bytes.
+    """
     f.seek(block[0])
     return np.frombuffer(f.read(block[1]), "<u2", count=w * h).reshape(h, w)
 
 
 # ---------------------------------------------------------------------------- analysis
 def window_phases(img):
-    """Per row: byte phase from the central window, -1 undecided."""
+    """Per row: the MIPI byte phase decided from the central window of the frame.
+
+    Args:
+        img (numpy.ndarray): the frame.
+
+    Returns:
+        numpy.ndarray: phase 0-2 per row, -1 undecided.
+    """
     w = img.shape[1]
     px = min(WINDOW_PX, w) // 2 * 2
     x0 = (w - px) // 4 * 2
@@ -86,8 +112,17 @@ def window_phases(img):
 
 
 def phase_runs(ph):
-    """[(first row, last row, phase)] of the decided rows, runs shorter than MIN_RUN dropped
-    (a frame's last run is kept when it reaches the bottom: the slip came late)."""
+    """Runs of rows with one byte phase.
+
+    Runs shorter than MIN_RUN are dropped (a frame's last run is kept when it reaches the bottom: the
+    slip came late); neighbouring runs of one phase are merged.
+
+    Args:
+        ph (numpy.ndarray): phase per row (window_phases).
+
+    Returns:
+        list[tuple[int, int, int]]: (first row, last row, phase).
+    """
     rows = np.flatnonzero(ph >= 0)
     if rows.size == 0:
         return []
@@ -107,8 +142,21 @@ def phase_runs(ph):
 
 
 def locate(stream, row_bytes, r_from, r_to, d_old, d_new):
-    """Byte position in the frame stream where the phase changes from d_old to d_new,
-    between rows r_from .. r_to (whole rows): the split that fits both phases best."""
+    """Byte position in the frame stream where the phase changes from d_old to d_new.
+
+    Between rows r_from .. r_to (whole rows): the split that fits both phases best.
+
+    Args:
+        stream (numpy.ndarray): the frame's packed byte stream.
+        row_bytes (int): bytes per row.
+        r_from (int): first row searched.
+        r_to (int): last row searched.
+        d_old (int): phase before the slip.
+        d_new (int): phase after it.
+
+    Returns:
+        int: byte position of the change.
+    """
     s0, s1 = r_from * row_bytes, (r_to + 1) * row_bytes
     span = stream[s0:s1]
     m = (span.size - GROUP_BYTES) // GROUP_BYTES
@@ -126,12 +174,23 @@ class Tracker:
     """Slips counted over the recording: the phase at the end of the last frame, slips."""
 
     def __init__(self):
+        """Slip tracker over the frames of one recording (phase, slips since the start and before it)."""
         self.phase = None           # None: before the first decided frame
         self.k = 0                  # slips since the start (relative)
         self.k0 = 0                 # slips before the start (smallest consistent)
 
     def pieces(self, img, frame_no, log):
-        """[(start byte, slips)] for one frame, and the frame stream (packed) if needed."""
+        """Where the slips fall in one frame, and the slips count up to each piece.
+
+        Args:
+            img (numpy.ndarray): the frame as stored.
+            frame_no (int): its number (log entries).
+            log (list): slip events are appended.
+
+        Returns:
+            tuple[list[tuple[int, int]], numpy.ndarray | None]: ([(start byte, slips)], the frame's
+            packed stream when it was needed, else None).
+        """
         runs = phase_runs(window_phases(img))
         h, w = img.shape
         row_bytes = w * BITS // 8
@@ -163,7 +222,19 @@ class Tracker:
 
 
 def rebuild(stream, pieces, k_extra, shape):
-    """Undo the delays; returns (image, missing-pixel mask)."""
+    """Undo the byte delays of a frame's pieces.
+
+    Bytes lost at the front are filled from the row above (below for row 0).
+
+    Args:
+        stream (numpy.ndarray): the frame's packed byte stream.
+        pieces (list[tuple[int, int]]): [(start byte, slips)] from Tracker.pieces.
+        k_extra (int): slips before the start plus any extra shift.
+        shape (tuple[int, int]): (height, width).
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: (image, missing-pixel mask).
+    """
     n = stream.size
     true = np.zeros(n, np.uint8)
     have = np.zeros(n, bool)
@@ -186,7 +257,15 @@ def rebuild(stream, pieces, k_extra, shape):
 
 
 def seam_shift(median_img):
-    """Wrap seam in a repaired median image: (shift px multiple of 16, strength)."""
+    """Wrap seam in a repaired median image (a vertical edge where the row wraps).
+
+    Args:
+        median_img (numpy.ndarray): median of repaired frames.
+
+    Returns:
+        tuple[int, float]: (shift, px, a multiple of 16; strength: above its surroundings and clearly
+        above the next candidate).
+    """
     m = median_img.astype(np.float64)
     e = np.median(np.abs(np.diff(m, axis=1)), axis=0)       # e[c-1]: between c-1 and c
     floor = max(float(np.median(e)), 1.0)                   # flat / saturated areas: 0
@@ -202,6 +281,25 @@ def seam_shift(median_img):
 
 # ---------------------------------------------------------------------------- main
 def repair(path, out=None, shift="0", check=False, progress=True):
+    """Repair a copy of a 12-bit RAVF / SER recording hit by the IMX265 word slips.
+
+    Only pixel blocks are rewritten; sidecars are copied; <out>.slips.json holds the report.
+
+    Args:
+        path (str): the recording (never changed).
+        out (str | None): the repaired copy; None: <name>.repaired<ext>.
+        shift (str): extra shift in px (a multiple of 16), or 'auto' (wrap seam; needs structure in
+            the field).
+        check (bool): only report, write nothing.
+        progress (bool): progress on stderr.
+
+    Returns:
+        dict: 'input', 'frames', 'width', 'height', 'slips_in_recording',
+        'slips_before_start_assumed', 'extra_shift_px', 'seam', 'events', 'frames_changed', 'output'.
+
+    Raises:
+        ValueError: not 12-bit, a width that is not whole RAW12 groups, or a shift not a multiple of 16.
+    """
     w, h, depth, blocks = frame_blocks(path)
     if depth != BITS:
         raise ValueError(f"{path}: {depth}-bit recording; the repair handles 12-bit (Y12/Y12P)")
@@ -279,6 +377,14 @@ def repair(path, out=None, shift="0", check=False, progress=True):
 
 
 def main(argv=None):
+    """pystarlight slip-repair FILE... [-o OUT] [--shift PX|auto] [--check].
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+
+    Returns:
+        int: exit status.
+    """
     ap = argparse.ArgumentParser(prog="pystarlight slip-repair", description=__doc__.split("\n\n")[0])
     ap.add_argument("files", nargs="+", help="RAVF / SER recordings (12 bit)")
     ap.add_argument("-o", "--output", help="output file (one input only)")

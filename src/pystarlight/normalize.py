@@ -150,6 +150,8 @@ def magnitudes(signals: dict, references: Sequence[str], ref_mags: Optional[dict
     Without any reference magnitude the curves are relative to the ensemble (0 = as bright as all
     references together). Rows without positive signal are NaN.
 
+    Math slides: gscale.
+
     Args:
         signals (dict): {name: signal per row}, the references included.
         references (sequence of str): names of the reference stars.
@@ -176,6 +178,8 @@ def ensemble(signals: dict, references: Sequence[str], ref_mags: Optional[dict] 
     A signal s has the magnitude m_ens - 2.5 log10(s / ensemble), so s / ensemble is its flux on a
     linear scale (also for s <= 0, e.g. an occulted star, which has no magnitude). Only the references
     with a catalogue magnitude form the ensemble when any has one.
+
+    Math slides: gscale.
 
     Args:
         signals (dict): {name: signal per row}.

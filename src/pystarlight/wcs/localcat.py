@@ -39,18 +39,42 @@ XREF = np.dtype([('ucac4', '<u4'), ('tyc', '<u4'), ('hip', '<u4')])
 
 
 def ucac4_name(v: int) -> str:
+    """UCAC4 name of a stored UCAC4 number.
+
+    Args:
+        v (int): zone x 1000000 + running number; 0 = none.
+
+    Returns:
+        str: 'UCAC4 zzz-nnnnnn', '' for 0.
+    """
     return f'UCAC4 {v // 1_000_000:03d}-{v % 1_000_000:06d}' if v else ''
 
 
 def tyc_name(v: int) -> str:
+    """Tycho-2 name of a stored TYC number.
+
+    Args:
+        v (int): (region x 20000 + running number) x 4 + component; 0 = none.
+
+    Returns:
+        str: 'TYC rrrr-nnnnn-c', '' for 0.
+    """
     return f'TYC {v // 4 // 20000}-{v // 4 % 20000}-{v % 4}' if v else ''
 
 
 def parse_star_id(text: str) -> Optional[tuple[str, int]]:
-    """('source_id' | 'ucac4' | 'tyc' | 'hip', number as stored in the catalogue) of a star
-    name as Occult, OWC and Gaia write it: 'Gaia DR3 2071...', 'DR3 2071...', a bare source id,
-    'UCAC4 677-089123', 'TYC 3574-1718-1', 'HIP 101769'; also hyphenated as in file names
-    ('UCAC4-593-004965', 'Gaia-DR3-2071...'). None if it is none of these."""
+    """Catalogue key of a star name as Occult, OWC and Gaia write it.
+
+    'Gaia DR3 2071...', 'DR3 2071...', a bare source id, 'UCAC4 677-089123', 'TYC 3574-1718-1',
+    'HIP 101769'; also hyphenated as in file names ('UCAC4-593-004965', 'Gaia-DR3-2071...').
+
+    Args:
+        text (str): the name.
+
+    Returns:
+        tuple[str, int] | None: ('source_id' | 'ucac4' | 'tyc' | 'hip', number as stored in the
+        catalogue); None if it is none of these.
+    """
     t = ' '.join(text.strip().upper().replace('_', ' ').split())
     t = re.sub(r'^(GAIA|DR3|UCAC4|TYC|HIP)-', r'\1 ', re.sub(r'^GAIA-DR3-', 'GAIA DR3 ', t))
     m = re.fullmatch(r'(?:GAIA\s*)?(?:DR3\s*)?(\d{6,20})', t)
@@ -69,8 +93,14 @@ def parse_star_id(text: str) -> Optional[tuple[str, int]]:
 
 
 def star_entry(s: dict) -> dict:
-    """A cone() row as a named star: {'name': TYC, else UCAC4, else Gaia DR3, 'ids', 'gmag',
-    'sep_arcsec', 'ra', 'dec'}."""
+    """A cone() row as a named star.
+
+    Args:
+        s (dict): a cone() row.
+
+    Returns:
+        dict: {'name' (TYC, else UCAC4, else Gaia DR3), 'ids', 'gmag', 'sep_arcsec', 'ra', 'dec'}.
+    """
     ids = {'Gaia DR3': f"Gaia DR3 {s['source_id']}"}
     if s.get('tyc'):
         ids['TYC'] = tyc_name(s['tyc'])
@@ -89,7 +119,14 @@ def _manifest(d) -> dict:
 
 
 def catalog_problem(d) -> Optional[str]:
-    """Why folder d is not a usable catalogue (None: it is one), for error messages."""
+    """Why a folder is not a usable catalogue, for error messages.
+
+    Args:
+        d (str | os.PathLike): the folder.
+
+    Returns:
+        str | None: the reason; None if it is a format-2 catalogue.
+    """
     if not os.path.isdir(d):
         return f"{d}: no such folder"
     if not os.path.isfile(os.path.join(d, 'catalog.json')):
@@ -106,7 +143,14 @@ def catalog_problem(d) -> Optional[str]:
 
 
 def explain_missing(cfg: Optional[dict] = None) -> str:
-    """Where the catalogue was looked for and why nothing was found (find_catalog returned None)."""
+    """Where the catalogue was looked for and why nothing was found (after find_catalog returned None).
+
+    Args:
+        cfg (dict | None): configuration; None: the private config.
+
+    Returns:
+        str: the explanation.
+    """
     from ..config import load, resolve_path
     cfg = cfg if cfg is not None else load()
     where = f" (config {cfg.get('_path') or 'template only'})"
@@ -129,6 +173,14 @@ def explain_missing(cfg: Optional[dict] = None) -> str:
 
 
 def is_catalog(d) -> bool:
+    """Whether a folder holds a format-2 catalogue (catalog.json and core.npy).
+
+    Args:
+        d (str | os.PathLike): the folder.
+
+    Returns:
+        bool: True for a usable catalogue.
+    """
     try:
         return _manifest(d).get('format') == 2 and os.path.isfile(os.path.join(d, 'core.npy'))
     except (OSError, ValueError):
@@ -136,7 +188,14 @@ def is_catalog(d) -> bool:
 
 
 def has_xref(d) -> bool:
-    """xref part present and from the same build as the core."""
+    """Whether the xref part (UCAC4 / TYC / HIP numbers) is present and from the same build as the core.
+
+    Args:
+        d (str | os.PathLike): the catalogue folder.
+
+    Returns:
+        bool: True when usable.
+    """
     try:
         man = _manifest(d)
         with open(os.path.join(d, 'xref.json')) as f:
@@ -152,8 +211,13 @@ SIBLINGS = ('PySyzygos', 'pysyzygos', 'PyOccult')
 
 
 def default_dirs() -> list[Path]:
-    """The folders next to the PyStarLight project (or the current folder) that may hold PySyzygos;
-    none for a clean run (PYSTARLIGHT_CONFIG=none, as the tests: nothing from outside)."""
+    """The folders next to the PyStarLight project (or the current folder) that may hold PySyzygos.
+
+    None for a clean run (PYSTARLIGHT_CONFIG=none, as the tests: nothing from outside).
+
+    Returns:
+        list[pathlib.Path]: candidate folders.
+    """
     from ..config import project_root
     if os.environ.get('PYSTARLIGHT_CONFIG') == 'none':
         return []
@@ -169,8 +233,17 @@ def _best(folders) -> Optional[str]:
 
 
 def find_catalog(cfg: Optional[dict] = None) -> Optional[str]:
-    """The catalogue folder to use, or None (see the module doc): [catalog] gaia_dir, else
-    $PYSYZYGOS_CATALOG, else one next to pysyzygos_sites, else a gaia* folder in ../PySyzygos."""
+    """The catalogue folder to use (see the module doc).
+
+    [catalog] gaia_dir, else $PYSYZYGOS_CATALOG, else one next to pysyzygos_sites, else a gaia*
+    folder in ../PySyzygos.
+
+    Args:
+        cfg (dict | None): configuration; None: the private config.
+
+    Returns:
+        str | None: the folder; None if there is no usable one.
+    """
     from ..config import load, resolve_path
     cfg = cfg if cfg is not None else load()
     explicit = (cfg.get('catalog') or {}).get('gaia_dir') or os.environ.get('PYSYZYGOS_CATALOG')
@@ -193,17 +266,37 @@ def find_catalog(cfg: Optional[dict] = None) -> Optional[str]:
 
 @functools.lru_cache(maxsize=2)
 def open_catalog(d: str) -> 'LocalGaia':
+    """Open a catalogue folder (cached: each folder opened once per process).
+
+    Args:
+        d (str): the folder.
+
+    Returns:
+        LocalGaia: the catalogue.
+    """
     return LocalGaia(d)
 
 
 def local_catalog(cfg: Optional[dict] = None) -> Optional['LocalGaia']:
-    """The local catalogue from the config, opened once per process; None if there is none."""
+    """The local catalogue from the config, opened once per process.
+
+    Args:
+        cfg (dict | None): configuration; None: the private config.
+
+    Returns:
+        LocalGaia | None: None if there is none.
+    """
     d = find_catalog(cfg)
     return open_catalog(d) if d else None
 
 
 class LocalGaia:
     def __init__(self, d: str):
+        """Open a format-2 catalogue folder (arrays memory-mapped).
+
+        Args:
+            d (str): the folder.
+        """
         self.dir = d
         self.man = _manifest(d)
         self.gmax = float(self.man['gmax'])
@@ -228,8 +321,18 @@ class LocalGaia:
         return sorted(set(out))
 
     def cone(self, ra: float, dec: float, radius_arcsec: float, epoch: Optional[float] = None) -> list[dict]:
-        """Stars within the radius at `epoch` (decimal year; default now; proper motion applied),
-        nearest first: {'source_id', 'ra', 'dec', 'g', 'sep_arcsec', 'ucac4', 'tyc', 'hip'}."""
+        """Stars within a radius, nearest first, at the given epoch (proper motion applied).
+
+        Args:
+            ra (float): centre RA, deg.
+            dec (float): centre Dec, deg.
+            radius_arcsec (float): radius, arcsec.
+            epoch (float | None): decimal year; None: now.
+
+        Returns:
+            list[dict]: {'source_id', 'ra', 'dec', 'g' (None if unknown), 'sep_arcsec', 'ucac4', 'tyc',
+            'hip'} (cross IDs 0 without the xref part).
+        """
         if epoch is None:
             now = datetime.now(timezone.utc)
             epoch = now.year + (now.timetuple().tm_yday - 0.5) / 365.25
@@ -270,10 +373,20 @@ class LocalGaia:
 
     def lookup(self, ra: float, dec: float, radius_arcsec: float = 10.0,
                epoch: Optional[float] = None) -> Optional[dict]:
-        """The star at a measured position: nearest of those within 2 mag of the brightest in
-        the radius (a measured centre near a bright star is that star, not a faint neighbour).
-        {'name': TYC, else UCAC4, else Gaia DR3, 'ids', 'gmag', 'sep_arcsec', 'ra', 'dec'} or None
-        (ra, dec: the star at `epoch`)."""
+        """The star at a measured position.
+
+        The nearest of those within 2 mag of the brightest in the radius (a measured centre near a
+        bright star is that star, not a faint neighbour).
+
+        Args:
+            ra (float): measured RA, deg.
+            dec (float): measured Dec, deg.
+            radius_arcsec (float): search radius, arcsec.
+            epoch (float | None): decimal year; None: now.
+
+        Returns:
+            dict | None: star_entry (position at `epoch`); None if no star with G there.
+        """
         stars = [s for s in self.cone(ra, dec, radius_arcsec, epoch) if s['g'] is not None]
         if not stars:
             return None
@@ -282,9 +395,19 @@ class LocalGaia:
 
     def find(self, text: str, ra: float, dec: float, radius_arcsec: float = 2400.0,
              epoch: Optional[float] = None) -> Optional[dict]:
-        """The star named `text` (parse_star_id) within the radius of (ra, dec), e.g. the plate
-        solution's field: star_entry at `epoch`, or None (not in the field, fainter than the
-        catalogue, or a UCAC4/TYC/HIP name without the xref part)."""
+        """The star named `text` (parse_star_id) within a radius, e.g. the plate solution's field.
+
+        Args:
+            text (str): the star's name.
+            ra (float): centre RA, deg.
+            dec (float): centre Dec, deg.
+            radius_arcsec (float): radius, arcsec.
+            epoch (float | None): decimal year; None: now.
+
+        Returns:
+            dict | None: star_entry at `epoch`; None if not in the field, fainter than the catalogue, or a
+            UCAC4 / TYC / HIP name without the xref part.
+        """
         key = parse_star_id(text)
         if key is None or (key[0] != 'source_id' and self.xref is None):
             return None

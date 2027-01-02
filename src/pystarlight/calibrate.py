@@ -28,8 +28,17 @@ from .movie import open_movie
 
 
 def master_frame(source, start: int = 0, count: Optional[int] = None, method: str = 'mean') -> np.ndarray:
-    """Stack frames of a calibration video (path or open reader). method: 'mean' (PyMovie)
-    or 'median' (ignores cosmic-ray hits and satellites)."""
+    """Stack the frames of a calibration video into a master frame.
+
+    Args:
+        source (str | MovieReader): path of the clip, or an open reader (not closed here).
+        start (int): first frame.
+        count (int | None): number of frames; None: to the end.
+        method (str): 'mean' (PyMovie) or 'median' (ignores cosmic-ray hits and satellites).
+
+    Returns:
+        numpy.ndarray: the master frame, float64.
+    """
     reader = open_movie(source) if isinstance(source, str) else source
     try:
         stop = len(reader) - 1 if count is None else min(len(reader) - 1, start + count - 1)
@@ -55,12 +64,27 @@ class Calibration:
     def from_frames(cls, dark: Optional[np.ndarray] = None, flat: Optional[np.ndarray] = None,
                     flat_dark: Optional[np.ndarray] = None,
                     dark_threshold: Optional[float] = None, gain_threshold: float = 0.5) -> Calibration:
-        """dark only: offset and hot pixels are corrected, no flat field.
-        flat_dark: dark for the flat exposure, if different from `dark`.
-        dark_threshold: counts above the local dark level that make a pixel 'hot'. Default:
-            6 x the dark's robust pixel noise (PyMovie used a fixed 50, meant for 8-bit video;
-            16-bit cameras need far more).
-        gain_threshold: gain deviation from the local median that makes a pixel defective."""
+        """Build a calibration from master frames.
+
+        A dark alone corrects the offset and hot pixels, no flat field. Defects: pixels more than
+        dark_threshold above the dark's local level (5x5 median), or with a gain more than gain_threshold
+        off the local median; the 2-pixel edge is never a defect (the median filter pads with zeros).
+
+        Args:
+            dark (numpy.ndarray | None): master dark.
+            flat (numpy.ndarray | None): master flat.
+            flat_dark (numpy.ndarray | None): dark for the flat exposure, if different from `dark`.
+            dark_threshold (float | None): counts above the local dark level that make a pixel hot.
+                None: 6 x the dark's robust pixel noise (PyMovie used a fixed 50, meant for 8-bit video;
+                16-bit cameras need far more).
+            gain_threshold (float): gain deviation from the local median that makes a pixel defective.
+
+        Returns:
+            Calibration: dark, gain (clipped to 0.33..3, 0.25 where flat <= dark), dark median, defects.
+
+        Raises:
+            ValueError: neither dark nor flat, or the flat's mean not above the dark's.
+        """
         if dark is None and flat is None:
             raise ValueError('need a dark and/or a flat')
         shape = (dark if dark is not None else flat).shape
@@ -98,15 +122,41 @@ class Calibration:
     def from_videos(cls, dark: Optional[str] = None, flat: Optional[str] = None,
                     flat_dark: Optional[str] = None, count: Optional[int] = None,
                     method: str = 'mean', **kw) -> Calibration:
+        """Build a calibration from calibration clips (each stacked with master_frame).
+
+        Args:
+            dark (str | None): path of the dark clip.
+            flat (str | None): path of the flat clip.
+            flat_dark (str | None): path of the flat's dark clip.
+            count (int | None): frames stacked per clip; None: all.
+            method (str): 'mean' or 'median'.
+            **kw: passed to from_frames (dark_threshold, gain_threshold).
+
+        Returns:
+            Calibration: the calibration.
+        """
         m = lambda p: None if p is None else master_frame(p, count=count, method=method)
         return cls.from_frames(m(dark), m(flat), m(flat_dark), **kw)
 
     def save(self, path: str):
+        """Save as a compressed .npz (dark, gain, dark_median, defects).
+
+        Args:
+            path (str): the file (numpy adds .npz when missing).
+        """
         np.savez_compressed(path, dark=self.dark if self.dark is not None else np.zeros(0),
                             gain=self.gain, dark_median=self.dark_median, defects=self.defects)
 
     @classmethod
     def load(cls, path: str) -> Calibration:
+        """Load a calibration written by save.
+
+        Args:
+            path (str): the .npz file.
+
+        Returns:
+            Calibration: the calibration (dark None when saved without one).
+        """
         z = np.load(path)
         dark = z['dark'] if z['dark'].size else None
         return cls(dark, z['gain'], float(z['dark_median']), z['defects'])
@@ -114,11 +164,27 @@ class Calibration:
     # ---------------------------------------------------------------- apply
 
     def apply(self, image: np.ndarray) -> np.ndarray:
-        """Whole frame (for display or export)."""
+        """Correct a whole frame (for display or export).
+
+        Args:
+            image (numpy.ndarray): the frame.
+
+        Returns:
+            numpy.ndarray: (frame - dark) * gain + median(dark), clipped at 0, float.
+        """
         return self.apply_roi(image, 0, 0)
 
     def apply_roi(self, pixels: np.ndarray, x0: int, y0: int) -> np.ndarray:
-        """Correct a cut-out whose top-left corner is (x0, y0) in the full frame."""
+        """Correct a cut-out of the frame.
+
+        Args:
+            pixels (numpy.ndarray): the cut-out.
+            x0 (int): its left column in the full frame.
+            y0 (int): its top row in the full frame.
+
+        Returns:
+            numpy.ndarray: (pixels - dark) * gain + median(dark), clipped at 0, float.
+        """
         h, w = pixels.shape
         sl = (slice(y0, y0 + h), slice(x0, x0 + w))
         dark = 0.0 if self.dark is None else self.dark[sl]
@@ -126,6 +192,16 @@ class Calibration:
         return np.clip((pixels - dark) * gain + self.dark_median, 0.0, None)
 
     def defects_roi(self, x0: int, y0: int, size: int) -> Optional[np.ndarray]:
+        """The defect map of a square box.
+
+        Args:
+            x0 (int): left column of the box.
+            y0 (int): top row.
+            size (int): box size, px.
+
+        Returns:
+            numpy.ndarray | None: 1 on defective pixels; None without a defect map.
+        """
         return None if self.defects is None else self.defects[y0:y0 + size, x0:x0 + size]
 
 
@@ -137,8 +213,19 @@ def _cache_dir():
 
 
 def cached_master(path: str, count: Optional[int] = None, method: str = 'mean', log=print) -> np.ndarray:
-    """master_frame() of a clip, cached by (path, size, mtime, count, method) in
-    ~/.cache/pystarlight/masters. Nothing is written next to the clip."""
+    """master_frame of a clip, cached in ~/.cache/pystarlight/masters.
+
+    The cache key is (path, size, mtime, count, method). Nothing is written next to the clip.
+
+    Args:
+        path (str): the clip.
+        count (int | None): frames to stack; None: all.
+        method (str): 'mean' or 'median'.
+        log (Callable[[str], None]): progress messages.
+
+    Returns:
+        numpy.ndarray: the master frame (float32 when read from the cache, float64 when just made).
+    """
     import hashlib
     from pathlib import Path
     p = Path(path).expanduser().resolve()
@@ -156,9 +243,22 @@ def cached_master(path: str, count: Optional[int] = None, method: str = 'mean', 
 
 
 def from_config(cfg: dict, log=print) -> Optional['Calibration']:
-    """Calibration from the [calibration] section: dark / flat / flat_dark clips (stacked and
-    cached), else a prebuilt `file` (.npz). None if nothing is configured or
-    use_calibration = false."""
+    """Calibration from the config's [calibration] section.
+
+    Dark / flat / flat_dark clips are stacked and cached; else a prebuilt `file` (.npz); else the old
+    [paths] calibration entry. Relative paths are relative to the config file's folder.
+
+    Args:
+        cfg (dict): the configuration.
+        log (Callable[[str], None]): progress messages.
+
+    Returns:
+        Calibration | None: None if nothing is configured or use_calibration = false.
+
+    Raises:
+        FileNotFoundError: a configured clip is missing.
+        ValueError: dark and flat name the same clip.
+    """
     from .config import resolve_path
     c = cfg.get('calibration', {})
     if not c.get('use_calibration', True):            # quick off switch, entries kept

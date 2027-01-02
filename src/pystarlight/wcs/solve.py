@@ -32,7 +32,14 @@ from .manual import new_solve_triangle
 
 
 def sky_coord(text: str):
-    """'18h12m10.2s +22d10m03s', '273.04 22.17' etc. -> astropy SkyCoord (ICRS)."""
+    """Sky position from text.
+
+    Args:
+        text (str): '18h12m10.2s +22d10m03s', '273.04 22.17' (deg) etc.
+
+    Returns:
+        astropy.coordinates.SkyCoord: ICRS position.
+    """
     from astropy.coordinates import SkyCoord
     try:
         return SkyCoord(text, frame='icrs')
@@ -54,14 +61,24 @@ class TwoStarSolution:
 
 def solve_two_stars(ref1: tuple, ref2: tuple, target, pixel_aspect: float = 1.0,
                     mirrored: bool = False) -> TwoStarSolution:
-    """ref1, ref2: (coord, x, y) with coord a SkyCoord or coordinate string, x/y the star's
-    pixel position (the aperture centre in PyMovie). target: SkyCoord or string.
+    """Target pixel from two reference stars (PyMovie's two-star solver).
 
-    mirrored: the image is a mirror image of the sky (an odd number of reflections in
-    the light path, e.g. a star diagonal). PyMovie's solver only handles non-mirrored
-    images; for a mirrored image it puts the target at the mirror position across the
-    ref1-ref2 line. The two references cannot tell the cases apart: a third known star
-    can (use the setting that places it correctly)."""
+    The two references cannot tell a mirror image apart: a third known star can (use the setting
+    that places it correctly).
+
+    Args:
+        ref1 (tuple): (coord, x, y): SkyCoord or coordinate string, and the star's pixel position
+            (the aperture centre in PyMovie).
+        ref2 (tuple): the second reference, the same way.
+        target (SkyCoord | str): the target's position.
+        pixel_aspect (float): pixel width / height.
+        mirrored (bool): the image is a mirror image of the sky (an odd number of reflections, e.g. a
+            star diagonal). PyMovie's solver handles only non-mirrored images; for a mirrored one it
+            puts the target at the mirror position across the ref1-ref2 line.
+
+    Returns:
+        TwoStarSolution: target (x, y), aperture corner, plate scale, rotation.
+    """
     sign = -1 if mirrored else 1
 
     def star(ref):
@@ -82,9 +99,22 @@ def solve_two_stars(ref1: tuple, ref2: tuple, target, pixel_aspect: float = 1.0,
 
 def prepare_for_astrometry(image: np.ndarray, redact_top: int = 0, redact_bottom: int = 0,
                            pixel_aspect: float = 1.0) -> np.ndarray:
-    """Copy of the frame ready for upload: timestamp rows set to the background, and
-    resized to square pixels. Do not stretch or clip: the solver's star finder works
-    best on the original pixel values."""
+    """Copy of a frame ready for upload: timestamp rows set to the background, pixels made square.
+
+    Do not stretch or clip: the solver's star finder works best on the original pixel values.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        redact_top (int): timestamp rows at the top.
+        redact_bottom (int): timestamp rows at the bottom.
+        pixel_aspect (float): pixel width / height (resized to 1 when not 1).
+
+    Returns:
+        numpy.ndarray: the prepared copy.
+
+    Raises:
+        ValueError: nearly all rows redacted.
+    """
     h, w = image.shape
     if redact_top + redact_bottom > h - 4:
         raise ValueError(f'{redact_top + redact_bottom} is an unreasonable number of lines to redact')
@@ -114,22 +144,43 @@ def solve_astrometry_net(image: np.ndarray, api_key: Optional[str] = None, workd
                          public: Optional[bool] = None, dest: Optional[str] = None,
                          return_job: bool = False, downsample: Optional[int] = None,
                          solver: Optional[str] = None):
-    """Plate-solve a prepared frame with astrometry.net: uploaded to nova.astrometry.net, or with
-    a local installation (solve-field + index files, see solve_local).
+    """Plate-solve a prepared frame with astrometry.net.
 
-    solver: 'nova', 'local' or 'auto' (local when installed with index files, else nova);
-    default: [astrometry] solver in the config. Local solves give no job id (no annotations).
+    Uploaded to nova.astrometry.net, or solved by a local installation (solve-field + index files,
+    see solve_local). Blocks while polling: run it in a worker thread.
 
-    Returns the path of the downloaded WCS FITS file (``dest``, default
-    workdir/wcs-<frame_num>.fit). Blocks while polling: run it in a worker thread.
-    api_key, timeout and public default to the [astrometry] section of the config.
+    Args:
+        image (numpy.ndarray): the prepared frame (prepare_for_astrometry).
+        api_key (str | None): nova API key; None: [astrometry] api_key.
+        workdir (str): folder for the upload and the solution.
+        frame_num (int): frame number (file names).
+        poll_seconds (float): nova polling interval, s.
+        timeout (float | None): seconds; None: [astrometry] timeout_s.
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up (InterruptedError).
+        scale_arcsec (float | None): expected plate scale (plate_scale()); makes solving much faster.
+        scale_err_pct (float): allowed scale error, %.
+        center (tuple[float, float] | None): (ra, dec) in degrees if roughly known.
+        radius_deg (float): search radius around `center`, deg.
+        public (bool | None): whether astrometry.net may show the image publicly; None: config
+            (default False).
+        dest (str | None): the WCS file; None: workdir/wcs-<frame_num>.fit.
+        return_job (bool): return (path, job id); the job id gives access to astrometry.net's
+            annotations (None for a local solve).
+        downsample (int | None): let astrometry.net shrink the image by this factor before finding
+            stars (large frames; the solution is still for the full image).
+        solver (str | None): 'nova', 'local' or 'auto' (local when installed with index files, else
+            nova); None: [astrometry] solver.
 
-    scale_arcsec: expected plate scale (see plate_scale()); makes solving much faster.
-    center: (ra, dec) in degrees if roughly known, searched within radius_deg.
-    public: whether astrometry.net may show the image publicly (default: config, False).
-    return_job: return (path, job id); the job id gives access to astrometry.net's annotations.
-    downsample: let astrometry.net shrink the image by this factor before finding stars
-    (large frames; the solution is still for the full image)."""
+    Returns:
+        str | tuple[str, int | None]: path of the WCS FITS file, or (path, job id) with return_job.
+
+    Raises:
+        ValueError: no API key for nova.
+        InterruptedError: cancelled.
+        TimeoutError: no answer in time.
+        RuntimeError: not solved.
+    """
     from astropy.io import fits
 
     from ..config import load
@@ -232,8 +283,14 @@ _LOCAL_LOG = ('solved with index', 'Field center', 'Field size', 'Field rotation
 
 
 def astrometry_cfg() -> str:
-    """The astrometry.net config solve-field reads: <prefix>/etc/astrometry.cfg next to the
-    solve-field found (Homebrew: /opt/homebrew or /usr/local), else /etc/astrometry.cfg."""
+    """The astrometry.net config solve-field reads.
+
+    <prefix>/etc/astrometry.cfg next to the solve-field found (Homebrew: /opt/homebrew or
+    /usr/local), else /etc/astrometry.cfg.
+
+    Returns:
+        str: path of the config (the default path when none exists).
+    """
     exe = shutil.which('solve-field')
     candidates = [str(Path(exe).resolve().parent.parent / 'etc' / 'astrometry.cfg')] if exe else []
     candidates += [ASTROMETRY_CFG, '/opt/homebrew/etc/astrometry.cfg', '/usr/local/etc/astrometry.cfg']
@@ -241,7 +298,14 @@ def astrometry_cfg() -> str:
 
 
 def local_index_dirs(cfg_path: Optional[str] = None) -> list[str]:
-    """Directories searched for index files ('add_path' lines of the astrometry.net config)."""
+    """Directories searched for index files ('add_path' lines of the astrometry.net config).
+
+    Args:
+        cfg_path (str | None): the config; None: astrometry_cfg().
+
+    Returns:
+        list[str]: the directories; empty when the config cannot be read.
+    """
     try:
         with open(cfg_path or astrometry_cfg()) as f:
             return [ln.split()[1] for ln in f if ln.split()[:1] == ['add_path'] and len(ln.split()) > 1]
@@ -250,18 +314,39 @@ def local_index_dirs(cfg_path: Optional[str] = None) -> list[str]:
 
 
 def local_index_files(cfg_path: Optional[str] = None) -> list[str]:
+    """Index files of the local astrometry.net (index-*.fits in the index directories, recursive).
+
+    Args:
+        cfg_path (str | None): the config; None: astrometry_cfg().
+
+    Returns:
+        list[str]: sorted paths.
+    """
     return sorted(f for d in local_index_dirs(cfg_path)
                   for f in glob.glob(os.path.join(d, '**', 'index-*.fits'), recursive=True))
 
 
 def local_solver_available() -> bool:
-    """solve-field installed and at least one index file found."""
+    """Whether a local astrometry.net can solve: solve-field installed and at least one index file found.
+
+    Returns:
+        bool: True when usable.
+    """
     return shutil.which('solve-field') is not None and bool(local_index_files())
 
 
 def uses_local_solver(acfg: dict) -> bool:
-    """Plate solving works offline: [astrometry] solver is 'local' (astrometry.net) or 'astap', or
-    'auto' with either installed (solve-field + index files, or ASTAP + a star database)."""
+    """Whether plate solving works offline.
+
+    [astrometry] solver is 'local' (astrometry.net) or 'astap', or 'auto' with either installed
+    (solve-field + index files, or ASTAP + a star database).
+
+    Args:
+        acfg (dict): the [astrometry] section.
+
+    Returns:
+        bool: True when no upload is needed.
+    """
     solver = acfg.get('solver', 'auto')
     return solver in ('local', 'astrometry', 'astap') or (
         solver == 'auto' and (local_solver_available() or astap_available(acfg)))
@@ -273,10 +358,19 @@ def solver_order(acfg: dict, center=None, scale=None) -> list[str]:
     An explicit [astrometry] solver is used alone ('astrometry' = 'local'). 'auto': the offline
     solvers that are installed. With the position known: ASTAP first (seconds; without a scale it
     tries a series of field heights), astrometry.net when it fails. Without the position:
-    astrometry.net first (blind solving is its strength; ASTAP's whole-sky search took over 90 s
-    on 0.2 deg fields), ASTAP after it only with a plate scale (its blind scan over field heights
-    found false solutions on the owner's recordings). nova when no offline solver can (it uploads
-    the frame)."""
+    astrometry.net first (blind solving is its strength; ASTAP's whole-sky search took over 90 s on
+    0.2 deg fields), ASTAP after it only with a plate scale (its blind scan over field heights found
+    false solutions on the owner's recordings). nova when no offline solver can (it uploads the
+    frame).
+
+    Args:
+        acfg (dict): the [astrometry] section.
+        center (tuple[float, float] | None): field centre hint (ra, dec), deg.
+        scale (float | None): plate scale hint, arcsec/px.
+
+    Returns:
+        list[str]: solver names.
+    """
     solver = acfg.get('solver', 'auto')
     if solver == 'astrometry':
         solver = 'local'
@@ -293,9 +387,33 @@ def solve_local(image: np.ndarray, workdir: str = 'wcs', frame_num: int = 0,
                 scale_arcsec: Optional[float] = None, scale_err_pct: float = 20.0,
                 center: Optional[tuple[float, float]] = None, radius_deg: float = 2.0,
                 dest: Optional[str] = None, downsample: Optional[int] = None) -> str:
-    """Plate-solve with a local astrometry.net (Debian: apt install astrometry.net plus index
-    files, e.g. astrometry-data-2mass-02 .. -08-19 for 4' and larger quads). Offline; the
-    index files must cover quads of ~10-100 % of the field width. Returns the WCS file path."""
+    """Plate-solve with a local astrometry.net, offline.
+
+    Debian: apt install astrometry.net plus index files, e.g. astrometry-data-2mass-02 .. -08-19 for
+    4' and larger quads. The index files must cover quads of ~10-100 % of the field width.
+
+    Args:
+        image (numpy.ndarray): the prepared frame.
+        workdir (str): folder for the image and the solution.
+        frame_num (int): frame number (file names).
+        timeout (float): CPU limit, s.
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up.
+        scale_arcsec (float | None): expected plate scale, arcsec/px.
+        scale_err_pct (float): allowed scale error, %.
+        center (tuple[float, float] | None): (ra, dec) hint, deg.
+        radius_deg (float): search radius around `center`, deg.
+        dest (str | None): the WCS file; None: workdir/wcs-<frame_num>.fit.
+        downsample (int | None): downsampling factor for star finding.
+
+    Returns:
+        str: path of the WCS file.
+
+    Raises:
+        InterruptedError: cancelled.
+        TimeoutError: not finished in time.
+        RuntimeError: not solved.
+    """
     from astropy.io import fits
     os.makedirs(workdir, exist_ok=True)
     img_path = os.path.join(workdir, f'frame-{frame_num}-img.fit')
@@ -405,8 +523,17 @@ _ASTAP_DB_FILE = r'^([a-z]\d\d)_\d{4}\.\d+$'      # e.g. d50_0101.1476, w08_0101
 
 
 def astap_executable(acfg: Optional[dict] = None) -> Optional[str]:
-    """ASTAP's command-line solver: [astrometry] astap (a path), else astap_cli / astap on PATH or
-    in its install folders (Windows C:\\Program Files\\astap, Linux /opt/astap, macOS ...)."""
+    r"""ASTAP's command-line solver.
+
+    [astrometry] astap (a path), else astap_cli / astap on PATH or in its install folders (Windows
+    C:\Program Files\astap, Linux /opt/astap, macOS ...).
+
+    Args:
+        acfg (dict | None): the [astrometry] section.
+
+    Returns:
+        str | None: the executable; None if not found.
+    """
     acfg = acfg or {}
     given = str(acfg.get('astap') or '').strip()
     if given:
@@ -425,8 +552,16 @@ def astap_executable(acfg: Optional[dict] = None) -> Optional[str]:
 
 
 def astap_database_dirs(acfg: Optional[dict] = None) -> list[str]:
-    """Folders that may hold ASTAP's star databases: [astrometry] astap_db, the program's own
-    folder and ASTAP's default places."""
+    """Folders that may hold ASTAP's star databases.
+
+    [astrometry] astap_db, the program's own folder and ASTAP's default places.
+
+    Args:
+        acfg (dict | None): the [astrometry] section.
+
+    Returns:
+        list[str]: existing folders, no repeats.
+    """
     acfg = acfg or {}
     dirs = [str(acfg.get('astap_db') or '').strip()]
     exe = astap_executable(acfg)
@@ -441,7 +576,14 @@ def astap_database_dirs(acfg: Optional[dict] = None) -> list[str]:
 
 
 def astap_databases(acfg: Optional[dict] = None) -> dict[str, str]:
-    """{database name ('d50', 'd80', 'w08', ...): folder} of the ASTAP star databases found."""
+    """The ASTAP star databases found.
+
+    Args:
+        acfg (dict | None): the [astrometry] section.
+
+    Returns:
+        dict[str, str]: {database name ('d50', 'd80', 'w08', ...): folder}.
+    """
     import re
     found: dict[str, str] = {}
     for d in astap_database_dirs(acfg):
@@ -457,7 +599,14 @@ def astap_databases(acfg: Optional[dict] = None) -> dict[str, str]:
 
 
 def astap_available(acfg: Optional[dict] = None) -> bool:
-    """ASTAP installed with at least one star database."""
+    """Whether ASTAP is installed with at least one star database.
+
+    Args:
+        acfg (dict | None): the [astrometry] section.
+
+    Returns:
+        bool: True when usable.
+    """
     return astap_executable(acfg) is not None and bool(astap_databases(acfg))
 
 
@@ -466,10 +615,33 @@ def solve_astap(image: np.ndarray, workdir: str = 'wcs', frame_num: int = 0, tim
                 scale_arcsec: Optional[float] = None, center: Optional[tuple[float, float]] = None,
                 radius_deg: float = 2.0, dest: Optional[str] = None, downsample: Optional[int] = None,
                 acfg: Optional[dict] = None) -> str:
-    """Plate-solve with ASTAP (www.hnsky.org; Windows, Linux, macOS; offline with one of its star
-    databases, D05..D80 for fields from ~0.3 deg, W08 / G05 for wide fields). The field height from
-    the plate scale (else ASTAP finds it), the search around `center` (else the whole sky: slow).
-    Writes a WCS FITS header file like solve_local (`dest`) and returns its path."""
+    """Plate-solve with ASTAP (www.hnsky.org), offline with one of its star databases.
+
+    D05..D80 for fields from ~0.3 deg, W08 / G05 for wide fields. The field height comes from the
+    plate scale (else ASTAP finds it), the search is around `center`. Writes a WCS FITS header file
+    like solve_local.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        workdir (str): folder for the image and the solution.
+        frame_num (int): frame number (file names).
+        timeout (float): seconds.
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up.
+        scale_arcsec (float | None): plate scale, arcsec/px.
+        center (tuple[float, float] | None): (ra, dec) hint, deg.
+        radius_deg (float): search radius, deg.
+        dest (str | None): the WCS file; None: workdir/wcs-<frame_num>.fit.
+        downsample (int | None): ASTAP's downsampling factor.
+        acfg (dict | None): the [astrometry] section (astap, astap_db).
+
+    Returns:
+        str: path of the WCS file.
+
+    Raises:
+        RuntimeError: ASTAP or its database missing, neither position nor scale given (a blind
+            search over field heights finds false solutions), or not solved.
+    """
     from astropy.io import fits
     from astropy.wcs import WCS
     acfg = acfg or {}
@@ -623,7 +795,14 @@ def _read_astap_ini(path: str) -> dict:
 
 
 def load_wcs(path: str):
-    """astropy WCS from a solution file."""
+    """astropy WCS from a solution file (astropy warnings silenced).
+
+    Args:
+        path (str): the WCS FITS file.
+
+    Returns:
+        astropy.wcs.WCS: the solution.
+    """
     from astropy.io import fits
     from astropy.utils.exceptions import AstropyWarning
     from astropy.wcs import WCS
@@ -642,13 +821,27 @@ class Orientation:
     center_dec: float
 
     def describe(self) -> str:
+        """One line: scale, north angle, parity, centre.
+
+        Returns:
+            str: the line.
+        """
         return (f'{self.scale_arcsec:.3f}"/px, north {self.north_deg:+.1f} deg from up, '
                 f'{"mirrored" if self.mirrored else "not mirrored"}, '
                 f'centre RA {self.center_ra:.4f} Dec {self.center_dec:+.4f}')
 
 
 def orientation(wcs, shape: tuple[int, int]) -> Orientation:
-    """Plate scale, rotation and parity of a solved frame (pixel y = row, pointing down)."""
+    """Plate scale, rotation and parity of a solved frame (pixel y = row, pointing down).
+
+    Args:
+        wcs (astropy.wcs.WCS): the solution.
+        shape (tuple[int, int]): frame (height, width).
+
+    Returns:
+        Orientation: scale (arcsec/px), north angle from up (deg, counter-clockwise on screen),
+        mirrored, centre RA / Dec (deg).
+    """
     h, w = shape
     cx, cy = (w - 1) / 2, (h - 1) / 2
     ra0, dec0 = (float(v) for v in wcs.all_pix2world(cx, cy, 0))
@@ -667,13 +860,32 @@ def orientation(wcs, shape: tuple[int, int]) -> Orientation:
 
 
 def plate_scale(focal_mm: float, sensor_width_mm: float, width_px: int, binning: int = 1) -> float:
-    """Expected arcsec per pixel from optics and sensor (206.265 * pixel_um / focal_mm)."""
+    """Expected plate scale from optics and sensor (206.265 x pixel_um / focal_mm).
+
+    Args:
+        focal_mm (float): effective focal length, mm.
+        sensor_width_mm (float): sensor width, mm.
+        width_px (int): sensor width, px.
+        binning (int): pixel binning.
+
+    Returns:
+        float: arcsec per pixel.
+    """
     pixel_um = 1000.0 * sensor_width_mm / width_px * binning
     return 206.265 * pixel_um / focal_mm
 
 
 def target_pixel(wcs, target, pixel_aspect: float = 1.0) -> tuple[float, float]:
-    """Pixel (x, y) of a sky position in the original (not resized) frame."""
+    """Pixel position of a sky position in the original (not resized) frame.
+
+    Args:
+        wcs (astropy.wcs.WCS): solution of the resized (square-pixel) frame.
+        target (SkyCoord | str): the position.
+        pixel_aspect (float): pixel width / height of the original frame.
+
+    Returns:
+        tuple[float, float]: (x, y), px.
+    """
     t = sky_coord(target) if isinstance(target, str) else target
     x, y = (float(v) for v in t.to_pixel(wcs))
     if pixel_aspect < 1.0:
@@ -684,7 +896,17 @@ def target_pixel(wcs, target, pixel_aspect: float = 1.0) -> tuple[float, float]:
 
 
 def ucac4_position(star_id: str):
-    """Look up a UCAC4 star ('123-456789') in VizieR. Needs astroquery and network access."""
+    """Look up a UCAC4 star in VizieR (needs astroquery and network access).
+
+    Args:
+        star_id (str): 'zzz-nnnnnn'.
+
+    Returns:
+        astropy.coordinates.SkyCoord: J2000 position.
+
+    Raises:
+        LookupError: not found.
+    """
     from astropy.coordinates import SkyCoord
     from astroquery.vizier import Vizier
     v = Vizier(columns=['_RAJ2000', '_DEJ2000', 'f.mag'], column_filters={'UCAC4': f'=={star_id}'})
@@ -697,9 +919,20 @@ def ucac4_position(star_id: str):
 
 def stamp_rows(image: np.ndarray, edge_fraction: float = 0.15, min_fraction: float = 0.25,
                nsigma: float = 10.0) -> tuple[int, int]:
-    """(top, bottom): rows taken by a burnt-in timestamp at the top / bottom edge. A stamp
-    row has many pixels far off the sky (black background, saturated text); stars never fill
-    a quarter of a row. Rows are counted from the outermost such row to the edge, plus one."""
+    """Rows taken by a burnt-in timestamp at the top / bottom edge.
+
+    A stamp row has many pixels far off the sky (black background, saturated text); stars never fill
+    a quarter of a row. Rows are counted from the outermost such row to the edge, plus one.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        edge_fraction (float): share of the height searched at each edge.
+        min_fraction (float): share of a row's pixels off the sky that marks a stamp row.
+        nsigma (float): 'off the sky' in background sigmas (of the middle half).
+
+    Returns:
+        tuple[int, int]: (top rows, bottom rows); 0 where no stamp.
+    """
     h = image.shape[0]
     st = robust_mean_std(np.asarray(image[h // 4:3 * h // 4], dtype=np.float64))
     off = (np.abs(image - st.mean) > nsigma * max(st.std, 1e-6)).mean(axis=1) >= min_fraction
@@ -711,8 +944,17 @@ def stamp_rows(image: np.ndarray, edge_fraction: float = 0.15, min_fraction: flo
 
 
 def recorded_pixel_um(metadata: dict) -> Optional[float]:
-    """Pixel pitch (um) of the recording's sensor: INSTRUMENT-SENSOR-PIXEL-SIZE-X (ASTRID,
-    PyStarLight's capture), else from the sensor's name (capture.cameras.PIXEL_UM)."""
+    """Pixel pitch of the recording's sensor.
+
+    INSTRUMENT-SENSOR-PIXEL-SIZE-X (ASTRID, PyStarLight's capture), else from the sensor's name
+    (capture.cameras.PIXEL_UM).
+
+    Args:
+        metadata (dict): the recording's metadata.
+
+    Returns:
+        float | None: pitch, um; None when unknown.
+    """
     from ..capture.cameras import pixel_um
     m = {str(k).upper(): v for k, v in (metadata or {}).items()}
     try:
@@ -726,9 +968,17 @@ def recorded_pixel_um(metadata: dict) -> Optional[float]:
 
 
 def fallback_scale(metadata: dict, equipment: Optional[dict]) -> Optional[tuple[float, str]]:
-    """(arcsec per pixel, how) from the config's [fallback_equipment] (focal_length_mm, pixel_um,
-    binning) for a recording that does not carry its optics; the pixel pitch from the
-    recording's sensor name where the table leaves it at 0. None when it is not set."""
+    """Plate scale from the config's [fallback_equipment], for a recording without its optics.
+
+    The pixel pitch comes from the recording's sensor name where the table leaves it at 0.
+
+    Args:
+        metadata (dict): the recording's metadata.
+        equipment (dict | None): [fallback_equipment] (focal_length_mm, pixel_um, binning).
+
+    Returns:
+        tuple[float, str] | None: (arcsec per pixel, how); None when not set.
+    """
     e = equipment or {}
     try:
         f, um = float(e.get('focal_length_mm') or 0), float(e.get('pixel_um') or 0)
@@ -742,10 +992,17 @@ def fallback_scale(metadata: dict, equipment: Optional[dict]) -> Optional[tuple[
 
 
 def recorded_scale(metadata: dict) -> Optional[tuple[float, str]]:
-    """(arcsec per pixel, how) from the recording's own optics: its effective focal length
-    (FOCAL-LENGTH-MM, or FOCAL-LENGTH-CM of earlier captures) and the pixel pitch of its sensor
-    (INSTRUMENT-SENSOR / INSTRUMENT / CAMERA-SENSOR-INFO, capture.cameras.PIXEL_UM), times the
-    binning. None when it does not carry them."""
+    """Plate scale from the recording's own optics.
+
+    Its effective focal length (FOCAL-LENGTH-MM, or FOCAL-LENGTH-CM of earlier captures) and the pixel
+    pitch of its sensor (recorded_pixel_um), times the binning.
+
+    Args:
+        metadata (dict): the recording's metadata.
+
+    Returns:
+        tuple[float, str] | None: (arcsec per pixel, how); None when it does not carry them.
+    """
     m = {str(k).upper(): v for k, v in (metadata or {}).items()}
 
     def num(k):
@@ -763,10 +1020,18 @@ def recorded_scale(metadata: dict) -> Optional[tuple[float, str]]:
 
 
 def movie_hints(metadata: dict, site: Optional[dict] = None, max_km: float = 20.0) -> dict:
-    """Solve hints from a recording's own metadata (ADV: RA in hours, DEC, LATITUDE,
-    LONGITUDE). 'center': (ra_deg, dec_deg) if given; 'other_site': True when the recording
-    was made more than max_km from `site` (its optics, hence its plate scale, do not apply);
-    'scale': (arcsec per pixel, how) from the recording's own optics (recorded_scale) or None."""
+    """Solve hints from a recording's own metadata (ADV: RA in hours, DEC, LATITUDE, LONGITUDE).
+
+    Args:
+        metadata (dict): the recording's metadata.
+        site (dict | None): the station {'lat', 'lon'}, deg.
+        max_km (float): distance beyond which the recording counts as made elsewhere.
+
+    Returns:
+        dict: 'center' (ra_deg, dec_deg) or None; 'other_site' True when made more than max_km from
+        `site` (its optics, hence its plate scale, do not apply); 'scale' (arcsec per pixel, how) from
+        recorded_scale or None.
+    """
     def num(k):
         try:
             x = float(metadata[k])
@@ -790,20 +1055,40 @@ BLACK_CHANGE = 0.005      # stop stacking when this fraction of the frame turns 
 
 
 def black_boxes(img: np.ndarray, size: int = BLACK_BOX) -> np.ndarray:
-    """Mask of the frame's black boxes: areas of exact zeros at least size x size (pixels a camera
-    did not read out, e.g. outside its ROI windows). Single zero pixels of a clipped background
-    are not boxes."""
+    """Mask of the frame's black boxes: areas of exact zeros at least size x size.
+
+    Pixels a camera did not read out, e.g. outside its ROI windows. Single zero pixels of a clipped
+    background are not boxes.
+
+    Args:
+        img (numpy.ndarray): the frame.
+        size (int): smallest box side, px.
+
+    Returns:
+        numpy.ndarray: boolean mask.
+    """
     from scipy.ndimage import binary_dilation, minimum_filter
     core = minimum_filter((np.asarray(img) == 0).astype(np.uint8), size, mode='nearest').astype(bool)
     return binary_dilation(core, np.ones((size, size), bool)) & (np.asarray(img) == 0)
 
 
 def stack_frames(reader, start: int = 0, count: int = 16, info: Optional[dict] = None) -> np.ndarray:
-    """Median of up to `count` frames from `start`: deeper and free of cosmic rays and hot flickers.
-    Stops before the first frame whose black boxes (black_boxes: a camera's ROI windows, e.g. a full
-    first frame, then only windows) differ from the first frame's: a median over changing windows
-    has hard window edges the plate solver takes for stars. Black boxes left in the stack are set to
-    the median of the real pixels (no edges). info: filled with 'frames' (used), 'black_px'."""
+    """Median of up to `count` frames: deeper and free of cosmic rays and hot flickers.
+
+    Stops before the first frame whose black boxes (a camera's ROI windows, e.g. a full first frame,
+    then only windows) differ from the first frame's: a median over changing windows has hard window
+    edges the plate solver takes for stars. Black boxes left in the stack are set to the median of the
+    real pixels (no edges).
+
+    Args:
+        reader (MovieReader): the open movie.
+        start (int): first frame.
+        count (int): most frames.
+        info (dict | None): filled with 'frames' (used) and 'black_px'.
+
+    Returns:
+        numpy.ndarray: the stack, float32.
+    """
     stop = min(len(reader) - 1, start + count - 1)
     frames, first = [], None
     for f in reader.frames(start, stop):
@@ -828,16 +1113,32 @@ def solve_movie(movie_path: str, cfg: Optional[dict] = None, site_name: Optional
                 target: str = '', target_radec: Optional[tuple[float, float]] = None):
     """Plate-solve a recording once and cache the solution as <movie>.wcs.fit.
 
-    Uses a median stack of [astrometry] stack_frames frames. Hints: the plate scale from
-    [astrometry] scale_arcsec, else from the recording's own optics (effective focal length and
-    sensor, recorded_scale), else, with a WARNING, from [fallback_equipment] (fallback_scale)
-    unless the recording was made more than 20 km from the station ([observer] latitude /
-    longitude: someone else's optics); none with scale_hint = false. site_name: unused (kept
-    for callers). The recording's RA/Dec as the
-    field centre unless center_hint = false. Returns (astropy WCS, Orientation).
-    method: 'auto' (the solvers, then the target as the fallback) or 'target' (only the solve from
-    the target star: target_solve). target / target_radec: the target's name and position (e.g.
-    the viewer's star field), default: what the recording names."""
+    Uses a median stack of [astrometry] stack_frames frames. Scale hint: [astrometry] scale_arcsec,
+    else the recording's own optics (recorded_scale), else, with a WARNING, [fallback_equipment]
+    (fallback_scale) unless the recording was made more than 20 km from the station (someone else's
+    optics); none with scale_hint = false. The recording's RA/Dec is the centre hint unless
+    center_hint = false.
+
+    Args:
+        movie_path (str): the movie.
+        cfg (dict | None): configuration; None: the private config.
+        site_name (str | None): unused (kept for callers).
+        start (int): first frame of the stack.
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up.
+        force (bool): solve again even with a cached solution.
+        method (str): 'auto' (the solvers, then the target as the fallback) or 'target' (only the
+            solve from the target star: target_solve).
+        target (str): the target's name; '' = what the recording names.
+        target_radec (tuple[float, float] | None): the target's position, deg (e.g. the viewer's star
+            field).
+
+    Returns:
+        tuple[astropy.wcs.WCS, Orientation]: the solution and its orientation.
+
+    Raises:
+        RuntimeError: no solver and no target solution succeeded.
+    """
     from pathlib import Path
 
     from ..config import load
@@ -1004,15 +1305,36 @@ def _solve_from_target(img, meta, cfg, scale, hints, dest, log, date='', name=''
 
 
 def solution_path(movie_path) -> Path:
-    """<movie>.wcs.fit next to a movie file, or wcs.fit inside a FITS folder."""
+    """Where a movie's plate solution is cached.
+
+    Args:
+        movie_path (str | os.PathLike): movie file or FITS folder.
+
+    Returns:
+        pathlib.Path: <movie>.wcs.fit next to a file, or wcs.fit inside a folder.
+    """
     p = Path(movie_path)
     return p.with_name(p.stem + '.wcs.fit') if p.is_file() else p / 'wcs.fit'
 
 
 def field_stars(movie_path: str, wcs, cfg: Optional[dict] = None, n: int = 3,
                 log: Callable[[str], None] = print, force: bool = False):
-    """The n brightest stars of the solved stack with RA/Dec and names, cached as
-    <movie>.stars.json (astrometry.net annotations if the job id is known, then SIMBAD)."""
+    """The n brightest stars of the solved stack with RA/Dec and names, cached as <movie>.stars.json.
+
+    Names from astrometry.net annotations if the job id is known, the local catalogue, then SIMBAD.
+    Not cached when no star got a name (offline: looked up next time).
+
+    Args:
+        movie_path (str): the movie.
+        wcs (astropy.wcs.WCS): its solution.
+        cfg (dict | None): configuration; None: the private config.
+        n (int): stars.
+        log (Callable[[str], None]): progress messages.
+        force (bool): identify again even with a cache.
+
+    Returns:
+        list[FieldStar]: the stars, brightest first.
+    """
     import json
 
     from ..config import load

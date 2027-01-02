@@ -41,7 +41,14 @@ ROLE_ORDER = {'target': 0, 'reference': 1, 'check': 2, '': 3}
 
 
 def csv_name(name: str) -> str:
-    """Aperture name safe for PyOTE: no '-', ',' or whitespace."""
+    """Aperture name safe for PyOTE: runs of '-', ',' and whitespace become '_'.
+
+    Args:
+        name (str): aperture name.
+
+    Returns:
+        str: the safe name; 'ap' when nothing is left.
+    """
     return re.sub(r'[-,\s]+', '_', name.strip()) or 'ap'
 
 
@@ -56,10 +63,21 @@ def _num(v, fmt='0.2f') -> str:
 
 
 def sky_lines(lc, wcs, stars=None, frame: float = 7.5) -> tuple[list[str], dict]:
-    """Header lines describing the plate solution, and {aperture: 'RA Dec  (name V=..)'}.
+    """Header lines describing the plate solution, and each aperture's sky position.
 
-    Aperture positions are taken at the row nearest `frame` (default: middle of the 16-frame
-    stack that was solved), so drift during the run does not shift the coordinates."""
+    Aperture positions are taken at the row nearest `frame` (default: middle of the 16-frame stack
+    that was solved), so drift during the run does not shift the coordinates.
+
+    Args:
+        lc (LightCurves): the light curves (xc / yc columns).
+        wcs (astropy.wcs.WCS): the plate solution.
+        stars (list | None): identified bright stars (wcs.field_stars); named when an aperture is on
+            one.
+        frame (float): frame number whose positions are converted.
+
+    Returns:
+        tuple[list[str], dict]: comment lines ('# ...') and {aperture: 'RA Dec  (name V=..)'}.
+    """
     from .wcs.identify import radec_text
     from .wcs.solve import orientation
     frames = lc.columns[lc.names[0]]['frame']
@@ -97,18 +115,28 @@ def write_pymovie_csv(lc, path: str, apertures: Optional[list[str]] = None,
                       source: Optional[str] = None, at_frame: Optional[int] = None,
                       wcs=None, stars=None, notes=None, labels: Optional[dict] = None,
                       signals: Optional[dict] = None):
-    """Write `lc` (from analyze() or analyze_global()) as a PyMovie-style CSV.
+    """Write light curves as a PyMovie-style CSV for PyOTE.
 
-    apertures: names to include, in column order. Default: target, references, checks, then
-        the rest; sky apertures are left out (they have no signal).
-    at_frame: frame for the aperture positions in the header (default: first row).
-    wcs, stars: plate solution and identified bright stars (wcs.field_stars); adds the
-        pixel -> RA/Dec mapping and each aperture's RA/Dec (and name, if it is one of them).
-    notes: more header comment lines (e.g. saturated apertures); never one with FrameNum.
-    labels: {aperture name: name in the file} (e.g. 'Target', 'Comparison1' for an IOTA submission);
-        default the aperture names made PyOTE-safe (csv_name).
-    signals: {aperture name: values per row} written as that aperture's signal instead of the run's
-        (e.g. the target normalised as the step fit saw it)."""
+    Args:
+        lc (LightCurves): from analyze() or analyze_global().
+        path (str): the CSV file.
+        apertures (list[str] | None): names to include, in column order. Default: target,
+            references, checks, then the rest; sky apertures are left out (they have no signal).
+        source (str | None): movie path for the header; None: lc.source.
+        at_frame (int | None): frame for the aperture positions in the header (default: first row).
+        wcs (astropy.wcs.WCS | None): plate solution: adds the pixel -> RA/Dec mapping and each
+            aperture's RA/Dec.
+        stars (list | None): identified bright stars (wcs.field_stars): an aperture on one is named.
+        notes (list[str] | None): more header comment lines (e.g. saturated apertures); a line with
+            FrameNum is dropped.
+        labels (dict | None): {aperture name: name in the file} (e.g. 'Target', 'Comparison1' for an
+            IOTA submission); default the aperture names made PyOTE-safe (csv_name).
+        signals (dict | None): {aperture name: values per row} written as that aperture's signal
+            instead of the run's (e.g. the target normalised as the step fit saw it).
+
+    Raises:
+        ValueError: names collide after csv_name, or a frame number repeats (PyOTE cannot read it).
+    """
     glob = lc.mode == 'global'
     roles = lc.roles
     names = apertures or sorted((n for n in lc.names if roles.get(n) != 'sky'),

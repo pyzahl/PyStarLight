@@ -17,8 +17,16 @@ _TIME_RE = re.compile(r'^\[?\s*(\d{1,2}):(\d{2}):(\d{2}(?:\.\d*)?)\s*\]?$')
 
 
 def parse_time(s: Optional[str]) -> float:
-    """'hh:mm:ss.ffff' or '[hh:mm:ss.ffff]' -> seconds since midnight; NaN if not a time.
-    PyMovie's 'unreadable' marker [00:00:00.0000] also gives NaN."""
+    """Time of day from a time stamp string.
+
+    PyMovie's 'unreadable' marker [00:00:00.0000] gives NaN too.
+
+    Args:
+        s (str | None): 'hh:mm:ss.ffff' or '[hh:mm:ss.ffff]'.
+
+    Returns:
+        float: seconds since midnight; NaN if not a time.
+    """
     if not s:
         return float('nan')
     m = _TIME_RE.match(s.strip())
@@ -29,11 +37,26 @@ def parse_time(s: Optional[str]) -> float:
 
 
 def parse_times(times: Sequence[Optional[str]]) -> np.ndarray:
+    """parse_time for every element.
+
+    Args:
+        times (Sequence[str | None]): time stamp strings.
+
+    Returns:
+        numpy.ndarray: seconds since midnight, NaN where not a time.
+    """
     return np.array([parse_time(t) for t in times], dtype=float)
 
 
 def unwrap_midnight(seconds: np.ndarray) -> np.ndarray:
-    """Add 86400 s after each backwards jump of more than 12 h (UTC midnight)."""
+    """Add 86400 s after each backwards jump of more than 12 h (UTC midnight).
+
+    Args:
+        seconds (numpy.ndarray): seconds since midnight, NaN allowed.
+
+    Returns:
+        numpy.ndarray: a continuous copy.
+    """
     t = np.asarray(seconds, dtype=float).copy()
     valid = np.flatnonzero(np.isfinite(t))
     if len(valid) < 2:
@@ -56,9 +79,15 @@ class TimingReport:
 
     @property
     def ok(self) -> bool:
+        """True when no problem of any kind was found."""
         return not (self.unreadable or self.dropped or self.duplicates or self.backwards or self.irregular)
 
     def summary(self) -> str:
+        """One line: rows, step, and each kind of problem with its count and first row.
+
+        Returns:
+            str: the line.
+        """
         parts = [f'{self.n_rows} rows, step {self.step * 1000:.3f} ms']
         for name in ('unreadable', 'dropped', 'duplicates', 'backwards', 'irregular'):
             v = getattr(self, name)
@@ -69,11 +98,17 @@ class TimingReport:
 
 def check_timing(times: Sequence | np.ndarray, expected_step: Optional[float] = None,
                  tol: float = 0.25) -> TimingReport:
-    """Check a sequence of times (strings or seconds), one per row, in row order.
+    """Check times, one per row, for unreadable, dropped, duplicated, backwards and irregular steps.
 
-    expected_step: frame (or field) interval in s; default is the median step.
-    tol: allowed deviation as a fraction of the step (VTI times have 0.1 ms resolution,
-         camera-clock times can jitter a little)."""
+    Args:
+        times (Sequence | numpy.ndarray): time stamp strings or seconds, in row order.
+        expected_step (float | None): frame (or field) interval, s; None: the median step.
+        tol (float): allowed deviation as a fraction of the step (VTI times have 0.1 ms resolution,
+            camera-clock times can jitter a little).
+
+    Returns:
+        TimingReport: step and the rows of each problem.
+    """
     t = parse_times(times) if len(times) and isinstance(times[0], (str, type(None))) else \
         np.asarray(times, dtype=float)
     t = unwrap_midnight(t)
@@ -112,7 +147,16 @@ def check_timing(times: Sequence | np.ndarray, expected_step: Optional[float] = 
 
 
 def field_times(upper: Sequence[float], lower: Sequence[float], top_field_first: bool) -> np.ndarray:
-    """Interleave per-field times into row order (first field, second field, ...)."""
+    """Interleave per-field times into row order (first field, second field, ...).
+
+    Args:
+        upper (Sequence[float]): top field times.
+        lower (Sequence[float]): bottom field times.
+        top_field_first (bool): the top field is exposed first.
+
+    Returns:
+        numpy.ndarray: 2 x n times.
+    """
     first, second = (upper, lower) if top_field_first else (lower, upper)
     out = np.empty(2 * len(first))
     out[0::2], out[1::2] = first, second

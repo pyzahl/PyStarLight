@@ -55,6 +55,8 @@ MAS_RAD = math.pi / 180 / 3600 / 1000
 def fresnel_scale_km(wavelength_nm: float, distance_au: float) -> float:
     """sqrt(lambda Z / 2): the width of the first Fresnel zone.
 
+    Math slides: diffraction1.
+
     Args:
         wavelength_nm (float): wavelength in nm.
         distance_au (float): distance of the occulting body in AU.
@@ -104,6 +106,8 @@ class Band:
     def from_table(cls, table, teff: float | None = None, step_nm: float = 20.0) -> Band:
         """A sensor QE curve, resampled every `step_nm`. With `teff` the weights are QE times the star's
         photon spectrum (black body); without, QE alone (a flat star spectrum).
+
+        Math slides: diffraction1.
 
         Args:
             table (str | Path | array): a file or array of (wavelength_nm, QE) rows (any QE scale; '#'
@@ -159,6 +163,8 @@ def _aperture_field(x, a, b, wavelength_km, z_km):
     """Field through an open strip a < x' < b seen at x (unit incident wave, far-field phase dropped):
     (1 - i)/2 [F(v_b) - F(v_a)], F = C + iS, v = (edge - x) sqrt(2 / (lambda Z)).
 
+    Math slides: diffraction1.
+
     Args:
         x (numpy.ndarray): observer positions in km.
         a (float): strip start in km.
@@ -178,6 +184,8 @@ def _aperture_field(x, a, b, wavelength_km, z_km):
 def bar_intensity(x_km, strips_km, wavelength_nm: float, distance_au: float) -> np.ndarray:
     """Monochromatic intensity (unocculted = 1) of a point star behind opaque strips (km along the edge
     normal), observer at x_km.
+
+    Math slides: diffraction1.
 
     Args:
         x_km (array): observer positions in km.
@@ -199,6 +207,8 @@ def bar_intensity(x_km, strips_km, wavelength_nm: float, distance_au: float) -> 
 def strip_profile(diameter_km: float, limb: float, dx: float) -> np.ndarray:
     """Normalised 1-D brightness of a limb-darkened disk integrated along a straight edge (linear law
     1 - u (1 - mu)).
+
+    Math slides: diffraction1.
 
     Args:
         diameter_km (float): projected star diameter in km.
@@ -231,6 +241,8 @@ def transmission(t, components: list[Component], distance_au: float, v_perp: flo
                  band: Band | None = None, exposure: float = 0.0, oversample: int = 10) -> np.ndarray:
     """Share of the starlight received (1 = all) for a (double) star behind opaque strips crossed at
     v_perp km/s: Fresnel diffraction summed over the band, the star's strip brightness, a box exposure.
+
+    Math slides: diffraction1.
 
     Args:
         t (array): mid-exposure times in s.
@@ -346,6 +358,8 @@ class DiffractionFit:
         the D-R pairing cannot be told from this light curve (swapping the R times gives the same curve):
         'ambiguous' and the other pairing's durations / chords under 'alternative'.
 
+        Math slides: diffraction2.
+
         Returns:
             list[dict]: name, share, D, R, duration_s, chord_km, ambiguous (, alternative).
         """
@@ -432,6 +446,8 @@ def fit_event(t, flux, distance_au: float, v_perp: float, exposure: float = 0.0,
     exposure. Free: baseline, bottom, D and R time (per component for a double star), the primary's
     share of the light (double), optionally the star diameter (km, both components) and the
     perpendicular shadow speed. Errors: from the Jacobian, scaled by the noise.
+
+    Math slides: diffraction2.
 
     Args:
         t (array): mid-exposure times in s.
@@ -558,6 +574,8 @@ def monte_carlo(dfit: DiffractionFit, trials: int = 100, seed: int = 0, progress
     is the 16-84 % half width of the refitted values (robust, catches a step landing a frame off);
     the quoted sigma becomes max(covariance sigma, MC sigma), as in steps.fit_steps.
 
+    Math slides: diffraction2.
+
     Args:
         dfit (DiffractionFit): the fit (changed: mc, times, flux_ratio).
         trials (int): refits.
@@ -659,6 +677,8 @@ def from_steps(stepfit, distance_au: float, v_perp: float, exposure: float | Non
     star the steps are paired into components as stepfit.stars (doublestar.label) says, else by the
     light each one takes away / brings back. Component 1 = star 1, the first to disappear.
 
+    Math slides: diffraction2.
+
     Args:
         stepfit (StepFit): the step fit.
         distance_au (float): distance of the occulting body in AU.
@@ -751,6 +771,8 @@ def compare(stepfit, dfit: DiffractionFit) -> list[dict]:
 def sinc_weights_row(n: int, width_km: float, wavelength_nm: float, distance_au: float) -> np.ndarray:
     """Top row of the symmetric Toeplitz Fresnel-weight matrix W (n x n) for a square plane of width_km.
 
+    Math slides: diffraction2.
+
     Args:
         n (int): samples per side (spacing width_km / n).
         width_km (float): plane width in km.
@@ -795,6 +817,8 @@ def sinc_field(source: np.ndarray, width_km: float, wavelength_nm: float, distan
     aperture). For an occulting body pass its silhouette (1 = body) and use I = |1 - E|^2 (Babinet),
     as sinc_intensity does.
 
+    Math slides: diffraction2.
+
     Args:
         source (numpy.ndarray): (n, n) plane, 1 = open.
         width_km (float): plane width in km.
@@ -812,6 +836,8 @@ def sinc_intensity(body: np.ndarray, width_km: float, band: Band | None = None, 
                    row: int | None = None) -> np.ndarray:
     """Intensity behind an occulting silhouette, summed over the band (incoherently); the full plane, or
     one row (cheap: O(n^2) per wavelength).
+
+    Math slides: diffraction2.
 
     Args:
         body (numpy.ndarray): (n, n) silhouette, 1 inside the body.

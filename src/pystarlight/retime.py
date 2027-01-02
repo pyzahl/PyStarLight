@@ -268,7 +268,16 @@ def plot(timing: pf.FlashTiming, path: Path, title: str = '') -> None:
 
 
 def main(argv=None) -> int:
-    """pystarlight retime FILE: 1PPS LED flash timing -> a RAVF copy with UTC frame times."""
+    """pystarlight retime FILE: 1PPS LED flash timing -> a RAVF copy with UTC frame times.
+
+    Writes <movie>.retimed.ravf, <movie>.ppsflash.json and <movie>.ppsflash.png.
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+
+    Returns:
+        int: exit status.
+    """
     import argparse
 
     from . import config

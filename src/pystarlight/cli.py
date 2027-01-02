@@ -51,6 +51,11 @@ ALIASES = {"analyse": "analyze", "view": "analyze", "viewer": "analyze", "review
 
 
 def usage() -> str:
+    """The help text: version, commands with their one-line descriptions, aliases.
+
+    Returns:
+        str: the text.
+    """
     from . import __version__
     lines = [f"PyStarLight {__version__}: occultation light curves, from the camera to the report.",
              "", "usage: pystarlight <command> [options]     (pystarlight <command> --help for more)", ""]
@@ -61,6 +66,16 @@ def usage() -> str:
 
 
 def main(argv=None) -> int:
+    """Entry point of `pystarlight`: dispatch to a subcommand's main().
+
+    A file, an option of analyze or nothing goes to analyze.
+
+    Args:
+        argv (list[str] | None): arguments without the program name; None: sys.argv[1:].
+
+    Returns:
+        int: exit status (2: unknown command, 1: Qt missing for a Qt tool).
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     first = argv[0] if argv else ""
     if first in ("-h", "--help", "help"):

@@ -18,4 +18,5 @@ def test_monotonic_stamp_is_moved_to_the_pi_clock():
 
 
 def test_stamp_near_neither_clock_passes():
-    assert host_stamp(12345) == (12345, None)
+    odd = time.time_ns() // 2          # decades from UTC and from the monotonic clock (uptime)
+    assert host_stamp(odd) == (odd, None)

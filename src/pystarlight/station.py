@@ -43,7 +43,15 @@ FORMATS = {'.ravf': 'RAVF', '.adv': 'ADV', '.aav': 'AAV', '.ser': 'SER', '.avi':
 
 
 def movie_format(path) -> str:
-    """'RAVF', 'ADV', 'SER', ... from the file name; 'FITS' for a folder."""
+    """Format name of a recording from its file name.
+
+    Args:
+        path (str | os.PathLike): file or frame folder.
+
+    Returns:
+        str: 'RAVF', 'ADV', 'AAV', 'SER', 'AVI', 'MOV', 'MP4', 'FITS' for a folder, else the upper-case
+        extension.
+    """
     p = str(path)
     if os.path.isdir(p):
         return 'FITS'
@@ -54,8 +62,15 @@ REFERENCES = ('start', 'middle', 'end', 'unknown')
 
 
 def time_reference(metadata: dict, fmt: str = '') -> tuple[str, str]:
-    """(reference, where it comes from): which instant of the exposure a frame's time stamp
-    marks, 'start' / 'middle' / 'end' / 'unknown', see the module docstring."""
+    """Which instant of the exposure a frame's time stamp marks (see the module docstring).
+
+    Args:
+        metadata (dict): the recording's metadata (keys in any case).
+        fmt (str): format name (movie_format).
+
+    Returns:
+        tuple[str, str]: ('start' / 'middle' / 'end' / 'unknown', where that comes from).
+    """
     m = _upper(metadata)
     ref = _text(m.get('TIMESTAMP-REFERENCE')).strip().lower()
     ref = {'mid': 'middle', 'mid-exposure': 'middle', 'center': 'middle', 'centre': 'middle'}.get(ref, ref)
@@ -75,9 +90,18 @@ def time_reference(metadata: dict, fmt: str = '') -> tuple[str, str]:
 
 
 def mid_exposure_shift_s(timing: dict, frame_interval_s=None) -> tuple[float, str]:
-    """(seconds to add to the time stamps to get mid-exposure, how): +exposure / 2 for 'start',
-    -exposure / 2 for 'end', 0 for 'middle' and 'unknown'. The exposure is the recording's,
-    else the frame interval (the step fit's assumption)."""
+    """Shift that puts the time stamps on mid-exposure.
+
+    +exposure / 2 for 'start', -exposure / 2 for 'end', 0 for 'middle' and 'unknown'. The exposure is
+    the recording's, else the frame interval (the step fit's assumption).
+
+    Args:
+        timing (dict): station_of()['timing'] (timestamp_reference, exposure_s).
+        frame_interval_s (float | None): frame interval, s, used when no exposure is recorded.
+
+    Returns:
+        tuple[float, str]: (seconds to add to the time stamps, how it was found).
+    """
     ref = timing.get('timestamp_reference', 'unknown')
     if ref not in ('start', 'end'):
         return 0.0, ('time stamps are mid-exposure' if ref == 'middle'
@@ -133,7 +157,18 @@ def _time_source(m: dict) -> tuple[str, str]:
 
 
 def station_of(metadata: dict, fmt: str = '') -> dict:
-    """The station block of event.json from a movie's metadata (keys in any case)."""
+    """The station block of event.json from a movie's metadata.
+
+    Values not in the recording are left out (never filled from the config).
+
+    Args:
+        metadata (dict): the recording's metadata (keys in any case).
+        fmt (str): format name (movie_format).
+
+    Returns:
+        dict: 'format', 'integrity', 'recorder', 'site', 'station', 'observers', 'equipment',
+        'timing' (see the module docstring for the keys inside).
+    """
     m = _upper(metadata)
     fmt = (fmt or '').upper()
     out: dict = {'format': fmt, 'integrity': check(metadata)}

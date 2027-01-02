@@ -118,6 +118,8 @@ def fit_peak(image: np.ndarray, x: float, y: float, search: float = 15, half: in
     """Find the brightest star within `search` px of (x, y) and fit a circular Gaussian plus constant
     background on a (2*half+1)^2 cut-out around it.
 
+    Math slides: alignment.
+
     Args:
         image (numpy.ndarray): the frame.
         x (float): predicted column.
@@ -336,6 +338,8 @@ class Rigid:
 def fit_rigid(ref: np.ndarray, cur: np.ndarray, w: np.ndarray, rotation: bool = True) -> Rigid:
     """Weighted least-squares rigid transform taking ref points to cur points.
 
+    Math slides: alignment.
+
     Args:
         ref (numpy.ndarray): (n, 2) reference positions.
         cur (numpy.ndarray): (n, 2) current positions.
@@ -363,6 +367,8 @@ def robust_rigid(ref, cur, w, rotation=True, clip=4.0, min_tol=1.0, prior: Optio
 
     Starts from the prior transform shifted by the median star displacement (a single wrong star
     cannot pull this), drops stars far from it, then refines with weighted fits.
+
+    Math slides: alignment.
 
     Args:
         ref (numpy.ndarray): (n, 2) reference positions.
@@ -481,6 +487,8 @@ def pixel_gaussian(cx: float, cy: float, fwhm: float, x0: int, y0: int, shape) -
     """A circular Gaussian of unit total flux centred at (cx, cy), integrated over each pixel of a
     cut-out. Pixel (r, c) covers [c-0.5, c+0.5] x [r-0.5, r+0.5].
 
+    Math slides: naylor.
+
     Args:
         cx (float): centre column (image coordinates).
         cy (float): centre row.
@@ -520,6 +528,8 @@ def optimal_stats(image, cx, cy, fwhm, extent: float = 3.0, calibration=None):
     estimates the star's total flux, unbiased and linear in the data (a deep drop is not biased as a
     fit would be). Defect pixels get no weight; the others are renormalised, which keeps the
     estimate unbiased.
+
+    Math slides: naylor.
 
     Args:
         image (numpy.ndarray): the frame.
@@ -654,6 +664,8 @@ class GlobalTracker:
 
     def step(self, image, exclude=()):
         """Fit the stars on a frame and place every aperture by one robust rigid transform.
+
+        Math slides: alignment.
 
         Args:
             image (numpy.ndarray): the frame.
@@ -796,6 +808,8 @@ def analyze_global(reader: MovieReader, apertures: list[Aperture],
                    cancel: Optional[threading.Event] = None) -> LightCurves:
     """Track all star apertures together and measure with sub-pixel circular apertures (or optimal
     extraction).
+
+    Math slides: overview.
 
     Args:
         reader (MovieReader): the open movie.
@@ -1153,6 +1167,8 @@ def _apply_target_drift(reader, tc, target, background, cols, sky, calibration,
                         global_xy=None, keep=None):
     """Move the target aperture by its own (smoothed, gap-interpolated) offset from the global
     solution and re-measure it. Updates the target's columns in place.
+
+    Math slides: alignment.
 
     Args:
         reader (MovieReader): the open movie (a second pass over the frames).

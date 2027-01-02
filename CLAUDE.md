@@ -81,12 +81,19 @@ screenshots made headless: Qt offscreen, `--camera sim:mount`, INDI simulators, 
 Method slides: `docs/math/` (beamer, `make` -> `pystarlight_math.pdf`, not in git): `math_slides.tex` is the
 single source (overview, alignment, astrometry, G scale, Naylor, step fit; formulas as in the code: keep in step),
 `preamble.tex` kept equal to PySyzygos' `docs/math/preamble.tex` (same colors and macros), `pystarlight_math.tex`
-(title, references). The owner's private PySyzygos talk (`../PyOccult/slides/`) `\input`s `math_slides.tex` from here.
+(title, references). Cross references both ways: a frame ends with `\coderef{key}{module.function, ...}` (drawn at
+the page foot by the background template, no reflow), each function listed says `Math slides: key.` in its
+docstring; `tests/test_math_refs.py` checks both directions, so update both when a formula or function moves.
+The owner's private PySyzygos talk (`../PyOccult/slides/`) `\input`s `math_slides.tex` from here.
 README's slides paragraph (after the analysis modes) links docs/math and the releases page. The release
 workflow does not build the PDF: attach it by hand to each release (`gh release upload vX.Y.Z
 docs/math/pystarlight_math.pdf`; v1.0.0 has it). v1.0.0 predates the Windows setup (no wheel / setup files):
 README's Windows link (`releases/latest/download/PyStarLight-Setup.cmd`) works from the first tagged release
 built by `.github/workflows/release.yml`.
+
+Docstrings: Google style (summary line, `Args:` with `name (type): ...`, `Returns:` `type: ...`, `Raises:`),
+units given; properties describe their value in the summary. Every public function and method gets the full
+form (owner, 2027-01-02).
 
 `ocr.py`, `wcs/manual.py`, `wcs/astrometry_client.py` are kept close to PyMovie's files and
 excluded from ruff, so upstream fixes diff cleanly. Don't reformat them.
@@ -98,6 +105,7 @@ uv sync --extra all                                  # repo venv (.venv, Python 
 ./install.sh [extras] [--no-pull|--rebuild|--check]  # install/update (scripts/install.py, Windows install.cmd): pull, system check, sync with remembered extras, doctor
 uv run --group test pytest -q                        # current libs; PyMovie parity tests skip
 uvx ruff check                                       # lint (line length 110)
+python scripts/check_docstrings.py [PATH] [-v]       # public functions without full Google docstrings
 uv run pystarlight OTEVideo/<run>/<run>.ravf         # analyze (owner's data)
 uv sync --extra all --extra camera --extra aravis     # on the Pi: capture app too
 uv run pystarlight-camera                            # capture app (CAPTURE.md)

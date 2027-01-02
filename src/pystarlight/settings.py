@@ -46,7 +46,11 @@ HINTS = {
 
 
 def gui_available() -> bool:
-    """Qt for Python and tomlkit are installed."""
+    """Whether the settings form can run: Qt for Python and tomlkit are installed.
+
+    Returns:
+        bool: True when both import.
+    """
     try:
         import tomlkit  # noqa: F401
 
@@ -57,13 +61,30 @@ def gui_available() -> bool:
 
 
 def target(path=None) -> Path:
-    """The file to edit: the one given, else the config in use, else a new user config file."""
+    """The file to edit: the one given, else the config in use, else a new user config file.
+
+    Args:
+        path (str | os.PathLike | None): the file given on the command line.
+
+    Returns:
+        pathlib.Path: the file (may not exist yet).
+    """
     if path:
         return Path(path).expanduser()
     return config.find_config() or config.user_config_path()
 
 
 def main(argv=None) -> int:
+    """pystarlight settings [FILE] [--no-template]: the config in the form editor.
+
+    With a .toml file and the template, defaults and hints come from config_template.toml and HINTS.
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+
+    Returns:
+        int: exit status (1 without Qt or tomlkit).
+    """
     ap = argparse.ArgumentParser(prog='pystarlight settings', description=__doc__.split('\n\n')[0])
     ap.add_argument('file', nargs='?', help='settings file (default: the config in use)')
     ap.add_argument('--no-template', action='store_true',

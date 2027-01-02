@@ -40,7 +40,14 @@ def _f(v):
 
 
 def parse_utc(text) -> datetime | None:
-    """'2026-11-30T02:26:35.053' ('Z' or no zone = UTC) -> aware datetime; None if not a time."""
+    """UTC time from ISO text ('Z' or no zone = UTC); any number of fraction digits.
+
+    Args:
+        text (str | None): e.g. '2026-11-30T02:26:35.053'.
+
+    Returns:
+        datetime.datetime | None: aware UTC time; None if not a time.
+    """
     if not text:
         return None
     # Python 3.10's fromisoformat takes no 'Z' and only 3 or 6 digits of a second: pad to 6
@@ -68,7 +75,15 @@ def _magnitudes(p: dict) -> dict:
 
 
 def from_api(f: dict) -> dict:
-    """A favorite of the PySyzygos favorites API (pointing.event) in our layout."""
+    """A favorite of the PySyzygos favorites API (pointing.event) in our layout.
+
+    Args:
+        f (dict): the API's favorite.
+
+    Returns:
+        dict: 'key', 'status', 'utc', 'asteroid_id', 'asteroid', 'star', 'star_names', 'star_mag',
+        'mag_drop', 'duration_s', 'max_duration_s', 'chance', 'site' (+ derived magnitudes).
+    """
     star, target, site = f.get('star') or {}, f.get('target') or {}, f.get('site') or {}
     names = [star.get('name') or '', *(star.get('other_names') or [])]
     if star.get('gaia_dr3'):
@@ -83,7 +98,14 @@ def from_api(f: dict) -> dict:
 
 
 def from_csv_row(r: dict) -> dict:
-    """A row of PySyzygos' favorites/favorites.csv (favorites.write_csv) in our layout."""
+    """A row of PySyzygos' favorites/favorites.csv (favorites.write_csv) in our layout.
+
+    Args:
+        r (dict): the CSV row.
+
+    Returns:
+        dict: as from_api, plus 'mag_drop_blended', 'asteroid_mag', 'combined_mag'.
+    """
     names = [f'UCAC4 {r["star_ucac4"]}' if r.get('star_ucac4') else '',
              f'TYC {r["star_tyc"]}' if r.get('star_tyc') else '',
              f'HIP {r["star_hip"]}' if r.get('star_hip') else '',
@@ -101,7 +123,16 @@ def from_csv_row(r: dict) -> dict:
 
 
 def favorites_csv(cfg: dict | None = None) -> Path | None:
-    """PySyzygos' favorites.csv on this computer, None if there is none."""
+    """PySyzygos' favorites.csv on this computer.
+
+    [prediction] favorites_csv, else the observation GUI's data folder, else next to pysyzygos_sites.
+
+    Args:
+        cfg (dict | None): the configuration.
+
+    Returns:
+        pathlib.Path | None: the file; None if there is none.
+    """
     cfg = cfg or {}
     places = []
     own = str((cfg.get('prediction') or {}).get('favorites_csv') or '').strip()
@@ -119,8 +150,24 @@ def favorites_csv(cfg: dict | None = None) -> Path | None:
 
 def load(cfg: dict | None, first: datetime, last: datetime, margin_s: float = MARGIN_S,
          timeout: float = 10.0) -> tuple[list[dict], str]:
-    """(favorites from first - margin to last + margin, where from): the server when one is set
-    and answers, else the local favorites.csv; ([], '') when neither. Network: not in the GUI thread."""
+    """The favorites from first - margin to last + margin.
+
+    The server when one is set and answers, else the local favorites.csv. Network: not in the GUI
+    thread.
+
+    Args:
+        cfg (dict | None): the configuration ([pysyzygos_server], [prediction]).
+        first (datetime.datetime): first time of the recording (UTC).
+        last (datetime.datetime): last time.
+        margin_s (float): margin on both sides, s.
+        timeout (float): server timeout, s.
+
+    Returns:
+        tuple[list[dict], str]: (favorites, where from: URL or file); ([], '') when neither.
+
+    Raises:
+        OSError: the server is set but unreachable and there is no local file.
+    """
     cfg = cfg or {}
     srv = cfg.get('pysyzygos_server') or {}
     lo, hi = first - timedelta(seconds=margin_s), last + timedelta(seconds=margin_s)
@@ -163,8 +210,19 @@ def _same_asteroid(p: dict, asteroid: str) -> bool:
 
 def match(preds: list[dict], asteroid: str = '', stars=(), first: datetime | None = None,
           last: datetime | None = None) -> dict | None:
-    """The prediction of this recording (see the module text), with 'matched_by'
-    ('asteroid', 'star' or 'time'); None if none fits."""
+    """The prediction of this recording (see the module text): by asteroid, else star, else time.
+
+    Args:
+        preds (list[dict]): favorites (load()).
+        asteroid (str): the recording's asteroid.
+        stars (Iterable[str]): the target star's names.
+        first (datetime.datetime | None): first time of the recording.
+        last (datetime.datetime | None): last time.
+
+    Returns:
+        dict | None: the nearest fitting prediction with 'matched_by' ('asteroid', 'star' or 'time');
+        None if none fits.
+    """
     def gap(p):
         t = parse_utc(p['utc'])
         if t is None or first is None or last is None:
@@ -183,17 +241,41 @@ def match(preds: list[dict], asteroid: str = '', stars=(), first: datetime | Non
 
 def lookup(cfg: dict | None, asteroid: str, stars, first: datetime, last: datetime,
            margin_s: float = MARGIN_S) -> dict | None:
-    """The PySyzygos prediction of the recording from first to last (UTC), with 'source'; None if
-    none fits. OSError when the server is set but unreachable and there is no local file."""
+    """The PySyzygos prediction of the recording from first to last (UTC).
+
+    Args:
+        cfg (dict | None): the configuration.
+        asteroid (str): the recording's asteroid.
+        stars (Iterable[str]): the target star's names.
+        first (datetime.datetime): first time (UTC).
+        last (datetime.datetime): last time.
+        margin_s (float): margin on both sides, s.
+
+    Returns:
+        dict | None: the prediction with 'matched_by' and 'source'; None if none fits.
+
+    Raises:
+        OSError: the server is set but unreachable and there is no local file.
+    """
     preds, source = load(cfg, first, last, margin_s)
     p = match(preds, asteroid, stars, first, last)
     return {**p, 'source': source} if p else None
 
 
 def compare(pred: dict, report: dict) -> dict:
-    """Observed (steps.event_report: its main D/R event, steps.main_event) against the prediction:
-    mid time O-C, duration, mag drop (in mag and %) and the baseline magnitude vs the combined magnitude
-    (only meaningful when report['band'] is a catalogue band)."""
+    """Observed against predicted.
+
+    The observation is steps.event_report's main D/R event (steps.main_event): mid time O-C, duration,
+    mag drop (in mag and %) and the baseline magnitude vs the combined magnitude (only meaningful when
+    report['band'] is a catalogue band).
+
+    Args:
+        pred (dict): the prediction (lookup()).
+        report (dict): steps.event_report of the step fit.
+
+    Returns:
+        dict: 'prediction', 'observed' (None without an event), 'observed_minus_predicted', 'outcome'.
+    """
     out = {'prediction': {k: pred.get(k) for k in (
         'key', 'source', 'matched_by', 'asteroid', 'star', 'utc', 'duration_s', 'max_duration_s',
         'mag_drop', 'mag_drop_blended', 'drop_fraction', 'star_mag', 'asteroid_mag', 'combined_mag',
@@ -226,7 +308,14 @@ def compare(pred: dict, report: dict) -> dict:
 
 
 def describe(cmp: dict) -> list[str]:
-    """Two lines for the figure and the status line: the prediction, then the observation with O-C."""
+    """Two lines for the figure and the status line: the prediction, then the observation with O-C.
+
+    Args:
+        cmp (dict): from compare().
+
+    Returns:
+        list[str]: the lines.
+    """
     p, o, oc = cmp['prediction'], cmp.get('observed'), cmp.get('observed_minus_predicted') or {}
 
     def hms(text):

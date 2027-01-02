@@ -46,8 +46,17 @@ _online = {}                # host -> (checked at, reachable)
 
 
 def online(url: str) -> bool:
-    """Whether the host of `url` can be reached at all (a TCP connection within ONLINE_CHECK_S;
-    kept ONLINE_KEEP_S). Offline, every catalogue or SIMBAD query would wait for its timeout."""
+    """Whether the host of `url` can be reached at all (a TCP connection within ONLINE_CHECK_S).
+
+    The answer is kept for ONLINE_KEEP_S. Offline, every catalogue or SIMBAD query would wait for its
+    timeout.
+
+    Args:
+        url (str): a URL or host name.
+
+    Returns:
+        bool: True when reachable.
+    """
     import socket
     import time
     u = urllib.parse.urlsplit(url if '//' in url else f'https://{url}')
@@ -66,7 +75,14 @@ def online(url: str) -> bool:
 
 
 def decimal_year(when=None) -> float:
-    """ISO time string, datetime or None (now) -> decimal year."""
+    """Decimal year of a time.
+
+    Args:
+        when (str | datetime.datetime | None): ISO time string, datetime, or None for now.
+
+    Returns:
+        float: decimal year.
+    """
     if when is None:
         t = datetime.now(timezone.utc)
     elif isinstance(when, str):
@@ -77,7 +93,21 @@ def decimal_year(when=None) -> float:
 
 
 def tap_query(adql: str, service: str = TAP_SERVICES[0], timeout: float = TAP_TIMEOUT_S) -> list[dict]:
-    """Synchronous ADQL query -> rows as dicts of strings."""
+    """Synchronous ADQL query on a TAP service (retried when the service says it is overloaded).
+
+    Args:
+        adql (str): the query.
+        service (str): the TAP sync URL.
+        timeout (float): seconds per attempt.
+
+    Returns:
+        list[dict]: rows as dicts of strings.
+
+    Raises:
+        LookupError_: no network.
+        RuntimeError: the service answered with an error page.
+        urllib.error.HTTPError: other HTTP errors.
+    """
     if not online(service):
         raise LookupError_(f'no network: {urllib.parse.urlsplit(service).hostname} not reachable')
     data = urllib.parse.urlencode({'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv',
@@ -240,9 +270,25 @@ def _local(catalog):
 def catalog_name(ra: float, dec: float, radius_arcsec: float = 5.0, epoch: Optional[float] = None,
                  nearest: bool = False, catalog='auto', online: bool = True,
                  log=print) -> Optional[dict]:
-    """Name of the star at (ra, dec): {'name', 'ids', 'ra', 'dec', 'mag', 'band', 'sep_arcsec',
-    'source'} or None. name: UCAC4, else TYC, else Gaia DR3. nearest: the nearest star in the
-    radius (a catalogue position), else the brightest-ish (a measured centre, see _pick)."""
+    """Name of the star at a position: UCAC4, else TYC, else Gaia DR3.
+
+    The local catalogue first; online services when it has no UCAC4 / TYC name there and `online`.
+
+    Args:
+        ra (float): RA, deg.
+        dec (float): Dec, deg.
+        radius_arcsec (float): search radius, arcsec.
+        epoch (float | None): decimal year; None: now.
+        nearest (bool): the nearest star in the radius (a catalogue position), else the brightest-ish
+            (a measured centre, see _pick).
+        catalog (localcat.LocalGaia | str | None): local catalogue, 'auto' or None.
+        online (bool): allow network look-ups.
+        log (Callable[[str], None]): messages.
+
+    Returns:
+        dict | None: {'name', 'ids', 'ra', 'dec', 'mag', 'band', 'sep_arcsec', 'source'}; None if no
+        star found.
+    """
     epoch = decimal_year() if epoch is None else epoch
     cat = _local(catalog)
     gaia = None
@@ -294,11 +340,20 @@ def catalog_name(ra: float, dec: float, radius_arcsec: float = 5.0, epoch: Optio
 
 
 def parse_target(text: str):
-    """'Gaia DR3 123' / 'DR3 123' / '123' -> ('gaia', 123); 'UCAC4 634-113397' ->
-    ('ucac4', '634-113397'); 'TYC 3185-1234-1' -> ('tyc', (3185, 1234, 1)); RA Dec ->
-    ('radec', ra_deg, dec_deg); a star's proper name ('Polaris', 'Atlas', 'alf UMi': the
-    camera's offline table, capture/starnames.py) -> ('name', the table's entry). ValueError
-    otherwise."""
+    """What a target text names.
+
+    Args:
+        text (str): 'Gaia DR3 123' / 'DR3 123' / '123', 'UCAC4 634-113397', 'TYC 3185-1234-1', RA Dec,
+            or a star's proper name ('Polaris', 'Atlas', 'alf UMi': the camera's offline table,
+            capture/starnames.py).
+
+    Returns:
+        tuple: ('gaia', 123), ('ucac4', '634-113397'), ('tyc', (3185, 1234, 1)),
+        ('radec', ra_deg, dec_deg) or ('name', the table's entry).
+
+    Raises:
+        ValueError: none of these.
+    """
     t = text.strip()
     m = re.fullmatch(r'(?:gaia\s*)?dr3\s*(\d{1,20})|(\d{6,20})', t, re.I)   # bare: a long number
     if m:
@@ -332,9 +387,20 @@ def parse_target(text: str):
 
 
 def cross_ids(star: dict, epoch: float, catalog='auto', log=print) -> dict:
-    """All of a star's IDs (UCAC4, TYC, Gaia DR3): the catalogue entries nearest to its
-    position within SAME_STAR_ARCSEC, with a magnitude within 1.5 of its own (when both are
-    known). Look-ups that fail are left out (and logged)."""
+    """All of a star's IDs (UCAC4, TYC, Gaia DR3).
+
+    The catalogue entries nearest to its position within SAME_STAR_ARCSEC, with a magnitude within 1.5
+    of its own (when both are known). Look-ups that fail are left out (and logged).
+
+    Args:
+        star (dict): a resolved star ('ra', 'dec', optional 'mag', 'ids').
+        epoch (float): decimal year.
+        catalog (localcat.LocalGaia | str | None): local catalogue, 'auto' or None.
+        log (Callable[[str], None]): messages.
+
+    Returns:
+        dict: {catalogue: name}.
+    """
     ids = dict(star.get('ids') or {})
     ra, dec, mag = star['ra'], star['dec'], star.get('mag', float('nan'))
     cat = _local(catalog)
@@ -359,7 +425,15 @@ def cross_ids(star: dict, epoch: float, catalog='auto', log=print) -> dict:
 
 
 def verify(a: dict, b: dict) -> dict:
-    """Are two resolved targets the same star? {'same', 'sep_arcsec', 'dmag', 'text'}."""
+    """Whether two resolved targets are the same star (close enough, no conflicting ID).
+
+    Args:
+        a (dict): a resolve_target result.
+        b (dict): another.
+
+    Returns:
+        dict: {'same', 'sep_arcsec', 'dmag' (NaN for different bands), 'text'}.
+    """
     sep = _sep(a['ra'], a['dec'], b['ra'], b['dec'])
     shared = [k for k in a['ids'] if k in b['ids'] and a['ids'][k] == b['ids'][k]]
     clash = [k for k in a['ids'] if k in b['ids'] and a['ids'][k] != b['ids'][k]]
@@ -372,8 +446,20 @@ def verify(a: dict, b: dict) -> dict:
 
 
 def resolve_target(text: str, epoch: Optional[float] = None, catalog='auto', log=print) -> dict:
-    """The target's position at `epoch` and its name (UCAC4, else TYC, else Gaia DR3):
-    {'name', 'ids', 'ra', 'dec', 'mag', 'band', 'source', 'query'}. Raises LookupError_."""
+    """The target's position at `epoch` and its name (UCAC4, else TYC, else Gaia DR3).
+
+    Args:
+        text (str): as parse_target reads it.
+        epoch (float | None): decimal year; None: now.
+        catalog (localcat.LocalGaia | str | None): local catalogue, 'auto' or None.
+        log (Callable[[str], None]): messages.
+
+    Returns:
+        dict: {'name', 'ids', 'ra', 'dec', 'mag', 'band', 'source', 'query'}.
+
+    Raises:
+        LookupError_: not parsable, not found, or the services failed.
+    """
     epoch = decimal_year() if epoch is None else epoch
     try:
         kind, *v = parse_target(text)

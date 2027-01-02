@@ -237,11 +237,21 @@ class FlashTiming:
         return np.where(hi, ko[-1] + b * (t - kt[-1]), out)
 
     def corrected(self) -> np.ndarray:
-        """UTC exposure start of every frame (Unix s), NaN where the frame had no provisional time."""
+        """UTC exposure start of every frame.
+
+        Returns:
+            numpy.ndarray: Unix seconds, NaN where the frame had no provisional time.
+        """
         return self.t_prov - self.offset_at(self.t_prov)
 
     def summary(self) -> dict:
-        """The result as plain values (for JSON and the report)."""
+        """The result as plain values (for JSON and the report).
+
+        Returns:
+            dict: mode, frames, interval, exposure (and its source), pulse, noise, flashes found / used,
+            offsets (median, min, max), drift, model, residuals, frames per second, irregular seconds,
+            notes.
+        """
         use = self.used
         off = np.array([f.offset for f in use]) if use else np.array([np.nan])
         return {
@@ -261,7 +271,11 @@ class FlashTiming:
         }
 
     def lines(self) -> list[str]:
-        """The result as text lines."""
+        """The result as text lines.
+
+        Returns:
+            list[str]: the lines.
+        """
         s = self.summary()
         what = f"fields ({'top' if self.fields == 'tff' else 'bottom'} field first)" if self.fields \
             else 'frames'

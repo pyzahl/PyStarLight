@@ -51,11 +51,27 @@ DIGITAL = {'ADV', 'RAVF', 'SER', 'FITS'}
 
 
 def report_path(movie: str | Path) -> Path:
+    """Where the JSON report of a movie is written.
+
+    Args:
+        movie (str | pathlib.Path): the movie.
+
+    Returns:
+        pathlib.Path: <movie>.report.json.
+    """
     movie = Path(movie)
     return movie.with_name(movie.stem + '.report.json')
 
 
 def log_path(movie: str | Path) -> Path:
+    """Where the analysis log of a movie is written.
+
+    Args:
+        movie (str | pathlib.Path): the movie.
+
+    Returns:
+        pathlib.Path: <movie>.analysis-log.txt.
+    """
     movie = Path(movie)
     return movie.with_name(movie.stem + '.analysis-log.txt')
 
@@ -74,7 +90,15 @@ def _utc(text) -> datetime | None:
 
 
 def iso(t: datetime | None, digits: int = 4) -> str | None:
-    """'2026-09-19T18:56:17.6535Z' (UTC, ISO 8601 with Z; the fraction to `digits`)."""
+    """UTC time as ISO 8601 with Z, e.g. '2026-09-19T18:56:17.6535Z' (rounded to `digits`).
+
+    Args:
+        t (datetime.datetime | None): the time (UTC).
+        digits (int): fraction digits, 0-6.
+
+    Returns:
+        str | None: the text; None for None.
+    """
     if t is None:
         return None
     t = t + timedelta(microseconds=5 * 10 ** (5 - digits)) if digits < 6 else t
@@ -90,8 +114,14 @@ def _num(v):
 
 
 def parse_asteroid(text: str) -> dict | None:
-    """{'number', 'name'} of '(476) Hedwig occ. ...', '476 Hedwig', '(2001) Einstein'; a provisional
-    designation ('1999 CO5') has number None."""
+    """Number and name of the asteroid in an object name.
+
+    Args:
+        text (str): '(476) Hedwig occ. ...', '476 Hedwig', '(2001) Einstein', '1999 CO5'.
+
+    Returns:
+        dict | None: {'number' (None for a provisional designation), 'name'}; None without a name.
+    """
     head = re.split(r'\s+occ\b\.?', str(text or ''), maxsplit=1, flags=re.I)[0].strip()
     if not head or head.lower() == 'none':
         return None
@@ -107,8 +137,16 @@ def parse_asteroid(text: str) -> dict | None:
 
 
 def parse_star(text: str) -> dict | None:
-    """{'catalogue', 'number'} of a star name: UCAC4 (also Occult's 4UC), TYC, HIP, Gaia DR3,
-    J-coords, else '<catalogue> <number>'."""
+    """Catalogue and number of a star name.
+
+    UCAC4 (also Occult's 4UC), TYC, HIP, Gaia DR3, J-coords, else '<catalogue> <number>'.
+
+    Args:
+        text (str): the star's name.
+
+    Returns:
+        dict | None: {'catalogue', 'number'}; None when not recognised.
+    """
     s = str(text or '').strip()
     if not s:
         return None
@@ -133,7 +171,16 @@ def _star_of(meta: dict) -> dict | None:
 
 
 def timing_source(timing: dict, recorder: str = '') -> tuple[str | None, str | None]:
-    """(reportData.timing.source, .device) from the recording's time source (station timing)."""
+    """reportData.timing source and device from the recording's time source.
+
+    Args:
+        timing (dict): station timing (station_of()['timing']).
+        recorder (str): the recorder's name (ADVS for an ADV recorder).
+
+    Returns:
+        tuple[str | None, str | None]: ('GpsTimeInserted' / 'Other', 'GPS' / 'ADVS' / 'Computer NTP');
+        (None, None) when unknown.
+    """
     src = str(timing.get('source') or '').upper()
     if src == 'GPS':
         return 'GpsTimeInserted', ('ADVS' if 'ADVS' in str(recorder).upper() else 'GPS')
@@ -143,7 +190,15 @@ def timing_source(timing: dict, recorder: str = '') -> tuple[str | None, str | N
 
 
 def camera_names(equipment: dict) -> tuple[str | None, str | None]:
-    """(equipment.camera from OccultWatcher's list, cameraModelForDelays: the recording's name)."""
+    """The camera for the report.
+
+    Args:
+        equipment (dict): station equipment ('camera').
+
+    Returns:
+        tuple[str | None, str | None]: (equipment.camera from OccultWatcher's list, else 'Other';
+        cameraModelForDelays: the recording's name); (None, None) without a camera.
+    """
     model = str(equipment.get('camera') or '').strip()
     if not model:
         return None, None
@@ -153,6 +208,14 @@ def camera_names(equipment: dict) -> tuple[str | None, str | None]:
 
 
 def shutter_of(sensor: str) -> str | None:
+    """Shutter type of a Sony sensor named in the text.
+
+    Args:
+        sensor (str): sensor name containing 'IMXnnn'.
+
+    Returns:
+        str | None: 'Global' or 'Rolling'; None when not named or not in the tables.
+    """
     m = re.search(r'IMX\s*(\d{3})', str(sensor or ''), re.I)
     if not m:
         return None
@@ -161,7 +224,15 @@ def shutter_of(sensor: str) -> str | None:
 
 
 def delay_handling(timing: dict) -> tuple[str, float]:
-    """(timing.instrumentalDelays, seconds to subtract from the times)."""
+    """How the camera delay is handled in the report.
+
+    Args:
+        timing (dict): station timing ('camera_delay_s', 'delay_applied').
+
+    Returns:
+        tuple[str, float]: (timing.instrumentalDelays: 'Unknown', 'NotRequired', 'AppliedToLightCurve'
+        or 'AcquisitionDelayApplied'; seconds to subtract from the times).
+    """
     delay = _num(timing.get('camera_delay_s'))
     if delay is None:
         return 'Unknown', 0.0
@@ -174,10 +245,21 @@ def delay_handling(timing: dict) -> tuple[str, float]:
 
 # ------------------------------------------------------------------------------------- report
 def build(event: dict, lc_info: dict | None = None, time_source_default: str = 'GPS') -> dict:
-    """The JSON report (a dict) of an event.json record; lc_info: {'points', 'frames_from',
-    'frames_to', 'whole', 'comparison_stars', 'time_base_ok', 'from_overlay'} (all optional).
-    time_source_default ('GPS', 'NTP' or ''): the time source when the recording names none
-    (optionalData.pyStarLight.timeSource says it was assumed)."""
+    """The JSON report (format version 1) of an event.json record.
+
+    The main event (the deepest) comes first. D / R: step fit mid-exposure minus a known camera delay
+    not in the stamps; errorSeconds 1 sigma, at least 0.001.
+
+    Args:
+        event (dict): the event.json record.
+        lc_info (dict | None): {'points', 'frames_from', 'frames_to', 'whole', 'comparison_stars',
+            'time_base_ok', 'from_overlay'} (all optional).
+        time_source_default (str): 'GPS', 'NTP' or '': the time source when the recording names none
+            (optionalData.pyStarLight.timeSource says it was assumed).
+
+    Returns:
+        dict: the report ('reportData', 'optionalData', ...).
+    """
     lc_info = lc_info or {}
     rec = event.get('recording') or {}
     meta = {str(k).upper(): v for k, v in (rec.get('metadata') or {}).items()}
@@ -281,14 +363,29 @@ def build(event: dict, lc_info: dict | None = None, time_source_default: str = '
 
 
 def write(path: str | Path, report: dict) -> Path:
-    """UTF-8 without a byte order mark, numbers as numbers."""
+    """Write the report: UTF-8 without a byte order mark, numbers as numbers.
+
+    Args:
+        path (str | pathlib.Path): the file.
+        report (dict): from build().
+
+    Returns:
+        pathlib.Path: the file written.
+    """
     path = Path(path)
     path.write_text(json.dumps(report, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     return path
 
 
 def missing(report: dict) -> list[str]:
-    """The required reportData members still null or empty (what the Observation Manager completes)."""
+    """The required reportData members still null or empty (what the Observation Manager completes).
+
+    Args:
+        report (dict): from build().
+
+    Returns:
+        list[str]: dotted member names, e.g. 'site.datum'.
+    """
     rd = report.get('reportData') or {}
     need = ['result', 'event.date', 'asteroid.name', 'star.catalogue', 'star.number', 'observers.names',
             'site.location', 'site.longitude', 'site.latitude', 'site.altitudeMetres', 'site.datum',
@@ -311,9 +408,21 @@ def _fmt(v, nd=3):
 
 
 def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None) -> str:
-    """PyStarLight's own analysis log: the recording, the stars, the photometry, the timing, the step
-    fit with every level and transition, the reported times and how they were made, the
-    diffraction fit and prediction when there are, and the session's messages since Run."""
+    """PyStarLight's own analysis log.
+
+    The recording, the stars, the photometry, the timing, the step fit with every level and
+    transition, the reported times and how they were made, the diffraction fit and prediction when
+    there are, and the session's messages since Run.
+
+    Args:
+        event (dict): the event.json record.
+        report (dict): from build().
+        messages (Sequence[str]): the session's messages since Run.
+        lc_info (dict | None): as for build() (plus 'timing_summary').
+
+    Returns:
+        str: the log.
+    """
     lc_info = lc_info or {}
     rec, fit = event.get('recording') or {}, event.get('step_fit') or {}
     st = rec.get('station') or {}
@@ -426,6 +535,15 @@ def log_text(event: dict, report: dict, messages=(), lc_info: dict | None = None
 
 
 def write_log(path: str | Path, text: str) -> Path:
+    """Write the analysis log (UTF-8).
+
+    Args:
+        path (str | pathlib.Path): the file.
+        text (str): from log_text().
+
+    Returns:
+        pathlib.Path: the file written.
+    """
     path = Path(path)
     path.write_text(text, encoding='utf-8')
     return path

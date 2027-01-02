@@ -36,7 +36,14 @@ OTHER_COLORS = [c for c in plt.rcParams['axes.prop_cycle'].by_key()['color'] if 
 
 
 def aperture_color(ap) -> str:
-    """Display colour: by role when set (global mode), else PyMovie's colour."""
+    """Display colour of an aperture: by role when set (global mode), else PyMovie's colour.
+
+    Args:
+        ap (Aperture): the aperture.
+
+    Returns:
+        str: a matplotlib colour.
+    """
     name = ROLE_COLORS.get(getattr(ap, 'role', ''), ap.color)
     return APERTURE_COLORS.get(name, name)
 
@@ -67,12 +74,26 @@ PUBLICATION_RC = {
 
 @contextlib.contextmanager
 def style(**overrides):
-    """Matplotlib settings for journal figures (single column is about 3.4 in wide)."""
+    """Matplotlib settings for journal figures (single column is about 3.4 in wide), as a context.
+
+    Args:
+        **overrides: rcParams that replace PUBLICATION_RC's.
+
+    Yields:
+        None: the settings apply inside the with block.
+    """
     with mpl.rc_context({**PUBLICATION_RC, **overrides}):
         yield
 
 
 def save(fig, stem: str, formats: Sequence[str] = ('pdf', 'png')):
+    """Save a figure in several formats.
+
+    Args:
+        fig (matplotlib.figure.Figure): the figure.
+        stem (str): path without extension.
+        formats (Sequence[str]): extensions, e.g. ('pdf', 'png').
+    """
     for ext in formats:
         fig.savefig(f'{stem}.{ext}')
 
@@ -80,7 +101,14 @@ def save(fig, stem: str, formats: Sequence[str] = ('pdf', 'png')):
 # --------------------------------------------------------------------------- helpers
 
 def zscale(image: np.ndarray) -> tuple[float, float]:
-    """IRAF zscale display limits: shows faint stars without burning out the sky."""
+    """IRAF zscale display limits: shows faint stars without burning out the sky.
+
+    Args:
+        image (numpy.ndarray): the image.
+
+    Returns:
+        tuple[float, float]: (low, high).
+    """
     from astropy.visualization import ZScaleInterval
     return ZScaleInterval().get_limits(image)
 
@@ -91,11 +119,19 @@ OSD_BAND = 0.2              # field(): an OSD is looked for in this share of the
 
 
 def osd_rows(image: np.ndarray) -> tuple[int, int]:
-    """(first, stop) rows of the star field without an on-screen display at the top or bottom edge
-    (DVTI / IOTA-VTI time stamps: a dark or bright bar, or rows of bright text). A row in the outer
+    """Rows of the star field without an on-screen display at the top or bottom edge.
+
+    DVTI / IOTA-VTI time stamps: a dark or bright bar, or rows of bright text. A row in the outer
     OSD_BAND of the height counts as OSD when its median is far from the field's (a bar) or when more
     than 5 % of its pixels are far above the sky (text; a bright star fills ~1 %); everything from
-    that row to the edge is left out, plus 2 rows."""
+    that row to the edge is left out, plus 2 rows.
+
+    Args:
+        image (numpy.ndarray): the frame.
+
+    Returns:
+        tuple[int, int]: (first, stop) rows of the field.
+    """
     img = np.asarray(image, dtype=float)
     if img.ndim != 2 or min(img.shape) < 20:
         return 0, img.shape[0] if img.ndim else 0
@@ -117,7 +153,14 @@ def osd_rows(image: np.ndarray) -> tuple[int, int]:
 
 
 def field(image: np.ndarray) -> tuple[slice, slice]:
-    """The star field of a frame: without an OSD band (osd_rows) and an EDGE_MARGIN at the edges."""
+    """The star field of a frame: without an OSD band (osd_rows) and an EDGE_MARGIN at the edges.
+
+    Args:
+        image (numpy.ndarray): the frame.
+
+    Returns:
+        tuple[slice, slice]: (rows, columns); the whole frame when too little is left.
+    """
     h, w = np.shape(image)[:2]
     my, mx = max(4, int(EDGE_MARGIN * h)), max(4, int(EDGE_MARGIN * w))
     first, stop = osd_rows(image)
@@ -129,8 +172,16 @@ def field(image: np.ndarray) -> tuple[slice, slice]:
 
 
 def peak(image: np.ndarray) -> float:
-    """The brightest star's peak: the maximum of the 2x2 minimum (a single hot pixel or cosmic ray
-    does not count; a star's core spans more than one pixel)."""
+    """The brightest star's peak: the maximum of the 2x2 minimum.
+
+    A single hot pixel or cosmic ray does not count; a star's core spans more than one pixel.
+
+    Args:
+        image (numpy.ndarray): the frame.
+
+    Returns:
+        float: the peak level.
+    """
     a = np.asarray(image, dtype=float)
     if a.ndim != 2 or min(a.shape) < 2:
         return float(np.nanmax(a)) if a.size else 0.0
@@ -139,17 +190,34 @@ def peak(image: np.ndarray) -> float:
 
 
 def seconds(lc) -> np.ndarray:
-    """Row times of a LightCurves as seconds since midnight (UTC), rollover unwrapped, plus
-    lc.time_shift_s when set (the viewer: shift to mid-exposure, station.mid_exposure_shift_s)."""
+    """Row times of light curves as seconds since midnight (UTC), rollover unwrapped.
+
+    Plus lc.time_shift_s when set (the viewer: shift to mid-exposure, station.mid_exposure_shift_s).
+
+    Args:
+        lc (LightCurves): the light curves.
+
+    Returns:
+        numpy.ndarray: seconds per row, NaN where unknown.
+    """
     return unwrap_midnight(parse_times(lc.time)) + float(getattr(lc, 'time_shift_s', 0.0) or 0.0)
 
 
 def time_zero(lc) -> float:
-    """The zero of every time axis: the movie's frame 0, on the scale of seconds(lc) (mid-exposure once
-    the viewer set the time base), also when the run started at a later frame N: its first point then
-    sits at about N / frame rate. Frame 0's own time stamp (lc.movie_start, set by the viewer), so dropped
-    frames do not matter; without a usable one the first analysed row minus its frame number x the frame
-    interval. Negative when frame 0 was before midnight and the run starts after it. NaN without times."""
+    """The zero of every time axis: the movie's frame 0, on the scale of seconds(lc).
+
+    Mid-exposure once the viewer set the time base, also when the run started at a later frame N: its
+    first point then sits at about N / frame rate. Frame 0's own time stamp (lc.movie_start, set by
+    the viewer), so dropped frames do not matter; without a usable one the first analysed row minus
+    its frame number x the frame interval. Negative when frame 0 was before midnight and the run
+    starts after it.
+
+    Args:
+        lc (LightCurves): the light curves.
+
+    Returns:
+        float: seconds since midnight; NaN without times.
+    """
     t = seconds(lc)
     ok = np.flatnonzero(np.isfinite(t))
     if not ok.size:
@@ -199,7 +267,20 @@ def _time_axis(ax, lc, t):
 
 def frame(ax, image: np.ndarray, apertures: Sequence = (), limits: Optional[tuple] = None,
           cmap: str = 'gray', label: bool = True, inverted: bool = False):
-    """Image with aperture boxes. apertures: pystarlight Aperture objects."""
+    """Image with aperture boxes.
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        image (numpy.ndarray): the frame.
+        apertures (Sequence[Aperture]): boxes to draw, coloured by aperture_color.
+        limits (tuple | None): (low, high) display limits; None: zscale.
+        cmap (str): colour map.
+        label (bool): write the aperture names.
+        inverted (bool): reversed colour map (stars dark).
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     lo, hi = limits or zscale(image)
     ax.imshow(image, cmap=cmap + ('_r' if inverted else ''), vmin=lo, vmax=hi,
               origin='upper', interpolation='nearest')
@@ -217,12 +298,24 @@ def frame(ax, image: np.ndarray, apertures: Sequence = (), limits: Optional[tupl
 def lightcurve(ax, lc, name: str, references: Sequence[str] = (), window: int = 101,
                column: str = 'signal', baseline: Optional[slice] = None, bin_size: int = 1,
                color: str = 'k', label: Optional[str] = None, event: Optional[tuple] = None):
-    """Light curve of one aperture against UTC time.
+    """Light curve of one aperture against time from frame 0.
 
-    references: normalise by these apertures (smoothed over `window` rows).
-    baseline: rows defining 1.0 (default: whole curve median).
-    bin_size: also draw block averages of this many rows.
-    event: (start, end) in seconds on the plotted axis, shaded."""
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        lc (LightCurves): the light curves.
+        name (str): the aperture.
+        references (Sequence[str]): normalise by these apertures (smoothed over `window` rows).
+        window (int): smoothing window of the reference, rows.
+        column (str): the column plotted.
+        baseline (slice | None): rows defining 1.0; None: whole curve median.
+        bin_size (int): also draw block averages of this many rows.
+        color (str): colour.
+        label (str | None): legend label; None: the name.
+        event (tuple | None): (start, end) in seconds on the plotted axis, shaded.
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     y = lc[name][column]
     if references:
         ref = nz.combine_references([lc[r][column] for r in references])
@@ -243,7 +336,17 @@ def lightcurve(ax, lc, name: str, references: Sequence[str] = (), window: int = 
 
 
 def tracking(ax, lc, names: Sequence[str], colors: Optional[Sequence[str]] = None):
-    """Measured centroid drift of apertures (shake / tracking diagnostics)."""
+    """Measured centroid drift of apertures (shake / tracking diagnostics).
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        lc (LightCurves): the light curves.
+        names (Sequence[str]): apertures.
+        colors (Sequence[str] | None): a colour per aperture.
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     x = _time_axis(ax, lc, seconds(lc))
     for k, n in enumerate(names):
         xc, yc = lc[n]['xc'], lc[n]['yc']
@@ -255,7 +358,15 @@ def tracking(ax, lc, names: Sequence[str], colors: Optional[Sequence[str]] = Non
 
 
 def timing(ax, lc):
-    """Time step between rows, in ms: dropped frames and timing jitter stand out."""
+    """Time step between rows, in ms: dropped frames and timing jitter stand out.
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        lc (LightCurves): the light curves.
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     t = seconds(lc)
     ax.plot(lc.columns[lc.names[0]]['frame'][1:], np.diff(t) * 1000, '.', ms=2, color='k')
     ax.set_xlabel('Frame')
@@ -273,7 +384,20 @@ def _legend(ax, **kw):
 
 def magcurve(ax, lc, mags: np.ndarray, name: str, bin_size: int = 1, color: str = 'k',
              ylabel: str = 'Magnitude in mag'):
-    """Magnitude curve of one aperture against UTC time (fainter is down)."""
+    """Magnitude curve of one aperture against time from frame 0 (fainter is down).
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        lc (LightCurves): the light curves (times).
+        mags (numpy.ndarray): magnitudes per row.
+        name (str): legend label.
+        bin_size (int): also draw block means of this many rows.
+        color (str): colour.
+        ylabel (str): y axis label.
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     x = _time_axis(ax, lc, seconds(lc))
     y = np.asarray(mags, dtype=float)
     ax.plot(x, y, '.', color=color, ms=2, alpha=0.6 if bin_size > 1 else 1.0, label=name,
@@ -291,7 +415,14 @@ def magcurve(ax, lc, mags: np.ndarray, name: str, bin_size: int = 1, color: str 
 
 
 def hms(s: float) -> str:
-    """Seconds since midnight as 'hh:mm:ss.sss'."""
+    """Seconds since midnight as 'hh:mm:ss.sss'.
+
+    Args:
+        s (float): seconds (taken modulo one day).
+
+    Returns:
+        str: the time.
+    """
     hh, rem = divmod(s % 86400, 3600)
     mm, ss = divmod(rem, 60)
     return f'{int(hh):02d}:{int(mm):02d}:{ss:06.3f}'
@@ -299,13 +430,26 @@ def hms(s: float) -> str:
 
 def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', prediction=None,
               event_box: bool = True):
-    """A steps.StepFit (fitted in flux on seconds(lc)) over a magnitude curve: the levels as
-    m0 - 2.5 log10(flux) with their 1 sigma band; a level within 3 sigma of zero flux as the
-    3 sigma limit (dotted, 'fainter than'); each transition with its 1 sigma time bar. Boxes at
-    the bottom: left the levels' magnitudes +- error of the mean, right the UTC times with the
-    change in % and mag and the new level's magnitude (band: 'G', 'V'; '' = relative to the
-    references). prediction: lines (prediction.describe) in a box at the top. event_box=False
-    leaves the UTC box out (summary puts event_lines under the figure instead)."""
+    """A steps.StepFit over a magnitude curve.
+
+    The levels as m0 - 2.5 log10(flux) with their 1 sigma band; a level within 3 sigma of zero flux as
+    the 3 sigma limit (dotted, 'fainter than'); each transition with its 1 sigma time bar. Boxes at the
+    bottom: left the levels' magnitudes +- error of the mean, right the UTC times with the change in %
+    and mag and the new level's magnitude.
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        lc (LightCurves): the light curves (time zero).
+        fit (StepFit): fitted in flux on seconds(lc).
+        m0 (float): magnitude of flux 1.
+        color (str): colour of the model.
+        band (str): 'G', 'V'; '' = relative to the references.
+        prediction (list[str] | None): lines (prediction.describe) in a box at the top.
+        event_box (bool): draw the UTC box (summary puts event_lines under the figure instead).
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     from .steps import to_mag
     t0 = time_zero(lc)
     lev = fit.levels
@@ -359,8 +503,16 @@ def stepmodel(ax, lc, fit, m0: float = 0.0, color: str = 'k', band: str = '', pr
 
 
 def event_lines(fit, m0: float = 0.0, band: str = '') -> list:
-    """One _event_text line per transition of a steps.StepFit, and with a star labelling
-    (doublestar) a line on it."""
+    """One line per transition of a steps.StepFit, and with a star labelling (doublestar) a line on it.
+
+    Args:
+        fit (StepFit): the step fit.
+        m0 (float): magnitude of flux 1.
+        band (str): magnitude band ('' = relative).
+
+    Returns:
+        list[str]: the lines.
+    """
     lines = [_event_text(fit, i, m0, band) for i in range(len(fit.transitions))]
     if fit.stars is not None:
         lines.append(star_line(fit.stars))
@@ -368,7 +520,16 @@ def event_lines(fit, m0: float = 0.0, band: str = '') -> list:
 
 
 def star_line(lab) -> str:
-    """'stars: D1 D2 R1 R2 (auto, 97 %), star 1 62 % / star 2 38 % of the light; ambiguous ...'."""
+    """The double-star labelling as one line.
+
+    E.g. 'stars: D1 D2 R1 R2 (auto, 97 %), star 1 62 % / star 2 38 % of the light; or ...'.
+
+    Args:
+        lab (doublestar.Labelling): the labelling.
+
+    Returns:
+        str: the line.
+    """
     tot = lab.baseline if lab.baseline > 0 else 1.0
     shares = ' / '.join(f'star {k + 1} {100 * s / tot:.0f} %' for k, s in enumerate(lab.shares))
     prob = '' if lab.source == 'user' else f', {100 * lab.probability:.0f} %'
@@ -378,7 +539,14 @@ def star_line(lab) -> str:
 
 
 def rejected_lines(fit) -> list:
-    """One line per step left out as a cloud (clouds.check_steps): time, change, DNR, first reason."""
+    """One line per step left out as a cloud (clouds.check_steps): time, change, DNR, first reason.
+
+    Args:
+        fit (StepFit): the step fit (its .rejected).
+
+    Returns:
+        list[str]: the lines; empty when none was rejected.
+    """
     return [f"{r['kind']} {hms(r['time'])} UTC, change {100 * r['change_fraction']:.0f} %, "
             f"DNR {r['dnr']:.1f}: {r['reasons'][0]}" for r in getattr(fit, 'rejected', None) or []]
 
@@ -417,8 +585,22 @@ def _dnr(fit, i) -> str:
 
 
 def stepzoom(ax, lc, fit, k: int, color: str = 'k', data_color: str = TARGET_COLOR, frames: int = 8):
-    """Transition k of a steps.StepFit close up, in flux relative to the brighter level: the rows,
-    the sharp step, and the step time with its 1 sigma bar and band."""
+    """Transition k of a steps.StepFit close up, in flux relative to the brighter level.
+
+    The rows, the sharp step, and the step time with its 1 sigma bar and band.
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        lc (LightCurves): the light curves (time zero).
+        fit (StepFit): the step fit.
+        k (int): transition index.
+        color (str): colour of the model.
+        data_color (str): colour of the rows.
+        frames (int): half width of the window in frames (at least 4 sigma).
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     tr = fit.transitions[k]
     t0 = time_zero(lc)
     top = max(tr.before, tr.after)
@@ -445,10 +627,27 @@ DIFFRACTION_COLOR = '#1f77b4'
 
 def diffraction_compare(lc, stepfit, dfit, rows, title: str = '', fig=None, frames: int = 8,
                         m0: float = 0.0, band: str = '', prediction=None):
-    """Step fit vs diffraction fit (diffraction.compare rows): the event with both models, a close
-    up of each D / R (rows, the sharp step, the diffraction model, both times with 1 sigma), and a
-    table of the times, their differences, the step fit's change in % and mag, the new level's
-    magnitude (m0, band as stepmodel) and DNR, the model's settings and the prediction's lines."""
+    """Step fit vs diffraction fit (diffraction.compare rows).
+
+    The event with both models, a close up of each D / R (rows, the sharp step, the diffraction model,
+    both times with 1 sigma), and a table of the times, their differences, the step fit's change in %
+    and mag, the new level's magnitude and DNR, the model's settings and the prediction's lines.
+
+    Args:
+        lc (LightCurves): the light curves.
+        stepfit (StepFit): the step fit.
+        dfit (DiffractionFit): the diffraction fit.
+        rows (list[dict]): diffraction.compare(stepfit, dfit).
+        title (str): figure title.
+        fig (matplotlib.figure.Figure | None): draw into this figure (cleared); None: a new one.
+        frames (int): half width of the close-ups in frames.
+        m0 (float): magnitude of flux 1.
+        band (str): magnitude band ('' = relative).
+        prediction (list[str] | None): lines for the table.
+
+    Returns:
+        matplotlib.figure.Figure: the figure.
+    """
     import matplotlib.pyplot as plt
     t0 = time_zero(lc)
     n = max(len(rows), 1)
@@ -551,8 +750,17 @@ REGION_COLORS = ['#d62728', '#9467bd', '#8c564b', '#e377c2', '#bcbd22', '#ff7f0e
 
 
 def gaussian_envelope(values: np.ndarray, edges: np.ndarray) -> Optional[tuple[float, float, float]]:
-    """(amplitude, mean, sigma) of a Gaussian fitted to the histogram of values over edges
-    (probability density), started from the median and robust scatter; None with under 5 values."""
+    """Gaussian fitted to the histogram of values (probability density).
+
+    Started from the median and robust scatter.
+
+    Args:
+        values (numpy.ndarray): the values (NaN ignored).
+        edges (numpy.ndarray): histogram bin edges.
+
+    Returns:
+        tuple[float, float, float] | None: (amplitude, mean, sigma); None with under 5 values.
+    """
     v = np.asarray(values, dtype=float)
     v = v[np.isfinite(v)]
     if v.size < 5:
@@ -577,9 +785,20 @@ def gaussian_envelope(values: np.ndarray, edges: np.ndarray) -> Optional[tuple[f
 
 def maghist(ax, sets: Sequence[tuple[str, np.ndarray, str]], bins: int = 60,
             xlabel: str = 'Magnitude in mag'):
-    """Histograms of several magnitude sets [(label, values, colour)] on common bins, as
-    probability densities (sets of few frames, e.g. an occultation, compare in shape with long
-    ones), each with its fitted Gaussian envelope; the legend gives the envelope's mean and sigma."""
+    """Histograms of several magnitude sets on common bins, as probability densities.
+
+    Sets of few frames (e.g. an occultation) compare in shape with long ones; each has its fitted
+    Gaussian envelope, and the legend gives the envelope's mean and sigma.
+
+    Args:
+        ax (matplotlib.axes.Axes): where to draw.
+        sets (Sequence[tuple[str, numpy.ndarray, str]]): (label, values, colour).
+        bins (int): number of bins.
+        xlabel (str): x axis label.
+
+    Returns:
+        matplotlib.axes.Axes: ax.
+    """
     finite = [np.asarray(v, dtype=float)[np.isfinite(v)] for _, v, _ in sets]
     lo = min((np.percentile(v, 0.5) for v in finite if v.size), default=0.0)
     hi = max((np.percentile(v, 99.5) for v in finite if v.size), default=1.0)
@@ -607,11 +826,29 @@ def mag_histograms(lc, mags: dict, target: str, references: Sequence[str] = (), 
                    mag_label: str = 'Magnitude in mag', colors: Optional[dict] = None,
                    checks: Sequence[str] = (), n_compare: int = 2, title: Optional[str] = None,
                    figsize=(7.0, 7.0), fig=None):
-    """Magnitude histograms, each with its fitted Gaussian envelope, in two panels. Top: the
-    target in each level of the step fit (else the whole run); a level the star has gone from
-    shows only its frames that still have flux (the others have no magnitude). Below, for
-    comparison: the check stars, or without any the n_compare references closest to the
-    target's magnitude."""
+    """Magnitude histograms, each with its fitted Gaussian envelope, in two panels.
+
+    Top: the target in each level of the step fit (else the whole run); a level the star has gone
+    from shows only its frames that still have flux. Below, for comparison: the check stars, or
+    without any the n_compare references closest to the target's magnitude.
+
+    Args:
+        lc (LightCurves): the light curves (rows of the levels).
+        mags (dict): {name: magnitudes per row}.
+        target (str): the target aperture.
+        references (Sequence[str]): reference apertures.
+        fit (StepFit | None): the target's step fit.
+        mag_label (str): axis label.
+        colors (dict | None): {name: colour}.
+        checks (Sequence[str]): check-star apertures.
+        n_compare (int): references shown when there are no check stars.
+        title (str | None): figure title.
+        figsize (tuple): figure size, in.
+        fig (matplotlib.figure.Figure | None): draw into this figure (cleared); None: a new one.
+
+    Returns:
+        matplotlib.figure.Figure: the figure.
+    """
     if fig is None:
         fig = plt.figure(figsize=figsize, constrained_layout=True)
     else:
@@ -664,12 +901,33 @@ def summary(lc, image: np.ndarray, apertures: Sequence, target: str,
             mags: Optional[dict] = None, mag_label: str = 'Magnitude in mag', steps=None,
             band: str = '', prediction=None):
     """Three panels: field with apertures, normalised target light curve, tracking drift.
-    The target is red; colors: {reference name: colour}, the others from OTHER_COLORS.
-    fig: draw into this figure again (cleared) instead of a new one (the viewer's live update).
-    mags ({name: magnitudes}, normalize.magnitudes): the same layout in magnitudes, signals and
-    the target's curve as magnitudes (y axis `mag_label`, fainter down).
-    steps: (steps.StepFit of the target's flux, m0) drawn over the target's magnitude curve
-    (stepmodel, with band and prediction), with a row of close-ups of its transitions (stepzoom)."""
+
+    The target is red, the others from colors or OTHER_COLORS.
+
+    Args:
+        lc (LightCurves): the light curves.
+        image (numpy.ndarray): the field image.
+        apertures (Sequence[Aperture]): apertures to draw.
+        target (str): the target aperture.
+        references (Sequence[str]): reference apertures.
+        window (int): smoothing window of the references, rows.
+        bin_size (int): block averages of this many rows.
+        title (str | None): figure title.
+        figsize (tuple): figure size, in.
+        colors (dict | None): {reference name: colour}.
+        fig (matplotlib.figure.Figure | None): draw into this figure again (cleared) instead of a new
+            one (the viewer's live update).
+        mags (dict | None): {name: magnitudes} (normalize.magnitudes): the same layout in magnitudes
+            (y axis `mag_label`, fainter down).
+        mag_label (str): magnitude axis label.
+        steps (tuple | None): (steps.StepFit of the target's flux, m0) drawn over the target's
+            magnitude curve (stepmodel), with a row of close-ups of its transitions (stepzoom).
+        band (str): magnitude band ('' = relative).
+        prediction (list[str] | None): prediction lines for stepmodel.
+
+    Returns:
+        matplotlib.figure.Figure: the figure.
+    """
     events = steps[0].transitions[:6] if steps is not None and mags is not None else []
     lines = event_lines(steps[0], steps[1], band) if events else []
     gone = rejected_lines(steps[0])[:6] if steps is not None and mags is not None else []

@@ -34,7 +34,14 @@ class Body:
 
 
 def parse_asteroid(text: str) -> Optional[Body]:
-    """The asteroid named in `text`, or None (a star name, RA Dec or anything else)."""
+    """The asteroid named in `text`: '2003 SB60', '(476) Hedwig', '476 Hedwig'.
+
+    Args:
+        text (str): the name.
+
+    Returns:
+        Body | None: Horizons id, id type and label; None for a star name, RA Dec or anything else.
+    """
     t = ' '.join(text.replace('_', ' ').split())
     m = re.fullmatch(r'(\d{4})[\s-]*([A-Z]{2}\d{0,4})', t)                 # 2003 SB60
     if m:
@@ -49,8 +56,17 @@ def parse_asteroid(text: str) -> Optional[Body]:
 
 
 def label_of(targetname: str, fallback: str) -> str:
-    """Horizons' '476 Hedwig (A901 QB)' -> '(476) Hedwig'; '158772 (2003 SB60)' ->
-    '(158772) 2003 SB60'; else the fallback."""
+    """Our label from Horizons' target name.
+
+    '476 Hedwig (A901 QB)' -> '(476) Hedwig'; '158772 (2003 SB60)' -> '(158772) 2003 SB60'.
+
+    Args:
+        targetname (str): Horizons' name of the body.
+        fallback (str): returned when the name has neither form.
+
+    Returns:
+        str: the label.
+    """
     m = re.fullmatch(r'(\d+) ([^(]+?) \(.*\)', targetname.strip())
     if m:
         return f'({m.group(1)}) {m.group(2)}'
@@ -60,9 +76,23 @@ def label_of(targetname: str, fallback: str) -> str:
 
 def target(body: Body, catalog, epoch: Optional[float], times: Optional[tuple[float, float]],
            site: Optional[dict] = None, log=print) -> Optional[dict]:
-    """The star field's entry for an asteroid: the occulted star (occulted_star) named as in the
-    catalogue, with 'asteroid' and 'path_offset_arcsec'; else the asteroid's own position in the
-    middle of the recording. None (and a log line) without recording times or Horizons."""
+    """The star field's entry for an asteroid.
+
+    The occulted star (occulted_star) named as in the catalogue, with 'asteroid' and
+    'path_offset_arcsec'; else the asteroid's own position in the middle of the recording.
+
+    Args:
+        body (Body): the asteroid.
+        catalog (localcat.LocalGaia | None): local catalogue.
+        epoch (float | None): decimal year.
+        times (tuple[float, float] | None): first and last JD of the recording.
+        site (dict | None): {'lat', 'lon', 'alt_m'} for topocentric positions.
+        log (Callable[[str], None]): messages.
+
+    Returns:
+        dict | None: {'name', 'ids', 'gmag', 'vmag', 'ra', 'dec', 'asteroid', 'source'[,
+        'path_offset_arcsec']}; None (and a log line) without recording times or Horizons.
+    """
     if times is None:
         log(f'{body.label}: the recording has no time stamps for its position')
         return None
@@ -82,12 +112,27 @@ def target(body: Body, catalog, epoch: Optional[float], times: Optional[tuple[fl
 
 
 def body_by_name(text: str) -> Body:
-    """A bare asteroid name for Horizons ('Hedwig'), tried after SIMBAD knew no such star."""
+    """A bare asteroid name for Horizons ('Hedwig'), tried after SIMBAD knew no such star.
+
+    Args:
+        text (str): the name.
+
+    Returns:
+        Body: small-body look-up by name.
+    """
     return Body(text.strip(), 'smallbody', text.strip())
 
 
 def julian_day(date: str, time: str) -> Optional[float]:
-    """'YYYY-MM-DD', 'HH:MM:SS.ffffff' (UTC) -> Julian day; None if unreadable."""
+    """Julian day of a UTC date and time.
+
+    Args:
+        date (str): 'YYYY-MM-DD'.
+        time (str): 'HH:MM:SS.ffffff'.
+
+    Returns:
+        float | None: the Julian day; None if unreadable.
+    """
     try:
         d = datetime.strptime(date[:10], '%Y-%m-%d').replace(tzinfo=timezone.utc)
         h, mi, s = time.split(':')
@@ -99,9 +144,22 @@ def julian_day(date: str, time: str) -> Optional[float]:
 
 def path(body: Body, jd_first: float, jd_last: float, site: Optional[dict] = None,
          points: int = PATH_POINTS) -> tuple[str, list[tuple[float, float, float]]]:
-    """(Horizons' name of the body, [(jd, ra, dec)]) over the recording. site: {'lat', 'lon' (deg
-    east), 'alt_m'} for topocentric positions (parallax: a few arcsec for main-belt asteroids),
-    else geocentric. Raises when Horizons does not know the body or cannot be reached."""
+    """The asteroid's path over the recording from JPL Horizons.
+
+    Args:
+        body (Body): the asteroid.
+        jd_first (float): first JD.
+        jd_last (float): last JD.
+        site (dict | None): {'lat', 'lon' (deg east), 'alt_m'} for topocentric positions (parallax: a
+            few arcsec for main-belt asteroids), else geocentric.
+        points (int): positions along the path (at least 2).
+
+    Returns:
+        tuple[str, list[tuple[float, float, float]]]: (Horizons' name of the body, [(jd, ra, dec)]).
+
+    Raises:
+        Exception: Horizons does not know the body or cannot be reached (astroquery's errors).
+    """
     from astroquery.jplhorizons import Horizons
     n = max(2, points)
     jds = [jd_first + (jd_last - jd_first) * k / (n - 1) for k in range(n)]
@@ -116,10 +174,20 @@ def path(body: Body, jd_first: float, jd_last: float, site: Optional[dict] = Non
 
 
 def shadow_geometry(body: Body, jd: float, site: Optional[dict] = None) -> dict:
-    """Distance and shadow speed at jd for diffraction modelling (diffraction.py): JPL Horizons'
-    distance (au) and apparent motion (arcsec/h, RA rate incl. cos Dec), topocentric when the site
-    is known. The shadow moves over the observer at distance x angular rate (km/s) in the
-    fundamental plane; motion_pa_deg is the direction of the asteroid's motion (N through E)."""
+    """Distance and shadow speed at a time, for diffraction modelling (diffraction.py).
+
+    JPL Horizons' distance and apparent motion (RA rate incl. cos Dec), topocentric when the site is
+    known. The shadow moves over the observer at distance x angular rate in the fundamental plane.
+
+    Args:
+        body (Body): the asteroid.
+        jd (float): Julian day.
+        site (dict | None): {'lat', 'lon', 'alt_m'}.
+
+    Returns:
+        dict: 'name', 'distance_au', 'rate_arcsec_s', 'speed_km_s', 'motion_pa_deg' (direction of the
+        asteroid's motion, N through E), 'topocentric', 'source'.
+    """
     from astroquery.jplhorizons import Horizons
     loc = '500'
     if site:
@@ -156,8 +224,18 @@ def _offset_arcsec(ra, dec, points) -> float:
 
 def occulted_star(points, catalog, epoch: Optional[float] = None,
                   max_offset: float = MAX_OFFSET_ARCSEC) -> Optional[dict]:
-    """The catalogue star (localcat.star_entry, with 'path_offset_arcsec') closest to the
-    asteroid's path, within max_offset; None if there is none (or no catalogue)."""
+    """The catalogue star closest to the asteroid's path, within max_offset.
+
+    Args:
+        points (list[tuple[float, float, float]]): the path [(jd, ra, dec)] (path()).
+        catalog (localcat.LocalGaia | None): local catalogue.
+        epoch (float | None): decimal year.
+        max_offset (float): largest distance from the path, arcsec.
+
+    Returns:
+        dict | None: localcat.star_entry with 'path_offset_arcsec'; None if there is none (or no
+        catalogue).
+    """
     if catalog is None or not points:
         return None
     from .localcat import star_entry

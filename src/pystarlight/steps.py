@@ -62,6 +62,8 @@ class Level:
     def mag(self, m0: float = 0.0) -> tuple[float, float, float]:
         """The level as a magnitude on m = m0 - 2.5 log10(flux).
 
+        Math slides: gscale.
+
         Args:
             m0 (float): magnitude of flux 1 (the ensemble's).
 
@@ -169,6 +171,8 @@ class StepFit:
 def _noise(y: np.ndarray) -> float:
     """Point-to-point noise: robust rms of the differences / sqrt 2 (steps barely affect it).
 
+    Math slides: steps1.
+
     Args:
         y (numpy.ndarray): the flux.
 
@@ -182,6 +186,8 @@ def _noise(y: np.ndarray) -> float:
 
 def _best_split(y: np.ndarray, min_len: int) -> tuple[int, float]:
     """The best single split y[:k] | y[k:].
+
+    Math slides: steps1.
 
     Args:
         y (numpy.ndarray): the flux of one segment.
@@ -204,6 +210,8 @@ def _best_split(y: np.ndarray, min_len: int) -> tuple[int, float]:
 def _gain(y: np.ndarray, k: int) -> float:
     """Drop in the sum of squares from splitting y at k.
 
+    Math slides: steps1.
+
     Args:
         y (numpy.ndarray): the flux of one segment.
         k (int): split row.
@@ -218,6 +226,8 @@ def _gain(y: np.ndarray, k: int) -> float:
 def _best_box(y: np.ndarray, min_len: int) -> tuple[int, int, float]:
     """The best box y[i:j] against the rest: a short event in the middle, which no single split finds
     (circular binary segmentation).
+
+    Math slides: steps1.
 
     Args:
         y (numpy.ndarray): the flux of one segment.
@@ -244,6 +254,8 @@ def _best_box(y: np.ndarray, min_len: int) -> tuple[int, int, float]:
 def _change_points(y: np.ndarray, sigma: float, threshold: float, min_len: int, max_steps: int) -> list[int]:
     """Change points by circular binary segmentation, backward elimination and refinement (module
     doc, steps 1-2).
+
+    Math slides: steps1.
 
     Args:
         y (numpy.ndarray): the flux.
@@ -314,6 +326,8 @@ def _timing(t: np.ndarray, y: np.ndarray, dt: float, a: Level, b: Level, k: int,
     between the middles of the two levels (at most 30 rows either side). The Monte Carlo puts the
     fitted step plus noise of the levels' scatter through the same fit n_mc times: it also counts the
     chance of the step landing a frame off, which the local chi^2 profile misses.
+
+    Math slides: steps2.
 
     Args:
         t (numpy.ndarray): row times in s.
@@ -407,6 +421,8 @@ def fit_steps(t, y, penalty: float = 6.0, min_len: int = 2, max_steps: int = 10,
     Correlated noise (lag-1 correlation phi of the residuals, e.g. 0.9 for scintillation at 6 ms)
     widens the level errors by the AR(1) factor, so short wanders are not significant steps.
 
+    Math slides: steps1.
+
     Args:
         t (array): row times in s.
         y (array): flux (e.g. target / ensemble).
@@ -471,6 +487,8 @@ def _plateau(yy: np.ndarray, lev: Level, a: float, b: float, sigma: float) -> bo
     step a few frames after the first) and no partial frame: one sharp step leaves at most one frame
     in between; here at least two frames lie more than 3 sigma from both neighbours, and they are
     flat (spread under half the step from a to b; a slow ramp spreads over it).
+
+    Math slides: steps1.
 
     Args:
         yy (numpy.ndarray): the fitted flux.

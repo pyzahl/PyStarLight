@@ -18,7 +18,15 @@ from .photometry import robust_mean_std
 
 
 def gamma_lut(gamma: float, bits: int) -> np.ndarray:
-    """Lookup table that undoes a camera gamma (PyMovie gammaDecode8bit/16bit)."""
+    """Lookup table that undoes a camera gamma (PyMovie gammaDecode8bit / 16bit).
+
+    Args:
+        gamma (float): the camera's gamma.
+        bits (int): 8, else 16.
+
+    Returns:
+        numpy.ndarray: table of 256 (uint8) or 65536 (uint16) entries, scale * (x / scale)^(1/gamma).
+    """
     scale = 255 if bits == 8 else 65535
     x = np.arange(scale + 1, dtype=float)
     lut = (scale * np.power(x / scale, 1.0 / gamma)).astype(int)
@@ -26,8 +34,17 @@ def gamma_lut(gamma: float, bits: int) -> np.ndarray:
 
 
 def scrub_outlaw_pixels(image: np.ndarray, points: Sequence[tuple[int, int]]) -> np.ndarray:
-    """Replace each (row, col) with the mean of its 8 neighbours (CMOS defect pixels).
-    Neighbours are taken from the uncorrected image."""
+    """Replace CMOS defect pixels with the mean of their 8 neighbours.
+
+    Neighbours are taken from the uncorrected image.
+
+    Args:
+        image (numpy.ndarray): the frame (not changed).
+        points (Sequence[tuple[int, int]]): (row, col) of the defect pixels, not on the edge.
+
+    Returns:
+        numpy.ndarray: a corrected copy.
+    """
     out = image.copy()
     if len(points) == 0:
         return out
@@ -43,13 +60,31 @@ def scrub_outlaw_pixels(image: np.ndarray, points: Sequence[tuple[int, int]]) ->
 
 
 def background_from_image_center(image: np.ndarray, size: int = 51) -> float:
+    """Background level of a size x size box starting at the image centre (robust_mean_std).
+
+    Args:
+        image (numpy.ndarray): the frame.
+        size (int): box size, px.
+
+    Returns:
+        float: the background mean.
+    """
     y0, x0 = image.shape[0] // 2, image.shape[1] // 2
     return robust_mean_std(image[y0:y0 + size, x0:x0 + size]).mean
 
 
 def erase_hot_pixels(image: np.ndarray, points: Sequence[tuple[int, int]],
                      background: Optional[float] = None) -> np.ndarray:
-    """Set each (row, col) to the background measured at the image centre."""
+    """Set hot pixels to the background measured at the image centre.
+
+    Args:
+        image (numpy.ndarray): the frame (not changed).
+        points (Sequence[tuple[int, int]]): (row, col) of the hot pixels.
+        background (float | None): the value to use; None: background_from_image_center.
+
+    Returns:
+        numpy.ndarray: a corrected copy (the image itself when there are no points).
+    """
     if len(points) == 0:
         return image
     if background is None:
@@ -62,10 +97,24 @@ def erase_hot_pixels(image: np.ndarray, points: Sequence[tuple[int, int]],
 
 def line_noise_filter(image: np.ndarray, horizontal: bool = True, vertical: bool = False,
                       top_rows_excluded: int = 0, bottom_rows_excluded: int = 0) -> np.ndarray:
-    """Remove row/column banding by shifting each row (column) median to the median of medians.
+    """Remove row / column banding by shifting each row (column) median to the median of medians.
 
-    PyMovie quirk kept: excluded (timestamp) rows get a row median of 0, so they are
-    shifted too and the zeros take part in the median of medians."""
+    PyMovie quirk kept: excluded (timestamp) rows get a row median of 0, so they are shifted too and
+    the zeros take part in the median of medians.
+
+    Args:
+        image (numpy.ndarray): the frame, uint8 or uint16.
+        horizontal (bool): correct rows.
+        vertical (bool): correct columns.
+        top_rows_excluded (int): rows at the top left out of the medians (timestamp overlay).
+        bottom_rows_excluded (int): rows at the bottom left out.
+
+    Returns:
+        numpy.ndarray: corrected frame, same dtype, clipped to its range.
+
+    Raises:
+        ValueError: another dtype.
+    """
     if image.dtype == np.uint16:
         max_pixel = 65535
     elif image.dtype == np.uint8:
@@ -91,7 +140,20 @@ def line_noise_filter(image: np.ndarray, horizontal: bool = True, vertical: bool
 
 def dark_flat_correct(image: np.ndarray, dark: np.ndarray, gain: np.ndarray,
                       dark_median: float) -> np.ndarray:
-    """(frame - dark) * gain + median(dark), clipped at 0. Returns float."""
+    """Dark and flat correction of a whole frame.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        dark (numpy.ndarray): master dark.
+        gain (numpy.ndarray): per-pixel gain from the flat.
+        dark_median (float): median of the dark (keeps the background level).
+
+    Returns:
+        numpy.ndarray: (frame - dark) * gain + dark_median, clipped at 0, float.
+
+    Raises:
+        ValueError: frame and gain shapes differ.
+    """
     if image.shape != gain.shape:
         raise ValueError('frame shape does not match dark/flat shape')
     return np.clip((image - dark) * gain + dark_median, 0.0, None)

@@ -28,6 +28,11 @@ SECRET_KEYS = {'api_key', 'password', 'token'}
 
 
 def user_config_path() -> Path:
+    """The user config file: <APPDATA | ~/Library/Application Support | $XDG_CONFIG_HOME>/pystarlight.
+
+    Returns:
+        pathlib.Path: .../pystarlight/config.toml (may not exist).
+    """
     if sys.platform == 'win32':
         base = Path(os.environ.get('APPDATA', Path.home() / 'AppData' / 'Roaming'))
     elif sys.platform == 'darwin':
@@ -38,15 +43,25 @@ def user_config_path() -> Path:
 
 
 def project_root() -> Optional[Path]:
-    """The source checkout this package runs from (editable install), if any."""
+    """The source checkout this package runs from (editable install), if any.
+
+    Returns:
+        pathlib.Path | None: the folder with pyproject.toml; None for an installed package.
+    """
     root = Path(__file__).resolve().parents[2]
     return root if (root / 'pyproject.toml').is_file() else None
 
 
 def find_config() -> Optional[Path]:
-    """$PYSTARLIGHT_CONFIG, ./pystarlight.toml, <project root>/pystarlight.toml, then the user
-    config file. The project-root file is git-ignored, so it can hold the private settings.
-    PYSTARLIGHT_CONFIG=none ignores all files (template defaults only)."""
+    """The active config file.
+
+    $PYSTARLIGHT_CONFIG, ./pystarlight.toml, <project root>/pystarlight.toml, then the user config
+    file. The project-root file is git-ignored, so it can hold the private settings.
+    PYSTARLIGHT_CONFIG=none ignores all files (template defaults only).
+
+    Returns:
+        pathlib.Path | None: the file; None when there is none.
+    """
     env = os.environ.get('PYSTARLIGHT_CONFIG')
     if env == 'none':                      # no config file at all (tests, clean runs)
         return None
@@ -66,12 +81,24 @@ def _merge(base: dict, over: dict) -> dict:
 
 
 def defaults() -> dict:
+    """The template's values (config_template.toml).
+
+    Returns:
+        dict: the default configuration.
+    """
     with open(TEMPLATE, 'rb') as f:
         return tomllib.load(f)
 
 
 def load(path: Optional[str] = None) -> dict:
-    """Template defaults overlaid with the active config file (if any)."""
+    """Template defaults overlaid with the active config file (if any).
+
+    Args:
+        path (str | None): the config file; None: find_config().
+
+    Returns:
+        dict: the configuration; '_path' names the file read.
+    """
     cfg = defaults()
     p = Path(path) if path else find_config()
     if p is not None:
@@ -82,8 +109,17 @@ def load(path: Optional[str] = None) -> dict:
 
 
 def resolve_path(cfg: dict, value: str) -> Optional[Path]:
-    """A path from the config: '~' expanded; relative paths are taken relative to the config
-    file's folder (so they work wherever PyStarLight is started). None for ''."""
+    """A path from the config: '~' expanded, relative paths taken relative to the config file's folder.
+
+    So they work wherever PyStarLight is started.
+
+    Args:
+        cfg (dict): the configuration ('_path').
+        value (str): the configured path.
+
+    Returns:
+        pathlib.Path | None: the path; None for ''.
+    """
     if not value:
         return None
     p = Path(value).expanduser()
@@ -97,8 +133,16 @@ SITE_KEYS = ('name', 'lat', 'lon', 'ele', 'aperture_cm', 'focal_mm', 'sensor_mm'
 
 
 def read_pysyzygos_sites(path: str) -> tuple[dict, Optional[str]]:
-    """`sites` dict and `default_site` from a PySyzygos (formerly PyOccult) sites.py, read as
-    data (never executed)."""
+    """`sites` and `default_site` from a PySyzygos (formerly PyOccult) sites.py, read as data.
+
+    The file is parsed, never executed.
+
+    Args:
+        path (str): the sites.py.
+
+    Returns:
+        tuple[dict, str | None]: (sites, default site id).
+    """
     import ast
     tree = ast.parse(Path(path).read_text(), filename=str(path))
     found = {}
@@ -110,10 +154,18 @@ def read_pysyzygos_sites(path: str) -> tuple[dict, Optional[str]]:
 
 
 def sites(cfg: dict) -> tuple[dict, Optional[str]]:
-    """The sites of PySyzygos' sites.py (pysyzygos_sites), read as data. Returns (sites, default
-    site id). Keys as PySyzygos: lat, lon, ele (m), name, aperture_cm, focal_mm. Used only for
-    the station dialog's first-time defaults: recordings carry their own station data
-    ([observer]), videos without optics use [fallback_equipment]."""
+    """The sites of PySyzygos' sites.py (pysyzygos_sites), read as data.
+
+    Keys as PySyzygos: lat, lon, ele (m), name, aperture_cm, focal_mm. Used only for the station
+    dialog's first-time defaults: recordings carry their own station data ([observer]), videos
+    without optics use [fallback_equipment].
+
+    Args:
+        cfg (dict): the configuration.
+
+    Returns:
+        tuple[dict, str | None]: (sites, default site id; default_site in the config wins).
+    """
     out, default = {}, None
     # pyoccult_sites: the key's name before PyOccult became PySyzygos (older config files)
     py = resolve_path(cfg, cfg.get('pysyzygos_sites') or cfg.get('pyoccult_sites') or '')
@@ -125,8 +177,15 @@ def sites(cfg: dict) -> tuple[dict, Optional[str]]:
 
 
 def site(cfg: dict, name: Optional[str] = None) -> Optional[dict]:
-    """The named site, else $PYSYZYGOS_SITE (or the older $PYOCCULT_SITE), else the default;
-    None if there is none."""
+    """The named site, else $PYSYZYGOS_SITE (or the older $PYOCCULT_SITE), else the default.
+
+    Args:
+        cfg (dict): the configuration.
+        name (str | None): site id.
+
+    Returns:
+        dict | None: {'id', lat, lon, ele, ...}; None if there is none.
+    """
     all_sites, default = sites(cfg)
     key = name or os.environ.get('PYSYZYGOS_SITE') or os.environ.get('PYOCCULT_SITE') or default
     if key is None or key not in all_sites:
@@ -135,7 +194,18 @@ def site(cfg: dict, name: Optional[str] = None) -> Optional[dict]:
 
 
 def init(path: Optional[str] = None, overwrite: bool = False) -> Path:
-    """Copy the template to the user config file, readable by the owner only."""
+    """Copy the template to a config file, readable by the owner only.
+
+    Args:
+        path (str | None): where; None: user_config_path().
+        overwrite (bool): replace an existing file.
+
+    Returns:
+        pathlib.Path: the file written.
+
+    Raises:
+        FileExistsError: the file exists and overwrite is False.
+    """
     p = Path(path) if path else user_config_path()
     if p.exists() and not overwrite:
         raise FileExistsError(f'{p} exists (use --force to replace it)')
@@ -146,7 +216,14 @@ def init(path: Optional[str] = None, overwrite: bool = False) -> Path:
 
 
 def masked(cfg: dict) -> dict:
-    """Copy with secrets replaced by '***' (for printing / logs)."""
+    """Copy with secrets replaced by '***' (for printing / logs).
+
+    Args:
+        cfg (dict): the configuration (nested tables too).
+
+    Returns:
+        dict: the masked copy.
+    """
     out = {}
     for k, v in cfg.items():
         if isinstance(v, dict):
@@ -157,6 +234,11 @@ def masked(cfg: dict) -> dict:
 
 
 def main(argv=None):
+    """Command line `pystarlight config` (pystarlight-config): init, path, show, sites.
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+    """
     import argparse
     import pprint
     ap = argparse.ArgumentParser(prog='pystarlight-config', description='Manage the PyStarLight config file.')

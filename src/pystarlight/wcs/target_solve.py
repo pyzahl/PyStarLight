@@ -31,8 +31,16 @@ TOL_PX = 2.0            # a detection matches a catalogue star within this dista
 
 
 def target_name(metadata: dict) -> str:
-    """The target star the recording names: TARGET-STAR, else the star in OBJNAME
-    '(476) Hedwig occ. UCAC4 442-124351'; '' if none."""
+    """The target star the recording names.
+
+    TARGET-STAR, else the star in OBJNAME '(476) Hedwig occ. UCAC4 442-124351'.
+
+    Args:
+        metadata (dict): the recording's metadata.
+
+    Returns:
+        str: the star's name; '' if none.
+    """
     import re
 
     from .localcat import parse_star_id
@@ -60,7 +68,14 @@ SCAN_SCALES = tuple(0.5 * SCAN_STEP ** i for i in range(int(math.log(20) / math.
 
 
 def header_center(metadata: dict) -> Optional[tuple[float, float]]:
-    """The recording's own field centre (RA / DEC; ADV: RA in hours) in degrees, or None."""
+    """The recording's own field centre (RA / DEC; ADV: RA in hours).
+
+    Args:
+        metadata (dict): the recording's metadata.
+
+    Returns:
+        tuple[float, float] | None: (ra, dec) in degrees; None if not given.
+    """
     m = {str(k).upper(): v for k, v in (metadata or {}).items()}
     ra, dec = _num(m, 'RA'), _num(m, 'DEC')
     if ra is None or dec is None or not -90 <= dec <= 90 or (ra, dec) == (0, 0):
@@ -70,8 +85,21 @@ def header_center(metadata: dict) -> Optional[tuple[float, float]]:
 
 def target_position(name: str, metadata: dict, cat, epoch: float,
                     log: Callable[[str], None] = print) -> Optional[tuple[float, float]]:
-    """(ra, dec) in degrees of the named target at `epoch`: TARGET-RA / -DEC, else the local
-    catalogue within 2 degrees of the recording's RA / DEC, else catnames.resolve_target."""
+    """Position of the named target at `epoch`.
+
+    TARGET-RA / -DEC, else the local catalogue within 2 degrees of the recording's RA / DEC, else
+    catnames.resolve_target (network).
+
+    Args:
+        name (str): the target's name.
+        metadata (dict): the recording's metadata.
+        cat (localcat.LocalGaia | None): local catalogue.
+        epoch (float): decimal year.
+        log (Callable[[str], None]): messages.
+
+    Returns:
+        tuple[float, float] | None: (ra, dec), deg; None if not found.
+    """
     from .localcat import parse_star_id
     m = {str(k).upper(): v for k, v in (metadata or {}).items()}
     ra, dec = _num(m, 'TARGET-RA'), _num(m, 'TARGET-DEC')
@@ -95,9 +123,23 @@ def target_position(name: str, metadata: dict, cat, epoch: float,
 
 def online_cone(ra: float, dec: float, radius_arcsec: float, epoch: float, mag_limit: float = 14.0,
                 rows: int = 600) -> list[dict]:
-    """Gaia DR3 stars to G mag_limit within the radius, brightest first, from the TAP services of
-    catnames (GAVO, else ESA), moved to `epoch`, in the local catalogue's layout ({'source_id', 'ra',
-    'dec', 'g', 'tyc': 0, 'ucac4': 0}). Raises when no service answers (offline)."""
+    """Gaia DR3 stars within a radius from the TAP services of catnames (GAVO, else ESA).
+
+    Args:
+        ra (float): centre RA, deg.
+        dec (float): centre Dec, deg.
+        radius_arcsec (float): radius, arcsec.
+        epoch (float): decimal year the positions are moved to.
+        mag_limit (float): faintest G.
+        rows (int): most stars.
+
+    Returns:
+        list[dict]: brightest first, in the local catalogue's layout ({'source_id', 'ra', 'dec', 'g',
+        'tyc': 0, 'ucac4': 0}).
+
+    Raises:
+        RuntimeError: no service answered (offline).
+    """
     from .catnames import GAIA_EPOCH, GAIA_TABLES, TAP_SERVICES, _f, _move, tap_query
     r = radius_arcsec / 3600.0
     errors = []
@@ -148,10 +190,25 @@ def _count(pred, det, tol):
 
 def match(det: np.ndarray, sky: np.ndarray, target_rows=(0,), scale: Optional[float] = None,
           scale_err: float = 0.2, tol: float = TOL_PX, scales=(0.2, 20.0)):
-    """Find the target among det[target_rows] and the scale / rotation / mirror that put most
-    detections on catalogue stars. det: (n, 2) px, brightest first; sky: (m, 2) arcsec offsets
-    from the target (the target itself at row 0). Returns (matched, (k, scale, angle, mirror),
-    hit mask, catalogue index per detection, matched by the best different solution) or None."""
+    """Find the target among the brightest detections and the similarity that fits the catalogue.
+
+    Every (detection, catalogue star) pair around a candidate target votes for a scale, rotation and
+    mirror; the solution that puts most detections on catalogue stars wins.
+
+    Args:
+        det (numpy.ndarray): (n, 2) detections, px, brightest first.
+        sky (numpy.ndarray): (m, 2) catalogue stars as arcsec offsets from the target (the target at
+            row 0).
+        target_rows (Sequence[int]): detections that may be the target.
+        scale (float | None): plate scale hint, arcsec/px.
+        scale_err (float): allowed relative scale error with a hint.
+        tol (float): match tolerance, px.
+        scales (tuple[float, float]): scale range searched without a hint, arcsec/px.
+
+    Returns:
+        tuple | None: (matched, (k, scale, angle, mirror), hit mask, catalogue index per detection,
+        matched by the best different solution); None without votes.
+    """
     votes = []
     for k in target_rows:
         dv = det - det[k]
@@ -196,7 +253,19 @@ def match(det: np.ndarray, sky: np.ndarray, target_rows=(0,), scale: Optional[fl
 
 
 def fit(det, ra, dec, hit, idx, center):
-    """astropy WCS (TAN) fitted to the matched detections."""
+    """TAN WCS fitted to the matched detections.
+
+    Args:
+        det (numpy.ndarray): (n, 2) detections, px.
+        ra (numpy.ndarray): catalogue RA, deg.
+        dec (numpy.ndarray): catalogue Dec, deg.
+        hit (numpy.ndarray): boolean mask of the matched detections.
+        idx (numpy.ndarray): catalogue index per detection.
+        center (tuple[float, float]): projection point (ra, dec), deg.
+
+    Returns:
+        astropy.wcs.WCS: the fitted solution.
+    """
     from astropy import units as u
     from astropy.coordinates import SkyCoord
     from astropy.wcs.utils import fit_wcs_from_points
@@ -211,10 +280,28 @@ def solve_from_target(image: np.ndarray, name: str, metadata: dict, cfg: Optiona
                       epoch: Optional[float] = None,
                       n_detect: int = 20, n_target: int = 5, mag_limit: float = 14.0,
                       log: Callable[[str], None] = print, position: Optional[tuple[float, float]] = None):
-    """(astropy WCS, info) of `image` from the named target star, or None (see the module text).
-    info: {'matched', 'detections', 'target_px', 'scale_arcsec', 'rotation_deg', 'mirrored',
-    'rms_px', 'stars': [(x, y, name, G)]}. position: the target's (ra, dec) if already known (e.g.
-    looked up by the viewer's star field), else target_position."""
+    """Plate solution of `image` from the named target star (see the module text).
+
+    Args:
+        image (numpy.ndarray): the stack.
+        name (str): the target's name.
+        metadata (dict): the recording's metadata (target position, field centre).
+        cfg (dict | None): configuration (local catalogue).
+        scale_arcsec (float | None): plate scale hint; None: scan SCAN_SCALES.
+        scale_err (float): allowed relative scale error with a hint.
+        epoch (float | None): decimal year; None: now.
+        n_detect (int): brightest detections used.
+        n_target (int): brightest detections that may be the target.
+        mag_limit (float): faintest catalogue G.
+        log (Callable[[str], None]): messages.
+        position (tuple[float, float] | None): the target's (ra, dec) if already known (e.g. looked up
+            by the viewer's star field), else target_position.
+
+    Returns:
+        tuple[astropy.wcs.WCS, dict] | None: (solution, info); info {'matched', 'detections',
+        'target_px', 'scale_arcsec', 'rotation_deg', 'mirrored', 'rms_px', 'stars': [(x, y, name, G)]};
+        None when no solution leads by enough matched stars.
+    """
     from ..autopick import candidates
     from .catnames import decimal_year
     from .localcat import local_catalog, tyc_name, ucac4_name

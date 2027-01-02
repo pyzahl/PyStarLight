@@ -34,9 +34,22 @@ class Candidate:
 
 def candidates(image: np.ndarray, n: int = 80, min_sep: int = 5, border: int = 4,
                nsigma: float = 5.0, stamp: Optional[tuple[int, int]] = None) -> list[Candidate]:
-    """Up to n stars of the image, brightest (by fitted flux) first. Faint ones count too: they
-    tell whether a brighter star has a neighbour in its box. stamp: (top, bottom) rows of a
-    burnt-in timestamp, never searched (default: detected, wcs.solve.stamp_rows)."""
+    """Stars of the image for automatic apertures, brightest (by fitted flux) first.
+
+    Faint ones count too: they tell whether a brighter star has a neighbour in its box.
+
+    Args:
+        image (numpy.ndarray): the frame (or stack).
+        n (int): most stars returned.
+        min_sep (int): smallest distance between two peaks, px.
+        border (int): rows / columns at the edge (and next to the timestamp) not searched, px.
+        nsigma (float): peak detection threshold in sky sigmas (3x3 median-filtered image).
+        stamp (tuple[int, int] | None): (top, bottom) rows of a burnt-in timestamp, never searched;
+            None: detected (wcs.solve.stamp_rows).
+
+    Returns:
+        list[Candidate]: fitted stars (centre, flux, FWHM, SNR to the sky noise, raw peak).
+    """
     from .globaltrack import fit_peak
     from .wcs.solve import stamp_rows
     img = np.asarray(image, dtype=np.float64)
@@ -72,17 +85,31 @@ def pick_references(stars: list[Candidate], shape: tuple, n: int = 5, box: int =
                     full_scale: Optional[float] = None, max_peak: float = 0.8, min_snr: float = 20.0,
                     drift: tuple[float, float] = (0.0, 0.0), avoid: tuple = (),
                     stamp: tuple[int, int] = (0, 0), pool: int = 3) -> list[Candidate]:
-    """Up to n references from `stars` (candidates(), brightest first).
+    """Up to n reference stars, spread over the field.
 
-    full_scale, max_peak: a star whose brightest pixel reaches max_peak x full scale is left out
-        (saturated or close to it: no longer linear). Without a full scale this test is skipped.
-    min_snr: fitted peak at least this x the sky noise.
-    drift: (dx, dy) the field moves from the image to the end of the recording; the box has to
-        stay inside the frame (and off the timestamp rows) at both ends.
-    avoid: (x, y) positions (the target): no reference whose box reaches within a box of them.
-    pool: farthest-point choice among the pool x n brightest good stars (brighter = less noise;
-        spreading wins only among stars that are good enough).
-    Every star left out gets its reason in .note."""
+    The brightest good star first, then each time the one farthest from those chosen (and from the
+    target). Every star left out gets its reason in .note.
+
+    Args:
+        stars (list[Candidate]): from candidates(), brightest first.
+        shape (tuple): image shape (height, width[, ...]).
+        n (int): references wanted.
+        box (int): aperture box size, px.
+        full_scale (float | None): full scale of the recording; None skips the saturation test.
+        max_peak (float): a star whose brightest pixel reaches max_peak x full scale is left out
+            (saturated or close to it: no longer linear).
+        min_snr (float): fitted peak at least this x the sky noise.
+        drift (tuple[float, float]): (dx, dy) the field moves from the image to the end of the
+            recording; the box has to stay inside the frame (and off the timestamp rows) at both ends.
+        avoid (tuple): (x, y) positions (the target): no reference whose box reaches within a box of
+            them.
+        stamp (tuple[int, int]): (top, bottom) timestamp rows.
+        pool (int): farthest-point choice among the pool x n brightest good stars (brighter = less
+            noise; spreading wins only among stars that are good enough).
+
+    Returns:
+        list[Candidate]: the chosen references (note ''); good ones not chosen get note 'spare'.
+    """
     h, w = shape[:2]
     half = box / 2
     top, bottom = stamp

@@ -2,10 +2,24 @@
 % (make), and \input by the author's private PySyzygos talk. Formulas follow the code (src/pystarlight):
 % globaltrack.py (alignment, optimal extraction), wcs/reduce.py (astrometry, G zero point),
 % normalize.py (ensemble magnitudes), steps.py (step fit), diffraction.py (diffraction fit).
+% Cross references: \coderef{key}{module.function, ...} at the end of a frame names the code behind it (a line
+% at the foot of the page); each of those functions says "Math slides: key." in its docstring.
+% tests/test_math_refs.py checks both directions: keep them in step when a formula or a function changes.
 
 % compact lists for these slides
 \providecommand{\tightlist}{}\renewenvironment{tightlist}{\begin{itemize}\setlength{\itemsep}{0.1ex}\setlength{\topsep}{0.1ex}\setlength{\parsep}{0pt}}{\end{itemize}}
 \providecommand{\sub}[1]{\par\noindent\hangindent=1.6em\hangafter=1\hspace*{0.8em}\textcolor{syzaccent}{\textendash}\ #1}   % a sub-point on its own line
+% the code behind a frame, at the foot of the page, drawn with the background (no reflow):
+% \coderef{key}{module.function, ...} anywhere in the frame (one page: drawn once, then cleared)
+\providecommand{\coderef}[2]{\gdef\pslcoderef{#2}}
+\providecommand{\pslcoderef}{}
+\ifdefined\pslcoderefhook\else\def\pslcoderefhook{}%
+\addtobeamertemplate{background}{}{\ifx\pslcoderef\empty\else
+  \begin{tikzpicture}[remember picture, overlay]
+  \node[anchor=south west, inner sep=0pt, font=\tiny, text=black!45, text width=0.86\paperwidth]
+    at ([xshift=3mm, yshift=1.2mm]current page.south west)
+    {\raggedright code (\texttt{src/pystarlight}): \texttt{\expandafter\detokenize\expandafter{\pslcoderef}}};
+  \end{tikzpicture}\gdef\pslcoderef{}\fi}\fi
 \providecommand{\tightenum}{}\renewenvironment{tightenum}{\begin{enumerate}\setlength{\itemsep}{0.25ex}\setlength{\topsep}{0.1ex}\setlength{\parsep}{0pt}}{\end{enumerate}}
 
 % ------------------------------------------------------------------------------------------------- overview
@@ -44,6 +58,7 @@
     \item \textbf{O$-$C}: observed minus calculated (measured position minus Gaia position)
     \item \textbf{D}, \textbf{R}: disappearance, reappearance of the star
   \end{tightlist}
+  \coderef{overview}{globaltrack.analyze_global, wcs.reduce.reduce_movie, steps.fit_steps, diffraction.fit_event}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- alignment
@@ -91,6 +106,7 @@
     \end{tightenum}
   \end{column}
   \end{columns}
+  \coderef{alignment}{globaltrack.fit_peak, globaltrack.fit_rigid, globaltrack.robust_rigid, globaltrack.GlobalTracker.step, globaltrack._apply_target_drift}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- astrometry
@@ -130,6 +146,7 @@
     {\tiny O$-$C: observed minus calculated (cf.\ slide CH)\par}
   \end{column}
   \end{columns}
+  \coderef{astrometry}{wcs.reduce.tangent, wcs.reduce.untangent, wcs.reduce.match_stars, wcs.reduce.fit_reduction}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- G scale
@@ -150,6 +167,7 @@
   \end{tightenum}
   \vspace{0.6ex}
   {\scriptsize\textbf{Limits}: scatter $\sim$0.2\,mag is mostly color (sensor band $\ne$ G); saturated references left out, never repaired.\par}
+  \coderef{gscale}{wcs.reduce.aperture_mag, wcs.reduce._zero_point, wcs.reduce.measure_mags, normalize.ensemble, normalize.magnitudes, steps.Level.mag}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- Naylor
@@ -206,6 +224,7 @@
     \end{tcolorbox}
   \end{column}
   \end{columns}
+  \coderef{naylor}{globaltrack.pixel_gaussian, globaltrack.optimal_stats}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- step fit 1
@@ -255,6 +274,7 @@
     \end{tightlist}
   \end{column}
   \end{columns}
+  \coderef{steps1}{steps._noise, steps._gain, steps._best_split, steps._best_box, steps._change_points, steps._plateau, steps.fit_steps}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- step fit 2
@@ -304,6 +324,7 @@
     \end{tightlist}
   \end{column}
   \end{columns}
+  \coderef{steps2}{steps._timing}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- diffraction 1
@@ -349,6 +370,7 @@
     \end{tightlist}
   \end{column}
   \end{columns}
+  \coderef{diffraction1}{diffraction.fresnel_scale_km, diffraction._aperture_field, diffraction.bar_intensity, diffraction.Band.from_table, diffraction.strip_profile, diffraction.transmission}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- diffraction 2
@@ -385,6 +407,7 @@
     Viewer button \texttt{diffr: off/auto/on}: figure \texttt{-diffraction}, \texttt{event.json} \texttt{diffraction\_fit}
   \end{column}
   \end{columns}
+  \coderef{diffraction2}{diffraction.fit_event, diffraction.monte_carlo, diffraction.from_steps, diffraction.DiffractionFit.components, diffraction.sinc_weights_row, diffraction.sinc_field, diffraction.sinc_intensity}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------- satellite

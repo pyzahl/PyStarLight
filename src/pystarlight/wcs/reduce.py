@@ -29,7 +29,19 @@ MODELS = {0: '4 constants', 1: '1st order', 2: '2nd order', 3: '3rd order'}
 
 
 def tangent(ra, dec, ra0: float, dec0: float):
-    """Gnomonic projection: (RA, Dec) deg -> standard coordinates (xi, eta) in arcsec."""
+    """Gnomonic projection onto the tangent plane at (ra0, dec0).
+
+    Math slides: astrometry.
+
+    Args:
+        ra (float | array-like): right ascension, deg.
+        dec (float | array-like): declination, deg.
+        ra0 (float): tangent point RA, deg.
+        dec0 (float): tangent point Dec, deg.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: standard coordinates (xi, eta), arcsec.
+    """
     a, d = np.radians(ra) - math.radians(ra0), np.radians(dec)
     d0 = math.radians(dec0)
     den = np.sin(d) * math.sin(d0) + np.cos(d) * math.cos(d0) * np.cos(a)
@@ -39,7 +51,19 @@ def tangent(ra, dec, ra0: float, dec0: float):
 
 
 def untangent(xi, eta, ra0: float, dec0: float):
-    """(xi, eta) arcsec -> (RA, Dec) deg."""
+    """Inverse gnomonic projection: standard coordinates back to the sky.
+
+    Math slides: astrometry.
+
+    Args:
+        xi (float | array-like): standard coordinate xi, arcsec.
+        eta (float | array-like): standard coordinate eta, arcsec.
+        ra0 (float): tangent point RA, deg.
+        dec0 (float): tangent point Dec, deg.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: (RA in 0..360, Dec), deg.
+    """
     x, y = np.radians(np.asarray(xi) / 3600.0), np.radians(np.asarray(eta) / 3600.0)
     d0 = math.radians(dec0)
     den = math.cos(d0) - y * math.sin(d0)
@@ -55,7 +79,14 @@ def _terms(u, v, degree: int) -> np.ndarray:
 
 
 def n_terms(degree: int) -> int:
-    """Parameters per axis (the 4-constant model shares its 4 between both axes)."""
+    """Parameters per axis of a plate model.
+
+    Args:
+        degree (int): 0 (4 constants, shared between both axes) to 3.
+
+    Returns:
+        int: 2 for degree 0 (half of the 4 shared), else (degree + 1)(degree + 2) / 2.
+    """
     return 2 if degree == 0 else (degree + 1) * (degree + 2) // 2
 
 
@@ -86,6 +117,7 @@ class MagScale:
 
     @property
     def zp_err(self) -> float:
+        """Error of the zero point, mag: sigma / sqrt(n_used)."""
         return self.sigma / math.sqrt(max(self.n_used, 1))
 
 
@@ -113,10 +145,12 @@ class Reduction:
 
     @property
     def n_used(self) -> int:
+        """Number of reference stars used in the fit (not clipped)."""
         return sum(s.used for s in self.stars)
 
     @property
     def model(self) -> str:
+        """Model name, e.g. '3rd order' or '4 constants (mirror image)'."""
         return MODELS[self.degree] + (' (mirror image)' if self.degree == 0 and self.mirrored else '')
 
     def _design(self, x, y):
@@ -125,35 +159,75 @@ class Reduction:
         return _design(u, v, self.degree, self.mirrored)
 
     def standard(self, x, y):
-        """(x, y) -> (xi, eta) arcsec."""
+        """Pixel position -> standard coordinates through the plate model.
+
+        Args:
+            x (float | array-like): column, px (0-based, first pixel's centre at 0).
+            y (float | array-like): row, px.
+
+        Returns:
+            tuple[numpy.ndarray, numpy.ndarray]: (xi, eta), arcsec, always arrays.
+        """
         ax, ay = self._design(x, y)
         return ax @ np.asarray(self.coef_xi), ay @ np.asarray(self.coef_eta)
 
     def world(self, x, y):
-        """(x, y) -> (RA, Dec) deg; scalars for scalar input."""
+        """Pixel position -> sky position.
+
+        Args:
+            x (float | array-like): column, px.
+            y (float | array-like): row, px.
+
+        Returns:
+            tuple: (RA, Dec) deg; floats for scalar input, arrays otherwise.
+        """
         ra, dec = untangent(*self.standard(x, y), self.ra0, self.dec0)
         return (float(ra[0]), float(dec[0])) if np.ndim(x) == 0 else (ra, dec)
 
     def error(self, x, y) -> tuple[float, float]:
-        """Error (arcsec) of the RA (times cos Dec) and Dec of a star measured at (x, y) as well
-        as the reference stars are: their scatter plus the model's uncertainty there."""
+        """Position error of a star measured at (x, y) as well as the reference stars are.
+
+        The reference stars' scatter plus the model's own uncertainty at that position (from the
+        covariance of the fit).
+
+        Args:
+            x (float): column, px.
+            y (float): row, px.
+
+        Returns:
+            tuple[float, float]: (error of RA times cos Dec, error of Dec), arcsec.
+        """
         ax, ay = self._design(x, y)
         hx = float(ax[0] @ np.asarray(self.cov_xi) @ ax[0])
         hy = float(ay[0] @ np.asarray(self.cov_eta) @ ay[0])
         return self.sigma_ra * math.sqrt(1 + hx), self.sigma_dec * math.sqrt(1 + hy)
 
     def scale(self) -> float:
-        """Plate scale at the tangent point, arcsec/px."""
+        """Plate scale at the tangent point.
+
+        Returns:
+            float: arcsec/px (square root of the Jacobian's determinant).
+        """
         (x0, x1), (e0, e1) = self.standard([self.cx, self.cx + 1.0], [self.cy, self.cy])
         (y0, y1), (f0, f1) = self.standard([self.cx, self.cx], [self.cy, self.cy + 1.0])
         return float(math.sqrt(abs((x1 - x0) * (f1 - f0) - (e1 - e0) * (y1 - y0))))
 
     def describe(self) -> str:
+        """One-line summary: frame or stack, model, stars used, O-C rms, scale.
+
+        Returns:
+            str: the summary.
+        """
         what = 'stack' if self.frame is None else f'frame {self.frame}'
         return (f'Gaia DR3 reduction of the {what}: {self.model}, {self.n_used} of {len(self.stars)} stars, '
                 f'O-C rms {self.sigma_ra:.2f}" RA, {self.sigma_dec:.2f}" Dec, {self.scale():.4f}"/px')
 
     def to_dict(self) -> dict:
+        """The reduction as a JSON-ready dict (dataclass fields plus 'model' and 'scale_arcsec').
+
+        Returns:
+            dict: the reduction.
+        """
         d = asdict(self)
         d['model'] = self.model
         d['scale_arcsec'] = self.scale()
@@ -161,6 +235,14 @@ class Reduction:
 
     @classmethod
     def from_dict(cls, d: dict) -> 'Reduction':
+        """A reduction read back from to_dict's output (unknown keys ignored).
+
+        Args:
+            d (dict): as written by to_dict / save_reduction.
+
+        Returns:
+            Reduction: with RefStar and MagScale objects restored.
+        """
         d = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
         d['stars'] = [RefStar(**s) for s in d.get('stars', [])]
         if d.get('photometry'):
@@ -199,11 +281,27 @@ def _sigma(res, n_par):
 
 
 def match_stars(measured, cat, wcs, radius_px: float = 3.0, shift_px: float = 10.0):
-    """Pairs [(measured index, catalogue index)]. The WCS predicts the catalogue stars' pixels;
-    first the median shift of pairs within `shift_px` (e.g. drift between the solved frames and
-    this image) is removed, then each measured star takes the nearest catalogue star within
-    `radius_px` among those within 2 mag of the brightest there (a faint neighbour must not win
-    over the star that was measured). One catalogue star per measured star and vice versa."""
+    """Pair measured stars with catalogue stars through the WCS.
+
+    The WCS predicts the catalogue stars' pixels. First the median shift of pairs within `shift_px`
+    (e.g. drift between the solved frames and this image) is removed, then each measured star takes
+    the nearest catalogue star within `radius_px` among those within 2 mag of the brightest there (a
+    faint neighbour must not win over the star that was measured). One catalogue star per measured
+    star and vice versa.
+
+    Math slides: astrometry.
+
+    Args:
+        measured (list[tuple]): measured stars (x, y[, fwhm]), px.
+        cat (list[dict]): catalogue stars with 'ra', 'dec' (deg) and 'g' (mag or None).
+        wcs (astropy.wcs.WCS): the plate solution.
+        radius_px (float): match radius after the shift, px.
+        shift_px (float): search radius for the first (shift) pass, px.
+
+    Returns:
+        list[tuple[int, int]]: (measured index, catalogue index) pairs, sorted; empty when nothing
+        matches.
+    """
     if not measured or not cat:
         return []
     mx = np.array([m[0] for m in measured])
@@ -238,10 +336,33 @@ def match_stars(measured, cat, wcs, radius_px: float = 3.0, shift_px: float = 10
 def fit_reduction(measured, cat, pairs, ra0: float, dec0: float, shape, degree: int = 3,
                   mirrored: Optional[bool] = None, clip: float = 3.0,
                   clip_arcsec: Optional[float] = None, epoch: float = 2016.0) -> Reduction:
-    """The polynomial from matched stars, outliers dropped one at a time (the largest O-C first)
-    while above `clip` x sigma or `clip_arcsec`. The degree is lowered while there are fewer
-    than 3 stars per parameter; with mirrored None both parities of the 4-constant model are
-    tried and the better kept (higher degrees fit either parity)."""
+    """Fit the plate polynomial to matched stars, outliers dropped one at a time.
+
+    The largest O-C goes first, while above `clip` x sigma or `clip_arcsec`. The degree is lowered
+    while there are fewer than 3 stars per parameter. With mirrored None both parities of the
+    4-constant model are tried and the better kept (higher degrees fit either parity).
+
+    Math slides: astrometry.
+
+    Args:
+        measured (list[tuple]): measured stars (x, y[, fwhm]), px.
+        cat (list[dict]): catalogue stars ('ra', 'dec', 'g', 'source_id').
+        pairs (list[tuple[int, int]]): from match_stars.
+        ra0 (float): tangent point RA, deg.
+        dec0 (float): tangent point Dec, deg.
+        shape (tuple[int, int]): image (height, width), px (pixel normalisation).
+        degree (int): highest degree to try, 0 (4 constants) to 3.
+        mirrored (bool | None): image parity; None: try both (4-constant model).
+        clip (float): outlier limit in sigma.
+        clip_arcsec (float | None): outlier limit in arcsec as well.
+        epoch (float): decimal year of the catalogue positions.
+
+    Returns:
+        Reduction: the fit with its reference stars (used flag, O-C).
+
+    Raises:
+        ValueError: fewer than 3 matched stars.
+    """
     h, w = shape
     cx, cy, norm = (w - 1) / 2.0, (h - 1) / 2.0, max(w, h) / 2.0
     stars = [RefStar(measured[i][0], measured[i][1], cat[j]['ra'], cat[j]['dec'], cat[j]['g'],
@@ -290,9 +411,28 @@ def reduce_field(image: np.ndarray, wcs, catalog, epoch: Optional[float] = None,
                  n_stars: int = 150, gmax: Optional[float] = None, clip: float = 3.0,
                  clip_arcsec: Optional[float] = None, match_px: float = 3.0, frame: Optional[int] = None,
                  log: Callable[[str], None] = print) -> Reduction:
-    """Reduce a plate-solved image against the local catalogue (localcat.LocalGaia): the stack
-    the WCS belongs to, or a frame (`frame`, its number) with the WCS moved by the drift
-    (shifted_wcs). epoch: decimal year of the observation (proper motions)."""
+    """Reduce a plate-solved image against the local catalogue.
+
+    The image is the stack the WCS belongs to, or a frame (`frame`, its number) with the WCS moved by
+    the drift (shifted_wcs).
+
+    Args:
+        image (numpy.ndarray): the image, 2-D.
+        wcs (astropy.wcs.WCS): its plate solution.
+        catalog (localcat.LocalGaia): the local Gaia catalogue (cone search).
+        epoch (float | None): decimal year of the observation (proper motions); None: now.
+        degree (int): highest polynomial degree (fit_reduction).
+        n_stars (int): brightest measured stars to use.
+        gmax (float | None): faintest catalogue G used.
+        clip (float): outlier limit in sigma.
+        clip_arcsec (float | None): outlier limit in arcsec.
+        match_px (float): match radius, px.
+        frame (int | None): the frame number (None: the solved stack).
+        log (Callable[[str], None]): progress messages.
+
+    Returns:
+        Reduction: the reduction, `frame` set.
+    """
     from .identify import brightest_stars
     from .solve import orientation
     img = np.asarray(image, dtype=np.float64)
@@ -335,6 +475,7 @@ class ApertureCheck:
 
     @property
     def offset(self) -> Optional[float]:
+        """Distance measured - catalogue star, arcsec; None without a catalogue star."""
         return None if self.o_c_ra is None else math.hypot(self.o_c_ra, self.o_c_dec)
 
     @property
@@ -354,7 +495,11 @@ class ApertureCheck:
         return (self.mag - self.g) / max(math.hypot(self.mag_err, self.mag_sigma or 0.0), 1e-6)
 
     def mag_text(self) -> str:
-        """'mag 10.13+-0.05 (G 9.89, +0.24 = 1.2 sigma of 0.20)'."""
+        """The magnitude as text, e.g. 'mag 10.13+-0.05 (G 9.89, +0.24 = 1.2 sigma of 0.20)'.
+
+        Returns:
+            str: the text; 'mag - (no flux)' when measured without flux, '' when not measured.
+        """
         if self.mag is None:
             return 'mag - (no flux)' if self.mag_sigma is not None else ''
         s = f'mag {self.mag:.2f}+-{self.mag_err:.2f}'
@@ -364,6 +509,11 @@ class ApertureCheck:
         return s
 
     def describe(self) -> str:
+        """One line: position with error, catalogue star and O-C, magnitude.
+
+        Returns:
+            str: the line.
+        """
         from .identify import radec_text
         s = f'{self.name}: {radec_text(self.ra, self.dec)} +-{self.err_ra:.2f}" {self.err_dec:.2f}"'
         if self.o_c_ra is not None:
@@ -378,9 +528,22 @@ class ApertureCheck:
 
 def check_positions(image: np.ndarray, red: Reduction, catalog, positions: dict,
                     search: float = 8.0, radius_arcsec: Optional[float] = None) -> dict:
-    """{name: (x, y)} -> {name: ApertureCheck}: each position refined by a peak fit on the
-    reduced image, its RA/Dec from the reduction, and the catalogue star there (localcat lookup)
-    with the offset measured - catalogue."""
+    """Check aperture positions against the reduction and the catalogue.
+
+    Each position is refined by a peak fit on the reduced image, gets its RA/Dec from the reduction,
+    and the catalogue star there (localcat lookup) with the offset measured - catalogue.
+
+    Args:
+        image (numpy.ndarray): the reduced image.
+        red (Reduction): its reduction.
+        catalog (localcat.LocalGaia): the local catalogue (lookup).
+        positions (dict): {name: (x, y)}, px.
+        search (float): peak-fit search radius, px.
+        radius_arcsec (float | None): catalogue match radius; None: 3 px.
+
+    Returns:
+        dict: {name: ApertureCheck}.
+    """
     from ..globaltrack import fit_peak
     img = np.asarray(image, dtype=np.float64)
     radius = radius_arcsec if radius_arcsec is not None else 3.0 * red.scale()
@@ -401,9 +564,25 @@ def check_positions(image: np.ndarray, red: Reduction, catalog, positions: dict,
 
 
 def aperture_mag(image: np.ndarray, x: float, y: float, radius: float, inner: float, outer: float):
-    """(instrumental mag, error) in a circle of `radius` px, background the median of the annulus
-    inner..outer px (neighbours in it barely move a median). The error is the background noise's
-    only (the camera gain is unknown); None if there is no positive flux."""
+    """Instrumental magnitude in a circle, background from an annulus.
+
+    The background is the median of the annulus (neighbours in it barely move a median). The error is
+    the background noise's only (the camera gain is unknown).
+
+    Math slides: gscale.
+
+    Args:
+        image (numpy.ndarray): the image.
+        x (float): star column, px.
+        y (float): star row, px.
+        radius (float): circle radius, px.
+        inner (float): annulus inner radius, px.
+        outer (float): annulus outer radius, px.
+
+    Returns:
+        tuple[float | None, float | None]: (instrumental mag, error); (None, None) without positive
+        flux or with fewer than 10 annulus pixels.
+    """
     from ..globaltrack import circle_stats
     h, w = image.shape
     r = int(math.ceil(outer)) + 1
@@ -425,8 +604,23 @@ def aperture_mag(image: np.ndarray, x: float, y: float, radius: float, inner: fl
 
 
 def _zero_point(stars, inst, clip: float, max_err: float):
-    """(zero point, scatter, stars used) from the used stars' G - instrumental (errors below
-    max_err), clip-sigma outliers (variables, blends) left out; None with fewer than 3."""
+    """Zero point of the G scale from the used reference stars.
+
+    The median of G - instrumental of the stars with errors below max_err, clip-sigma outliers
+    (variables, blends) left out (up to 5 rounds, MAD sigma).
+
+    Math slides: gscale.
+
+    Args:
+        stars (list[RefStar]): the reference stars (used, g).
+        inst (list[tuple]): (instrumental mag, error) per star, None mag where not measured.
+        clip (float): outlier limit in sigma.
+        max_err (float): largest instrumental error used, mag.
+
+    Returns:
+        tuple[float, float, int] | None: (zero point, scatter of the kept stars, number kept); None
+        with fewer than 3 stars.
+    """
     zp_of = [s.g - inst[k][0] for k, s in enumerate(stars)
              if s.used and s.g is not None and inst[k][0] is not None and inst[k][1] < max_err]
     if len(zp_of) < 3:
@@ -448,11 +642,27 @@ def _annulus(scale: 'MagScale'):
 
 def measure_mags(image: np.ndarray, red: Reduction, checks: Optional[dict] = None,
                  radius_fwhm: float = 2.0, clip: float = 3.0, max_err: float = 0.1) -> Optional[MagScale]:
-    """Measure every reference star and aperture in the image the reduction belongs to: a circle
-    of radius_fwhm x the median FWHM (all stars the same, so the light outside it is the same
-    fraction and goes into the zero point), the zero point from the median of G - instrumental of
-    the used stars with errors below `max_err`, `clip`-sigma outliers (variables, blends) left out.
-    Sets RefStar.mag/mag_err and ApertureCheck.mag/mag_err and red.photometry; returns it."""
+    """Magnitudes on the Gaia G scale for the reduced image.
+
+    Every reference star and aperture is measured in a circle of radius_fwhm x the median FWHM (all
+    stars the same, so the light outside it is the same fraction and goes into the zero point). The
+    zero point is the median of G - instrumental of the used stars with errors below `max_err`,
+    `clip`-sigma outliers (variables, blends) left out. Sets RefStar.mag / mag_err,
+    ApertureCheck.mag / mag_err / mag_sigma and red.photometry.
+
+    Math slides: gscale.
+
+    Args:
+        image (numpy.ndarray): the image the reduction belongs to.
+        red (Reduction): the reduction (its stars are measured).
+        checks (dict | None): {name: ApertureCheck} to measure as well.
+        radius_fwhm (float): circle radius in FWHM (at least 2 px).
+        clip (float): outlier limit in sigma.
+        max_err (float): largest instrumental error used for the zero point, mag.
+
+    Returns:
+        MagScale | None: the scale (also red.photometry); None with fewer than 3 usable stars.
+    """
     img = np.asarray(image, dtype=np.float64)
     fw = [s.fwhm for s in red.stars if s.used and np.isfinite(s.fwhm)]
     fwhm = float(np.median(fw)) if fw else 3.0
@@ -483,12 +693,26 @@ class FrameMags:
 
 def remeasure(image: np.ndarray, red: Reduction, checks: dict, shift=(0.0, 0.0), positions=None,
               frame: int = 0, clip: float = 3.0, max_err: float = 0.1) -> Optional[FrameMags]:
-    """Magnitudes on another frame with the reduction's stars and aperture (same circle and
-    annulus as measure_mags): reference stars at their reduced position + `shift` (frame minus
-    reduced frame, px), apertures at `positions` ({name: (x, y)}, e.g. the tracked centres) or
-    likewise shifted. No peak fit: a star fading in an occultation is measured where it is, and
-    its magnitude follows it down. A new zero point per frame takes out clouds and extinction.
-    Returns None without measure_mags first or with fewer than 3 usable stars."""
+    """Magnitudes on another frame with the reduction's stars and apertures.
+
+    Same circle and annulus as measure_mags: reference stars at their reduced position + `shift`,
+    apertures at `positions` or likewise shifted. No peak fit: a star fading in an occultation is
+    measured where it is, and its magnitude follows it down. A new zero point per frame takes out
+    clouds and extinction.
+
+    Args:
+        image (numpy.ndarray): the frame.
+        red (Reduction): the reduction, measure_mags done.
+        checks (dict): {name: ApertureCheck} of the reduced image.
+        shift (tuple[float, float]): frame minus reduced frame (dx, dy), px.
+        positions (dict | None): {name: (x, y)} of the apertures in this frame (e.g. tracked centres).
+        frame (int): the frame number (stored).
+        clip (float): outlier limit in sigma.
+        max_err (float): largest instrumental error used for the zero point, mag.
+
+    Returns:
+        FrameMags | None: None without measure_mags first or with fewer than 3 usable stars.
+    """
     if red.photometry is None:
         return None
     img = np.asarray(image, dtype=np.float64)
@@ -512,8 +736,16 @@ def remeasure(image: np.ndarray, red: Reduction, checks: dict, shift=(0.0, 0.0),
 
 
 def shifted_wcs(wcs, dx: float, dy: float):
-    """The WCS of a frame whose stars sit (dx, dy) px from where they are in the solved frames
-    (pixel_solved = pixel_frame + (dx, dy))."""
+    """The WCS of a frame whose stars sit (dx, dy) px from where they are in the solved frames.
+
+    Args:
+        wcs (astropy.wcs.WCS): the solved frames' WCS (not changed).
+        dx (float): pixel_solved - pixel_frame in x, px.
+        dy (float): the same in y, px.
+
+    Returns:
+        astropy.wcs.WCS: a copy with CRPIX moved.
+    """
     w = wcs.deepcopy()
     w.wcs.crpix = w.wcs.crpix - np.array([dx, dy])
     return w
@@ -525,7 +757,15 @@ def _now_year() -> float:
 
 
 def decimal_year(date: Optional[str], time: Optional[str] = None) -> Optional[float]:
-    """'YYYY-MM-DD' (+ 'HH:MM:SS...') -> decimal year; None if no date."""
+    """Date (and time) as a decimal year.
+
+    Args:
+        date (str | None): 'YYYY-MM-DD...'.
+        time (str | None): 'HH:MM:SS[.fff]'; unparsable counts as 0 h.
+
+    Returns:
+        float | None: decimal year; None without a date or with an unparsable one.
+    """
     if not date:
         return None
     try:
@@ -544,6 +784,14 @@ def decimal_year(date: Optional[str], time: Optional[str] = None) -> Optional[fl
 
 
 def reduction_path(movie_path) -> Path:
+    """Where the reduction of a movie is saved: <movie>.astrometry.json beside its plate solution.
+
+    Args:
+        movie_path (str | pathlib.Path): the movie (file or frame folder).
+
+    Returns:
+        pathlib.Path: the file.
+    """
     from .solve import solution_path
     sol = solution_path(movie_path)
     return sol.with_name(sol.name.replace('.wcs.fit', '.astrometry.json')) if sol.name != 'wcs.fit' \
@@ -552,9 +800,28 @@ def reduction_path(movie_path) -> Path:
 
 def reduce_movie(movie_path: str, cfg: Optional[dict] = None, apertures: Optional[dict] = None,
                  log: Callable[[str], None] = print, save: bool = True, **kw):
-    """Reduce the plate-solved stack of a movie (the frames <movie>.wcs.fit belongs to) against
-    the local Gaia catalogue; optionally check apertures ({name: (x, y)}). Saved as
-    <movie>.astrometry.json. Returns (Reduction, {name: ApertureCheck})."""
+    """Reduce the plate-solved stack of a movie against the local Gaia catalogue.
+
+    The stack is the frames <movie>.wcs.fit belongs to. Apertures are checked (check_positions) and
+    measured on the G scale when given. Saved as <movie>.astrometry.json.
+
+    Math slides: overview.
+
+    Args:
+        movie_path (str): the movie.
+        cfg (dict | None): configuration; None: the private config.
+        apertures (dict | None): {name: (x, y)} to check, px.
+        log (Callable[[str], None]): progress messages.
+        save (bool): write <movie>.astrometry.json.
+        **kw: passed to reduce_field (degree, n_stars, gmax, clip, ...).
+
+    Returns:
+        tuple[Reduction, dict]: the reduction and {name: ApertureCheck}.
+
+    Raises:
+        FileNotFoundError: no plate solution.
+        RuntimeError: no local Gaia catalogue.
+    """
     from ..config import load
     from ..movie import open_movie
     from .localcat import local_catalog
@@ -587,8 +854,17 @@ def reduce_movie(movie_path: str, cfg: Optional[dict] = None, apertures: Optiona
 
 
 def save_reduction(movie_path, red: Reduction, checks: dict) -> Path:
-    """<movie>.astrometry.json: the reduction (model, coefficients, reference stars with O-C) and
-    the aperture checks."""
+    """Write <movie>.astrometry.json: the reduction (model, coefficients, reference stars with O-C) and
+    the aperture checks.
+
+    Args:
+        movie_path (str | pathlib.Path): the movie.
+        red (Reduction): the reduction.
+        checks (dict): {name: ApertureCheck}.
+
+    Returns:
+        pathlib.Path: the file written.
+    """
     path = reduction_path(movie_path)
     out = {'reduction': red.to_dict(),
            'apertures': {k: {**asdict(c), 'offset': c.offset, 'significance': c.significance}
@@ -598,6 +874,13 @@ def save_reduction(movie_path, red: Reduction, checks: dict) -> Path:
 
 
 def main(argv=None):
+    """Command line: python -m pystarlight.wcs.reduce MOVIE [--degree] [--stars] [--no-save].
+
+    Apertures (target, reference, check) are read from <movie>.apertures.json when present.
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+    """
     import argparse
     p = argparse.ArgumentParser(prog='python -m pystarlight.wcs.reduce', description=__doc__.split('\n\n')[0])
     p.add_argument('movie')

@@ -125,20 +125,42 @@ class _Reader:
 
 
 def ticks(t: datetime) -> int:
-    """.NET DateTime ticks (100 ns since 0001-01-01) of a naive UTC datetime."""
+    """.NET DateTime ticks of a naive UTC datetime.
+
+    Args:
+        t (datetime.datetime): the time, naive UTC.
+
+    Returns:
+        int: 100 ns ticks since 0001-01-01.
+    """
     d = t - TICKS_EPOCH
     return (d.days * 86400 + d.seconds) * 10_000_000 + d.microseconds * 10
 
 
 def from_ticks(n: int) -> datetime:
+    """Naive UTC datetime of .NET ticks (to the microsecond).
+
+    Args:
+        n (int): 100 ns ticks since 0001-01-01.
+
+    Returns:
+        datetime.datetime: the time.
+    """
     return TICKS_EPOCH + timedelta(microseconds=n // 10)
 
 
 # --------------------------------------------------------------------------- what goes in
 
 def pick_objects(lc, max_objects: int = MAX_OBJECTS) -> list[str]:
-    """The apertures for Tangra (at most 4): target first, then references, then check stars,
-    in the run's order; sky apertures never."""
+    """The apertures for Tangra: target first, then references, then check stars; sky apertures never.
+
+    Args:
+        lc (LightCurves): the light curves.
+        max_objects (int): most objects (Tangra holds 4).
+
+    Returns:
+        list[str]: aperture names in the run's order within each role.
+    """
     names = [n for n in lc.names if lc.roles.get(n, '') in ROLE_ORDER or
              (not lc.roles and 'xc' in lc.columns[n])]
     names = [n for n in names if 'xc' in lc.columns[n]]
@@ -147,8 +169,18 @@ def pick_objects(lc, max_objects: int = MAX_OBJECTS) -> list[str]:
 
 
 def source_info(path, bit_pix: int) -> str:
-    """Tangra's SourceInfo 'Video (<FORMAT>.<bits>)'. Formats Tangra opens keep their name, the
-    others are labelled FITS so Tangra looks for no video file (it shows the averaged frame)."""
+    """Tangra's SourceInfo 'Video (<FORMAT>.<bits>)'.
+
+    Formats Tangra opens keep their name, the others are labelled FITS so Tangra looks for no video
+    file (it shows the averaged frame).
+
+    Args:
+        path (str | os.PathLike): the recording.
+        bit_pix (int): bits per pixel.
+
+    Returns:
+        str: the SourceInfo text.
+    """
     from .station import movie_format
     fmt = movie_format(path)
     if fmt in ('SER', 'AVI'):
@@ -159,7 +191,14 @@ def source_info(path, bit_pix: int) -> str:
 
 
 def frame_times(lc) -> list[Optional[datetime]]:
-    """Mid-exposure UTC per row (lc.time_shift_s added, midnight unwrapped), None when unknown."""
+    """Mid-exposure UTC per row (lc.time_shift_s added, midnight unwrapped).
+
+    Args:
+        lc (LightCurves): the light curves.
+
+    Returns:
+        list[datetime.datetime | None]: naive UTC per row, None when unknown.
+    """
     from .plot import seconds
     t = seconds(lc)
     date = next((d for d in lc.date if d), None)
@@ -225,12 +264,27 @@ def write_lc(lc, reader, path, *, names: Optional[list[str]] = None, average_fra
              camera: str = '', fwhm: Optional[float] = None, full_scale: Optional[float] = None,
              progress: Optional[Callable[[int, int], None]] = None,
              cancel: Optional[Callable[[], bool]] = None) -> dict:
-    """Write lc (a LightCurves) as a Tangra 3 .lc file, the pixel boxes read again from reader
-    (the movie lc was measured on). Returns a summary dict (objects, frames, path).
+    """Write light curves as a Tangra 3 .lc file, the pixel boxes read again from the movie.
 
-    names: the apertures (default pick_objects: target, references, check stars, at most 4);
-    average_frames: the averaged frame Tangra shows is the mean of the first so many frames;
-    full_scale: the recording's maximum pixel value (16-bit data; default 65535)."""
+    Args:
+        lc (LightCurves): the light curves (consecutive frames).
+        reader (MovieReader): the movie lc was measured on.
+        path (str | os.PathLike): the .lc file.
+        names (list[str] | None): the apertures; None: pick_objects (at most 4).
+        average_frames (int): the averaged frame Tangra shows is the mean of the first so many frames.
+        camera (str): camera name for the header.
+        fwhm (float | None): star FWHM, px; None: the run's seeing (global mode).
+        full_scale (float | None): the recording's maximum pixel value (16-bit data; default 65535).
+        progress (Callable[[int, int], None] | None): called with (done, total).
+        cancel (Callable[[], bool] | None): returns True to stop.
+
+    Returns:
+        dict: 'path', 'objects', 'frames', 'timed', ...
+
+    Raises:
+        ValueError: no apertures, more than 4, empty, or frames not consecutive.
+        RuntimeError: cancelled.
+    """
     names = names or pick_objects(lc)
     if not names:
         raise ValueError('no star apertures to write')
@@ -453,9 +507,19 @@ def _footer(w, lc, names, cols, average, bit_pix, max_pixel, radii, camera, fwhm
 # --------------------------------------------------------------------------- reader
 
 def read_lc(path, pixels: bool = True) -> dict:
-    """Read a Tangra 3 .lc file (current versions: file 4, header 8, measurement 9, footer 14,
-    as Tangra 3.7 writes). Returns a dict: header, timing (list), data ({object: list of
-    measurement dicts, 'pixels' as [y, x]}), footer. pixels=False skips the boxes."""
+    """Read a Tangra 3 .lc file (file 4, header 8, measurement 9, footer 14, as Tangra 3.7 writes).
+
+    Args:
+        path (str | os.PathLike): the .lc file.
+        pixels (bool): read the pixel boxes (False skips them).
+
+    Returns:
+        dict: 'version', 'header', 'timing' (list), 'data' ({object: list of measurement dicts,
+        'pixels' as [y, x]}), 'footer'.
+
+    Raises:
+        ValueError: a newer file version.
+    """
     raw = zlib.decompress(Path(path).read_bytes(), -15)
     r = _Reader(raw)
     version = r.i16()
@@ -617,7 +681,15 @@ def _read_object(r):
 # --------------------------------------------------------------------------- movie
 
 def binned(image: np.ndarray, factor: int) -> np.ndarray:
-    """Mean of factor x factor pixel blocks (edge rows / columns that do not fill one dropped)."""
+    """Mean of factor x factor pixel blocks (edge rows / columns that do not fill one dropped).
+
+    Args:
+        image (numpy.ndarray): the frame.
+        factor (int): block size (<= 1: the image itself).
+
+    Returns:
+        numpy.ndarray: the binned frame (float for factor > 1).
+    """
     if factor <= 1:
         return image
     h, w = (image.shape[0] // factor) * factor, (image.shape[1] // factor) * factor
@@ -634,10 +706,22 @@ def _smoothed(image: np.ndarray, sigma: float) -> np.ndarray:
 
 def stretch_of(reader, start: int = 0, stop: Optional[int] = None, n: int = 16,
                factor: int = 1, smooth: float = 0.0) -> tuple[float, float, float]:
-    """One display stretch for the whole movie (an occultation shows as a dimming, not as a
-    re-scaled frame): (black, soft, white) for stretch(). From the median of n frames spread
-    over the range: black 2 sigma below the sky, soft 3 sigma (sky noise of the frames, binned
-    as the movie is), white the brightest star."""
+    """One display stretch for the whole movie: an occultation shows as a dimming, not a rescaled frame.
+
+    From the median of n frames spread over the range: black 2 sigma below the sky, soft 3 sigma (sky
+    noise of the frames, binned as the movie is), white the brightest star.
+
+    Args:
+        reader (MovieReader): the movie.
+        start (int): first frame.
+        stop (int | None): last frame; None: the last.
+        n (int): frames sampled.
+        factor (int): binning of the movie.
+        smooth (float): spatial smoothing as in the movie.
+
+    Returns:
+        tuple[float, float, float]: (black, soft, white) for stretch().
+    """
     stop = len(reader) - 1 if stop is None else stop
     idx = np.unique(np.linspace(start, stop, min(n, stop - start + 1)).round().astype(int))
     frames = [_smoothed(binned(reader.read(int(i)).image.astype(np.float32), factor), smooth) for i in idx]
@@ -650,17 +734,39 @@ def stretch_of(reader, start: int = 0, stop: Optional[int] = None, n: int = 16,
 
 
 def stretch(image: np.ndarray, black: float, soft: float, white: float) -> np.ndarray:
-    """asinh stretch to 8 bit: linear near the sky (faint stars show), logarithmic for bright
-    stars (not burnt out), the sky noise compressed into a few grey levels (smaller files)."""
+    """asinh stretch to 8 bit.
+
+    Linear near the sky (faint stars show), logarithmic for bright stars (not burnt out), the sky noise
+    compressed into a few grey levels (smaller files).
+
+    Args:
+        image (numpy.ndarray): the frame.
+        black (float): level shown black.
+        soft (float): the linear range above black.
+        white (float): level shown white.
+
+    Returns:
+        numpy.ndarray: uint8 image.
+    """
     x = np.maximum(image.astype(np.float32) - black, 0) / soft
     out = np.arcsinh(x) * (255.0 / math.asinh((white - black) / soft))
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def movie_scale(width: int, bin_factor: int, min_width: int) -> tuple[int, int]:
-    """(bin, enlarge) of the MP4 for frames `width` wide: binned bin_factor x bin_factor unless that
-    makes the picture narrower than min_width (then binned less); a recording narrower than that
-    itself (a camera ROI) enlarged by a whole factor."""
+    """Binning and enlargement of the MP4.
+
+    Binned bin_factor x bin_factor unless that makes the picture narrower than min_width (then binned
+    less); a recording narrower than that itself (a camera ROI) enlarged by a whole factor.
+
+    Args:
+        width (int): frame width, px.
+        bin_factor (int): binning wanted.
+        min_width (int): narrowest picture, px.
+
+    Returns:
+        tuple[int, int]: (bin, enlarge).
+    """
     factor = max(1, int(bin_factor))
     while factor > 1 and width // factor < min_width:
         factor -= 1
@@ -676,20 +782,41 @@ def write_movie(reader, path, start: int = 0, stop: Optional[int] = None, *, fps
                 cancel: Optional[Callable[[], bool]] = None) -> dict:
     """The movie (frames start..stop) as a compressed file through FFmpeg.
 
-    Default: H.264 (.mp4), 8 bit, one asinh stretch for all frames (stretch_of), spatial
-    denoising (FFmpeg hqdn3d, none in time: the D and R stay sharp), frame number and time stamp
-    burnt in, binned 2 x 2 (bin_factor); plays everywhere, but lossy: to look at, not to
-    measure. Sky noise is what costs: an ASTRID recording (1456 x 1088) takes about 0.1 MB per
-    frame binned, 0.45 MB with bin_factor=1.
-    min_width: small recordings are binned less or enlarged to this width (movie_scale); 0 = never.
-    target / curve (as the player shows them, from the analysis next to the recording,
-    <movie>.pystarlight.csv + .event.json, capture.playdata.load_analysis; or analysis= its
-    result): the target's open cross and name on each frame, and below the frame its light
-    curve (target / references, step-fit levels, D / R) with a time cursor at the frame shown.
-    Without an analysis they are left out (the result's 'note' says so).
-    lossless=True: FFV1 (.mkv) of the recorded pixels (16 bit gray kept, never binned, no
-    overlay), about a quarter of the raw size, readable by FFmpeg / OpenCV.
-    fps: playback rate (default the recording's)."""
+    Default: H.264 (.mp4), 8 bit, one asinh stretch for all frames (stretch_of), spatial denoising
+    (FFmpeg hqdn3d, none in time: the D and R stay sharp), frame number and time stamp burnt in,
+    binned 2 x 2; plays everywhere, but lossy: to look at, not to measure. Sky noise is what costs:
+    an ASTRID recording (1456 x 1088) takes about 0.1 MB per frame binned, 0.45 MB unbinned.
+
+    Args:
+        reader (MovieReader): the movie.
+        path (str | os.PathLike): the output file.
+        start (int): first frame.
+        stop (int | None): last frame, included; None: the last.
+        fps (float | None): playback rate; None: the recording's.
+        lossless (bool): FFV1 (.mkv) of the recorded pixels (16 bit gray kept, never binned, no
+            overlay), about a quarter of the raw size, readable by FFmpeg / OpenCV.
+        crf (int): H.264 quality (lower = better, larger).
+        bin_factor (int): binning (MP4).
+        denoise (bool): spatial denoising (MP4).
+        limits (tuple[float, float, float] | None): (black, soft, white); None: stretch_of.
+        overlay (bool): frame number and time burnt in.
+        target (bool): the analysis' target as an open cross with its name (as the player).
+        curve (bool): the target's light curve below the frame (target / references, step-fit levels,
+            D / R) with a time cursor at the frame shown.
+        analysis (dict | None): the analysis for target / curve; None: the one next to the recording
+            (<movie>.pystarlight.csv + .event.json, capture.playdata.load_analysis). Without one they
+            are left out (the result's 'note' says so).
+        min_width (int): small recordings are binned less or enlarged to this width (movie_scale);
+            0 = never.
+        progress (Callable[[int, int], None] | None): called with (done, total).
+        cancel (Callable[[], bool] | None): returns True to stop.
+
+    Returns:
+        dict: 'path', 'frames', 'fps', 'lossless', 'bin', 'zoom', ...
+
+    Raises:
+        RuntimeError: no ffmpeg, cancelled, or ffmpeg failed.
+    """
     ffmpeg = shutil.which('ffmpeg')
     if ffmpeg is None:
         raise RuntimeError('ffmpeg not found (sudo apt install ffmpeg)')
@@ -781,8 +908,16 @@ PANEL_BGR = (0x1e, 0x1e, 0x1e)
 
 
 def analysis_of(path) -> Optional[dict]:
-    """The player's view of the analysis next to the recording (load_analysis with the frames'
-    UTC, so the step-fit levels and D / R fall on their frames); None without one."""
+    """The player's view of the analysis next to the recording.
+
+    load_analysis with the frames' UTC, so the step-fit levels and D / R fall on their frames.
+
+    Args:
+        path (str | os.PathLike | None): the recording.
+
+    Returns:
+        dict | None: the analysis; None without one.
+    """
     from .capture.playdata import load_analysis, load_timing
     if not path or load_analysis(path) is None:
         return None
@@ -924,7 +1059,14 @@ def _stamp(img: np.ndarray, text: str):
 # --------------------------------------------------------------------------- command line
 
 def main(argv=None) -> int:
-    """pystarlight movie FILE: the compressed movie (H.264 MP4, or --lossless FFV1 MKV)."""
+    """pystarlight movie FILE: the compressed movie (H.264 MP4, or --lossless FFV1 MKV).
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+
+    Returns:
+        int: exit status.
+    """
     import argparse
 
     from .movie import open_movie

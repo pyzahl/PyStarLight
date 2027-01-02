@@ -100,6 +100,7 @@ class FieldReading:
 
     @property
     def ok(self) -> bool:
+        """True when the time was read (time >= 0)."""
         return self.time >= 0
 
 
@@ -111,10 +112,12 @@ class VtiReading:
 
     @property
     def first(self) -> FieldReading:
+        """The reading of the field exposed first (the top field until the order is known)."""
         return self.lower if self.top_field_first is False else self.upper
 
     @property
     def second(self) -> FieldReading:
+        """The reading of the field exposed second."""
         return self.upper if self.top_field_first is False else self.lower
 
 
@@ -122,6 +125,20 @@ class VtiReader:
     def __init__(self, profile: str, width: int = 720, digits: Optional[list] = None,
                  upper_boxes: Optional[list] = None, lower_boxes: Optional[list] = None,
                  upper_boxes_right: Optional[list] = None, lower_boxes_right: Optional[list] = None):
+        """OCR reader of a video time inserter's overlay.
+
+        Args:
+            profile (str): VTI profile name (PROFILES, e.g. 'IOTA-3', 'kiwi-PAL-left').
+            width (int): frame width, px (640 uses the profile's 640 boxes when it has them).
+            digits (list | None): ten digit templates (None entries untrained).
+            upper_boxes (list | None): character boxes of the top field; None: the profile's.
+            lower_boxes (list | None): character boxes of the bottom field.
+            upper_boxes_right (list | None): top field boxes at the right position (Kiwi).
+            lower_boxes_right (list | None): bottom field boxes at the right position.
+
+        Raises:
+            ValueError: unknown profile.
+        """
         if profile not in PROFILES:
             raise ValueError(f'unknown VTI profile {profile!r}; one of {sorted(PROFILES)}')
         self.profile_name = profile
@@ -151,31 +168,68 @@ class VtiReader:
     # ------------------------------------------------------------ training
 
     def missing_digits(self) -> list[int]:
+        """Digits without a template yet.
+
+        Returns:
+            list[int]: the digits 0-9 still to train.
+        """
         return [i for i, d in enumerate(self.digits) if d is None]
 
     @property
     def ready(self) -> bool:
+        """True when all ten digit templates are trained."""
         return not self.missing_digits()
 
     def boxes(self, field: str) -> list:
+        """Character boxes in use for a field (left or right position).
+
+        Args:
+            field (str): 'upper', else the lower field.
+
+        Returns:
+            list: the boxes.
+        """
         if field == 'upper':
             return self.upper_boxes_left if self.upper_pos == 'left' else self.upper_boxes_right
         return self.lower_boxes_left if self.lower_pos == 'left' else self.lower_boxes_right
 
     def box_image(self, image: np.ndarray, field: str, index: int) -> np.ndarray:
-        """Pixels of one character box, as used for matching."""
+        """Pixels of one character box, as used for matching.
+
+        Args:
+            image (numpy.ndarray): full-height interlaced frame.
+            field (str): 'upper' or 'lower'.
+            index (int): box number.
+
+        Returns:
+            numpy.ndarray: the box image.
+        """
         fld = image[0::2, :] if field == 'upper' else image[1::2, :]
         return ocr.timestamp_box_image(fld, self.boxes(field)[index],
                                        kiwi=self.profile.kiwi, slant=self.profile.slant)
 
     def train(self, image: np.ndarray, field: str, box_index: int, digit: int):
         """Use the character in this box as the template for `digit`.
-        Pick a frame >= 1: frame 0 is often damaged during recording."""
+
+        Pick a frame >= 1: frame 0 is often damaged during recording.
+
+        Args:
+            image (numpy.ndarray): full-height interlaced frame.
+            field (str): 'upper' or 'lower'.
+            box_index (int): the box showing the digit.
+            digit (int): the digit 0-9 it shows.
+        """
         self.digits[digit] = self.box_image(image, field, box_index)
 
     def confusion_matrix(self) -> np.ndarray:
-        """10x10 template-vs-template scores. Off-diagonal values near 1 mean two
-        templates are too alike to tell apart."""
+        """Template-vs-template scores; off-diagonal values near 1 mean two templates are too alike.
+
+        Returns:
+            numpy.ndarray: 10 x 10 scores.
+
+        Raises:
+            ValueError: digits missing.
+        """
         if not self.ready:
             raise ValueError(f'missing digits {self.missing_digits()}')
         return np.array([ocr.cv2_score(self.digits[i].copy(), self.digits)[2] for i in range(10)])
@@ -189,8 +243,20 @@ class VtiReader:
         return FieldReading(ts, t, raw, scores, cum), left_used
 
     def read(self, image: np.ndarray) -> VtiReading:
-        """OCR both fields of one interlaced frame (full-height image, before any
-        correction that changes pixel values)."""
+        """OCR both fields of one interlaced frame.
+
+        Use the full-height image before any correction that changes pixel values. The field order is
+        decided once, from the first frame where both fields read.
+
+        Args:
+            image (numpy.ndarray): the frame.
+
+        Returns:
+            VtiReading: both fields' readings and the field order (None until known).
+
+        Raises:
+            RuntimeError: digit templates missing.
+        """
         if not self.ready:
             raise RuntimeError(f'VTI digit templates missing: {self.missing_digits()}')
         upper_f, lower_f = image[0::2, :], image[1::2, :]
@@ -237,7 +303,11 @@ class VtiReader:
     # ------------------------------------------------------------ persistence (PyMovie format)
 
     def save(self, folder: str):
-        """Write formatter.txt, custom-boxes-*.p and custom-digits.p like PyMovie."""
+        """Write formatter.txt, custom-boxes-*.p and custom-digits.p like PyMovie.
+
+        Args:
+            folder (str): the folder (created).
+        """
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, 'formatter.txt'), 'w') as f:
             f.write(self.profile.code)
@@ -252,10 +322,24 @@ class VtiReader:
     @classmethod
     def from_pymovie_folder(cls, folder: str, width: int = 720,
                             fallback_dir: Optional[str] = None) -> VtiReader:
-        """Load a profile saved by PyMovie (its AVI-WCS folder, else ``fallback_dir``,
-        which PyMovie keeps as a copy in the user's home folder).
+        """Load a profile saved by PyMovie.
 
-        Only load pickle files you created yourself: unpickling runs code."""
+        Its AVI-WCS folder, else ``fallback_dir`` (PyMovie keeps a copy in the user's home folder). Only
+        load pickle files you created yourself: unpickling runs code.
+
+        Args:
+            folder (str): PyMovie's folder for the video.
+            width (int): frame width, px.
+            fallback_dir (str | None): second place to look for each file.
+
+        Returns:
+            VtiReader: the reader with PyMovie's boxes and digits.
+
+        Raises:
+            FileNotFoundError: no formatter.txt.
+            ValueError: SharpCap 8-bit AVI (use open_movie(path, sharpcap_timestamps=True)) or an unknown
+                formatter code.
+        """
         def find(name):
             for d in (folder, fallback_dir):
                 if d and os.path.exists(os.path.join(d, name)):
