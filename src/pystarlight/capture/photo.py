@@ -17,8 +17,15 @@ WCS_PREFIXES = ("WCSAXES", "CTYPE", "CUNIT", "CRVAL", "CRPIX", "CDELT", "CD1_", 
 
 
 def wcs_cards(wcs_path, shift):
-    """The solution's WCS cards with CRPIX moved by shift (dx, dy): where the stack's pixels lie
-    on the photo (region offsets and tracked drift). [] when the file or astropy is missing."""
+    """The solution's WCS cards with CRPIX moved: where the stack's pixels lie on the photo.
+
+    Args:
+        wcs_path (str): FITS file with the solution in its header.
+        shift (tuple[float, float]): (dx, dy), px: region offsets and tracked drift.
+
+    Returns:
+        list[tuple]: (key, value, ''); [] when the file or astropy is missing.
+    """
     try:
         from astropy.io import fits
         hdr = fits.getheader(wcs_path)
@@ -38,7 +45,16 @@ def wcs_cards(wcs_path, shift):
 
 
 def sky_of(cards, x, y):
-    """(ra, dec) deg of pixel (x, y) (0-based) by these WCS cards; None without astropy / WCS."""
+    """The sky position of a pixel by these WCS cards.
+
+    Args:
+        cards (list[tuple]): from wcs_cards().
+        x (float): column, px (0-based).
+        y (float): row, px (0-based).
+
+    Returns:
+        tuple[float, float] | None: (ra, dec), deg; None without astropy / WCS.
+    """
     if not cards:
         return None
     try:
@@ -54,6 +70,15 @@ def sky_of(cards, x, y):
 
 
 def hms_dms(ra, dec):
+    """A position as the FITS keys OBJCTRA / OBJCTDEC have it.
+
+    Args:
+        ra (float): right ascension, deg.
+        dec (float): declination, deg.
+
+    Returns:
+        tuple[str, str]: ('HH MM SS.ss', '+DD MM SS.s').
+    """
     h = ra / 15.0
     hh, mm = int(h), int((h % 1) * 60)
     ss = ((h * 60) % 1) * 60
@@ -65,10 +90,22 @@ def hms_dms(ra, dec):
 
 
 def header(info, exp_ns, exposure_s, wcs=(), stars=(), target=None, software=""):
-    """FITS cards of a photo. info: the camera's header values (as for a stack: instrument,
-    depth, gain_db, roi_x, roi_y, pixel_um, focal_mm, latitude, longitude, altitude); exp_ns: UTC
-    exposure start; wcs: wcs_cards(); stars: [(name, ra, dec, x, y)] on the photo; target: (name,
-    ra, dec) or None."""
+    """FITS cards of a photo.
+
+    Args:
+        info (dict): the camera's header values (as for a stack: instrument, depth in bits, gain_db in dB,
+            roi_x, roi_y, width, height in px, pixel_um in um, focal_mm in mm, latitude, longitude in deg
+            (east positive), altitude in m).
+        exp_ns (int): exposure start, UTC ns.
+        exposure_s (float): exposure, s.
+        wcs (Iterable[tuple]): cards from wcs_cards().
+        stars (Sequence[tuple]): (name, ra, dec, x, y) on the photo, J2000 deg and px; at most 99 used.
+        target (tuple | None): (name, ra, dec), J2000 deg (ra None: only the name); None: no target.
+        software (str): version put into CREATOR.
+
+    Returns:
+        list[tuple]: (key, value[, comment]).
+    """
     cards = [("IMAGETYP", "Light"), ("DATE-OBS", iso_utc(exp_ns), "UTC, exposure start"),
              ("TIMESYS", "UTC"), ("EXPTIME", round(float(exposure_s), 6), "s"),
              ("INSTRUME", info.get("instrument", "")), ("BITDEPTH", int(info.get("depth", 0))),
@@ -101,7 +138,18 @@ def header(info, exp_ns, exposure_s, wcs=(), stars=(), target=None, software="")
 
 
 def save(out_dir, name, image, cards, exp_ns):
-    """<name>_<UTC>Z_photo.fits in out_dir; returns the path."""
+    """Write a photo as <name>_<UTC>Z_photo.fits.
+
+    Args:
+        out_dir (str): folder, made when missing.
+        name (str): start of the file name.
+        image (numpy.ndarray): the image, written as float32.
+        cards (Iterable[tuple]): FITS cards from header().
+        exp_ns (int): exposure start, UTC ns (for the file name).
+
+    Returns:
+        str: the path.
+    """
     os.makedirs(out_dir, exist_ok=True)
     stamp = datetime.fromtimestamp(exp_ns / 1e9, timezone.utc).strftime("%Y%m%dT%H%M%S")
     path = os.path.join(out_dir, f"{name}_{stamp}Z_photo.fits")

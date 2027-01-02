@@ -611,6 +611,11 @@ class Viewer(FieldViewer):
                 f"{dfit.chi2 / max(dfit.dof, 1):.2f})")
 
     def event_path(self) -> Path:
+        """The movie's event record, <movie>.event.json.
+
+        Returns:
+            Path: the file (it need not exist).
+        """
         return self.path.with_name(self.path.stem + '.event.json')
 
     def write_event(self, lc, target, refs, checks, steps) -> dict:
@@ -776,7 +781,15 @@ class Viewer(FieldViewer):
 
     def write_json_report(self, rec: dict, lc, target, refs, checks):
         """[output] json_report: <movie>.report.json (Tangra's JSON report, json_report.build) and
-        <movie>.analysis-log.txt (this analysis' log), rewritten with every event.json."""
+        <movie>.analysis-log.txt (this analysis' log), rewritten with every event.json.
+
+        Args:
+            rec (dict): the event record.
+            lc (LightCurves): the run.
+            target (str): target aperture.
+            refs (list of str): references used.
+            checks (list of str): check stars used.
+        """
         if not (self.cfg.get('output', {}) or {}).get('json_report', True):
             return
         from . import json_report as jr
@@ -832,7 +845,11 @@ class Viewer(FieldViewer):
 
     def write_iotaes(self, rec: dict):
         """[output] iotaes_report: <movie>.report.txt, the IOTA-ES report form drafted from the event
-        record and the config's [observer] (iotaes.report_text); rewritten with every event.json."""
+        record and the config's [observer] (iotaes.report_text); rewritten with every event.json.
+
+        Args:
+            rec (dict): the event record.
+        """
         oc = self.cfg.get('output', {}) or {}
         if not oc.get('iotaes_report', True):
             return
@@ -1023,6 +1040,19 @@ class Viewer(FieldViewer):
 
 
 def main(argv=None):
+    """Command line of `pystarlight analyze`: open the viewer on a movie, or run it without a window
+    (--batch).
+
+    Args:
+        argv (list[str] | None): arguments without the program name (None: sys.argv).
+
+    Returns:
+        int | None: exit code: 1 when no window can open or no movie was chosen, with --batch that of
+            `run_batch`; None after the window was closed.
+
+    Raises:
+        SystemExit: wrong arguments, or --help.
+    """
     import argparse
     p = argparse.ArgumentParser(prog='pystarlight analyze', description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)

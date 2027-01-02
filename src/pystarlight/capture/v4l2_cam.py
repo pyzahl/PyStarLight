@@ -122,11 +122,29 @@ CAPTURE = vm.V4L2_BUF_TYPE_VIDEO_CAPTURE
 
 
 def fourcc_name(code):
+    """Name of a V4L2 pixel format code.
+
+    Args:
+        code (int): the 32-bit fourcc.
+
+    Returns:
+        str: e.g. 'YUYV' (trailing blanks removed).
+    """
     return struct.pack("<I", code).decode("latin-1").strip()
 
 
 def query(fd):
-    """(driver, card, bus_info, device_caps) of an open video device."""
+    """(driver, card, bus_info, device_caps) of an open video device.
+
+    Args:
+        fd (int): file descriptor of the open device.
+
+    Returns:
+        tuple[str, str, str, int]: driver name, card name, bus and capability flags (V4L2_CAP_*).
+
+    Raises:
+        OSError: not a V4L2 device.
+    """
     cap = _Capability()
     fcntl.ioctl(fd, VIDIOC_QUERYCAP, cap)
     caps = cap.device_caps or cap.capabilities
@@ -135,7 +153,14 @@ def query(fd):
 
 
 def formats(fd):
-    """The device's pixel formats (fourcc names), in its order."""
+    """The device's pixel formats (fourcc names), in its order.
+
+    Args:
+        fd (int): file descriptor of the open device.
+
+    Returns:
+        list[str]: the names, including formats not supported here.
+    """
     out, i = [], 0
     while True:
         d = _FmtDesc(index=i, type=CAPTURE)
@@ -148,7 +173,15 @@ def formats(fd):
 
 
 def frame_sizes(fd, name):
-    """Discrete frame sizes of a pixel format ([] when it is stepwise / continuous)."""
+    """Discrete frame sizes of a pixel format ([] when it is stepwise / continuous).
+
+    Args:
+        fd (int): file descriptor of the open device.
+        name (str): pixel format (fourcc name).
+
+    Returns:
+        list[tuple[int, int]]: (width, height) in pixels.
+    """
     out, i = [], 0
     while True:
         s = _FrmSize(index=i, pixel_format=vm._fourcc(name))
@@ -163,7 +196,12 @@ def frame_sizes(fd, name):
 
 
 def find_cameras():
-    """Video capture devices that are not a VEYE / libcamera pipeline node or a codec."""
+    """Video capture devices that are not a VEYE / libcamera pipeline node or a codec.
+
+    Returns:
+        list[dict]: id, vendor (driver), model (card), serial (bus), backend 'v4l2' and device path of
+            each.
+    """
     cams = []
     for dev in sorted(glob.glob("/dev/video*"), key=lambda p: int("0" + p[len("/dev/video"):])):
         try:
@@ -193,16 +231,42 @@ class Buffer(vm.Buffer):
     """A dequeued buffer; get_data() gives the region's luminance (uint8 or uint16)."""
 
     def __init__(self, stream, index, status, frame_id, timestamp_ns, bytesused, mono_ns=None):
+        """Describe a dequeued buffer.
+
+        Args:
+            stream (Stream): the stream it belongs to.
+            index (int): the V4L2 buffer index.
+            status (str): SUCCESS for a complete frame, else 'error'.
+            frame_id (int): frame number, from the driver's sequence.
+            timestamp_ns (int): the driver's time stamp, UTC in ns (Pi clock).
+            bytesused (int): bytes of image data (MJPG: the compressed size).
+            mono_ns (int | None): the time stamp on CLOCK_MONOTONIC, in ns.
+        """
         super().__init__(stream, index, status, frame_id, timestamp_ns, mono_ns)
         self.bytesused = bytesused
 
     def get_image_width(self):
+        """Width of the region.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.region[2]
 
     def get_image_height(self):
+        """Height of the region.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.region[3]
 
     def get_data(self):
+        """Copy of the region's luminance; an MJPG frame that can't be decoded gives zeros.
+
+        Returns:
+            np.ndarray: image (h, w), uint16 for Y16, else uint8.
+        """
         s = self.stream
         x, y, w, h = s.region
         m = s.maps[self.index]
@@ -229,6 +293,21 @@ class Stream(vm.Stream):
     """mmap streaming of the full frame; buffers hand out the region (cut in software)."""
 
     def __init__(self, device, width, height, fourcc, n_buffers, region, fps=None):
+        """Open the device and set up its buffers.
+
+        Args:
+            device (str): device path, e.g. '/dev/video0'.
+            width (int): frame width to ask for, pixels.
+            height (int): frame height to ask for, pixels.
+            fourcc (str): pixel format, one of SUPPORTED.
+            n_buffers (int): buffers to ask the driver for.
+            region (tuple[int, int, int, int]): (x, y, w, h) that the buffers hand out, pixels.
+            fps (float | None): frame rate in frames/s; None: the device's.
+
+        Raises:
+            OSError: the device can't be opened (EBUSY: in use) or refuses a setting.
+            RuntimeError: the driver gives another pixel format.
+        """
         bits = 16 if fourcc in ("Y16", "YUYV", "UYVY") else 8
         super().__init__(device, width, height, fourcc, bits, n_buffers)
         self.fourcc = fourcc
@@ -239,6 +318,15 @@ class Stream(vm.Stream):
             set_fps(self.fd, fps)       # S_FMT can reset the frame interval (uvcvideo)
 
     def timeout_pop_buffer(self, timeout_us):
+        """The next frame, waiting for one if necessary; notes in ts_soe which end of the frame is
+        stamped.
+
+        Args:
+            timeout_us (int): longest wait in us.
+
+        Returns:
+            Buffer | None: the frame, also a damaged one (status 'error'); None when none came in time.
+        """
         if not self.streaming:
             time.sleep(timeout_us / 1e6)
             return None
@@ -280,6 +368,17 @@ class Stream(vm.Stream):
 
 
 def get_fps(fd):
+    """The device's frame rate.
+
+    Args:
+        fd (int): file descriptor of the open device.
+
+    Returns:
+        float | None: frames/s; None when the device doesn't say.
+
+    Raises:
+        OSError: the device has no such setting.
+    """
     p = _StreamParm(type=CAPTURE)
     fcntl.ioctl(fd, VIDIOC_G_PARM, p)
     c = p.parm.capture
@@ -287,6 +386,15 @@ def get_fps(fd):
 
 
 def set_fps(fd, fps):
+    """Ask the device for a frame rate (it may take the nearest it has).
+
+    Args:
+        fd (int): file descriptor of the open device.
+        fps (float): frames/s.
+
+    Raises:
+        OSError: the device refuses it.
+    """
     f = Fraction(1 / fps).limit_denominator(100_000)
     p = _StreamParm(type=CAPTURE)
     p.parm.capture.numerator, p.parm.capture.denominator = f.numerator, f.denominator
@@ -302,6 +410,16 @@ class Camera:
     can_trigger = False
 
     def __init__(self, info):
+        """Open the device, apply the options and read its formats and controls.
+
+        Args:
+            info (dict): its entry from find_cameras(), optionally with std, input and size (module
+                docstring).
+
+        Raises:
+            OSError: the device can't be opened or refuses the standard or input.
+            ValueError: std is neither a known name nor a number.
+        """
         self.info = info
         self.device = info["device"]
         self.fd = os.open(self.device, os.O_RDWR | os.O_NONBLOCK)     # controls; the stream has its own
@@ -358,80 +476,201 @@ class Camera:
 
     # ---- identity ----
     def get_model_name(self):
+        """The device's card name.
+
+        Returns:
+            str: e.g. 'USB Video: USB Video'.
+        """
         return self.card
 
     def get_vendor_name(self):
+        """The name of the device's driver.
+
+        Returns:
+            str: e.g. 'uvcvideo'.
+        """
         return self.driver
 
     def is_uv_device(self):
+        """Whether this is an Aravis USB3 Vision device (with its USB settings).
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def describe_input(self):
-        """'PAL, input 1' or '' (for the recording's comment)."""
+        """'PAL, input 1' or '' (for the recording's comment).
+
+        Returns:
+            str: the description.
+        """
         parts = [self.std or "", f"input {self.info['input']}" if self.info.get("input") is not None else ""]
         return ", ".join(p for p in parts if p)
 
     # ---- format and region ----
     def get_pixel_format_as_string(self):
+        """The pixel format in use (for the next stream, when just set).
+
+        Returns:
+            str: format name.
+        """
         return self.pixel_format
 
     def dup_available_pixel_formats_as_strings(self):
+        """The device's pixel formats that are supported here.
+
+        Returns:
+            list[str]: fourcc names, in order of preference.
+        """
         return list(self.formats)
 
     def set_pixel_format_from_string(self, name):
+        """Choose the pixel format, before the stream is made; the frame size is changed to the format's
+        largest when it doesn't offer the current one.
+
+        Args:
+            name (str): one of the offered formats.
+
+        Raises:
+            ValueError: not offered.
+        """
         if name not in self.formats:
             raise ValueError(f"{self.device}: no pixel format {name} (has {', '.join(self.formats)})")
         self.pixel_format = name
         self._fit_size()
 
     def get_sensor_size(self):
+        """Size of the device's full frame.
+
+        Returns:
+            tuple[int, int]: (width, height) in pixels.
+        """
         return self.size
 
     def is_binning_available(self):
+        """Whether the camera offers binning here.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_region(self, x, y, w, h):
+        """Set the region cut out of the full frame, for the next stream; clipped and moved to fit.
+
+        Args:
+            x (int): left column in pixels.
+            y (int): top row in pixels.
+            w (int): width in pixels (at least 8).
+            h (int): height in pixels (at least 8).
+        """
         fw, fh = self.size
         w, h = max(8, min(int(w), fw)), max(8, min(int(h), fh))
         x, y = min(max(0, int(x)), fw - w), min(max(0, int(y)), fh - h)
         self.region = (x, y, w, h)
 
     def get_region(self):
+        """The region in use.
+
+        Returns:
+            tuple[int, int, int, int]: (x, y, w, h) in pixels.
+        """
         return self.region
 
     # ---- exposure, gain, frame rate (the device's controls, where it has them) ----
     def is_exposure_auto_available(self):
+        """Whether the device has an auto-exposure control.
+
+        Returns:
+            bool: True when it has.
+        """
         return CID_EXPOSURE_AUTO in self.ctrls
 
     def set_exposure_time_auto(self, mode):
+        """Switch the auto exposure, where the device has it.
+
+        Args:
+            mode (int): 0: off (manual), else on (aperture priority).
+
+        Raises:
+            OSError: the device refuses it.
+        """
         if CID_EXPOSURE_AUTO in self.ctrls:
             self._set(CID_EXPOSURE_AUTO, 1 if int(mode) == 0 else 3)
 
     def is_gain_auto_available(self):
+        """Whether the app can switch an auto gain.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_gain_auto(self, mode):
+        """Ignored: no auto gain is offered.
+
+        Args:
+            mode (int): auto mode (0: off).
+        """
         pass
 
     def set_manual(self):
+        """Turn the auto exposure off, where the device has it.
+
+        Raises:
+            OSError: the device refuses it.
+        """
         self.set_exposure_time_auto(0)
 
     def frame_period_ns(self):
+        """The current frame period.
+
+        Returns:
+            float | None: ns; None when the device doesn't say.
+        """
         fps = self.fps or get_fps(self.fd)
         return 1e9 / fps if fps else None
 
     def set_frame_rate(self, fps):
+        """Ask the device for a frame rate; the one it took is kept in fps.
+
+        Args:
+            fps (float): frames/s.
+
+        Raises:
+            OSError: the device refuses it.
+        """
         set_fps(self.fd, fps)
         self.fps = get_fps(self.fd) or fps
 
     def set_frame_rate_enable(self, enable):
+        """Ignored: there is no frame-rate limit to switch.
+
+        Args:
+            enable (bool): limit on or off.
+        """
         pass
 
     def set_boolean(self, feature, value):
+        """Set a boolean feature by its GenICam name; only the frame-rate limit is known, and ignored.
+
+        Args:
+            feature (str): 'AcquisitionFrameRateEnable'.
+            value (bool): the value.
+
+        Raises:
+            ValueError: another feature.
+        """
         if feature != "AcquisitionFrameRateEnable":
             raise ValueError(f"unknown feature {feature}")
 
     def get_exposure_time_bounds(self):
+        """Range of the exposure time; without an exposure control, one frame period (40 ms if unknown).
+
+        Returns:
+            tuple[float, float]: (shortest, longest) in us.
+        """
         if self.exposure_fixed:         # e.g. an analog grabber: one frame (field pair) period
             us = (self.frame_period_ns() or 40e6) / 1000
             return us, us * 1.001       # a range, so a slider still works (disabled in the GUI)
@@ -439,48 +678,129 @@ class Camera:
         return max(q.minimum, 1) * 100.0, q.maximum * 100.0
 
     def get_exposure_time(self):
+        """The exposure time; without an exposure control, one frame period (40 ms if unknown).
+
+        Returns:
+            float: us.
+        """
         if self.exposure_fixed:
             return (self.frame_period_ns() or 40e6) / 1000
         return self._get(CID_EXPOSURE_ABSOLUTE) * 100.0
 
     def set_exposure_time(self, us):
+        """Set the exposure time (steps of 100 us); ignored without an exposure control.
+
+        Args:
+            us (float): exposure in us, clipped to the device's range.
+
+        Raises:
+            OSError: the device refuses it.
+        """
         if not self.exposure_fixed:
             self._set(CID_EXPOSURE_ABSOLUTE, us / 100.0)
 
     def get_gain_bounds(self):
+        """Range of the gain.
+
+        Returns:
+            tuple[float, float]: (lowest, highest) in device units, not dB; (0, 0.001) without a gain
+                control.
+        """
         if self.gain_fixed:
             return 0.0, 0.001
         q = self.ctrls[CID_GAIN]
         return float(q.minimum), float(q.maximum)    # device units, not dB
 
     def get_gain(self):
+        """The gain the device has now.
+
+        Returns:
+            float: device units, not dB; 0 without a gain control.
+        """
         return 0.0 if self.gain_fixed else float(self._get(CID_GAIN))
 
     def set_gain(self, value):
+        """Set the gain; ignored without a gain control.
+
+        Args:
+            value (float): gain in device units, clipped to the device's range.
+
+        Raises:
+            OSError: the device refuses it.
+        """
         if not self.gain_fixed:
             self._set(CID_GAIN, value)
 
     # ---- no trigger input ----
     def set_trigger(self, source):
+        """Refused: free run only.
+
+        Args:
+            source (str): trigger source, 'Line0' or 'Software'.
+
+        Raises:
+            RuntimeError: always.
+        """
         raise RuntimeError(f"{self.card}: a video device has no trigger input")
 
     def clear_triggers(self):
+        """Nothing to clear: the camera always runs free."""
         pass
 
     def software_trigger(self):
+        """Refused: no software trigger.
+
+        Raises:
+            RuntimeError: always.
+        """
         raise RuntimeError(f"{self.card}: no software trigger")
 
     def get_trigger_count(self):
+        """Trigger counters, as the VEYE backend has them.
+
+        Returns:
+            tuple[int, int]: (received, lost), always (0, 0).
+        """
         return 0, 0
 
     def set_string(self, feature, value):
+        """No text feature is offered.
+
+        Args:
+            feature (str): GenICam feature name.
+            value (str): the value.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError(f"unknown feature {feature}")
 
     def set_float(self, feature, value):
+        """No float feature is offered.
+
+        Args:
+            feature (str): GenICam feature name.
+            value (float): the value.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError(f"unknown feature {feature}")
 
     # ---- streaming ----
     def create_stream(self, n_buffers):
+        """Make a stream with the current size, format, region and frame rate.
+
+        Args:
+            n_buffers (int): buffers to ask the driver for.
+
+        Returns:
+            Stream: the stream, not yet started.
+
+        Raises:
+            RuntimeError: another program uses the device, or it refuses the pixel format.
+            OSError: the device refuses a setting.
+        """
         w, h = self.size
         try:
             self.stream = Stream(self.device, w, h, self.pixel_format, n_buffers, self.region, self.fps)
@@ -496,13 +816,25 @@ class Camera:
         return self.stream
 
     def close_stream(self, stream):
+        """Stop and release a stream before a new one is made.
+
+        Args:
+            stream (Stream): the stream, from create_stream().
+        """
         stream.close()
 
     def get_payload(self):
+        """Size of one frame of the current stream.
+
+        Returns:
+            int: bytes.
+        """
         return self.stream.payload
 
     def start_acquisition(self):
+        """Start the current stream."""
         self.stream.start()
 
     def stop_acquisition(self):
+        """Stop the current stream; it can be started again."""
         self.stream.stop()

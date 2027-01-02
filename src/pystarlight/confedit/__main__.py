@@ -12,6 +12,17 @@ import sys
 
 
 def main(argv=None) -> int:
+    """Command line of the editor (module doc): open one settings file.
+
+    Args:
+        argv (list[str] | None): arguments without the program name (None: sys.argv).
+
+    Returns:
+        int: exit code, 1 when the file cannot be read.
+
+    Raises:
+        SystemExit: wrong arguments, or --help.
+    """
     ap = argparse.ArgumentParser(prog='python -m pystarlight.confedit',
                                  description='Form editor for TOML and Python settings files.')
     ap.add_argument('file')

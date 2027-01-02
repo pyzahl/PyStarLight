@@ -31,7 +31,14 @@ RTC_SET_TIME = (1 << 30) | (ctypes.sizeof(_RtcTime) << 16) | (ord("p") << 8) | 0
 
 def set_rtc(ns):
     """The RTC (UTC, whole seconds) from the system clock; it keeps the time over a power-off
-    only with a battery on the Pi 5's J5. Not fatal when there is none."""
+    only with a battery on the Pi 5's J5. Not fatal when there is none.
+
+    Args:
+        ns (int): the time, UTC in ns since 1970.
+
+    Returns:
+        bool: True when the RTC was set.
+    """
     t = time.gmtime(ns // 10**9)
     rtc = _RtcTime(t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon - 1, t.tm_year - 1900,
                    0, 0, 0)
@@ -45,6 +52,17 @@ def set_rtc(ns):
 
 
 def main(argv):
+    """Command line: step the system clock by the offset, then set the RTC.
+
+    Args:
+        argv (list[str]): program name and OFFSET_NS (ns, to add).
+
+    Returns:
+        int: exit code: 0 done, 2 bad or refused offset.
+
+    Raises:
+        PermissionError: not run as root.
+    """
     try:
         offset = int(argv[1])
     except (IndexError, ValueError):

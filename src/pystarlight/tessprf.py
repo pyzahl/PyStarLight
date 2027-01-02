@@ -48,6 +48,18 @@ class TessPrf:
     """The PRF at one CCD position (camera, ccd, FFI column / row), as a smooth function."""
 
     def __init__(self, camera: int, ccd: int, column: float, row: float, sector: int = 72):
+        """Load the four nearest grid images (from the cache, else MAST) and mix them for the position.
+
+        Args:
+            camera (int): TESS camera, 1-4.
+            ccd (int): CCD of the camera, 1-4.
+            column (float): FFI column in pixels (the 44 collateral columns counted).
+            row (float): FFI row in pixels.
+            sector (int): TESS sector: the models for sectors 1-3 or from 4.
+
+        Raises:
+            OSError: a model is not cached and MAST cannot be reached.
+        """
         from astropy.io import fits
         from scipy.interpolate import RectBivariateSpline
         folder = f"{'start_s0001' if sector < 4 else 'start_s0004'}/cam{camera}_ccd{ccd}"
@@ -83,7 +95,20 @@ class TessPrf:
 
     @classmethod
     def for_cube(cls, cube, x: float = None, y: float = None) -> "TessPrf":
-        """The PRF at pixel (x, y) of a TESScut / TPF cube (default: its centre)."""
+        """The PRF at pixel (x, y) of a TESScut / TPF cube (default: its centre).
+
+        Args:
+            cube (tesscut.Cube): the series; its header gives camera, CCD and sector, `physical` the CCD
+                position.
+            x (float | None): column in the cube's pixels, 0-based.
+            y (float | None): row in the cube's pixels, 0-based.
+
+        Returns:
+            TessPrf: the PRF there.
+
+        Raises:
+            OSError: a model is not cached and MAST cannot be reached.
+        """
         h = cube.header
         ph = getattr(cube, "physical", None) or {}
         col0, row0 = ph.get("column", 0), ph.get("row", 0)
@@ -95,7 +120,18 @@ class TessPrf:
 
     def stamps(self, xc, yc, x0: int, y0: int, n: int) -> np.ndarray:
         """(m, n, n) unit-flux images of point sources at (xc, yc) (0-based pixel centres) on the
-        stamp whose first pixel is (x0, y0)."""
+        stamp whose first pixel is (x0, y0).
+
+        Args:
+            xc (float | array): the m sources' columns in pixels.
+            yc (float | array): the m sources' rows in pixels.
+            x0 (int): column of the stamp's first pixel.
+            y0 (int): row of the stamp's first pixel.
+            n (int): edge length of the stamp in pixels.
+
+        Returns:
+            numpy.ndarray: (m, n, n) shares of each source's light; 0 beyond 6.5 px from it.
+        """
         xc, yc = np.atleast_1d(xc).astype(float), np.atleast_1d(yc).astype(float)
         dx = (x0 + np.arange(n))[None, None, :] - xc[:, None, None]
         dy = (y0 + np.arange(n))[None, :, None] - yc[:, None, None]

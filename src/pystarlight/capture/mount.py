@@ -26,7 +26,14 @@ J2000_JD = 2451545.0
 
 
 def julian_day(when=None):
-    """JD of a UTC datetime (now if None)."""
+    """Julian date of a UTC time.
+
+    Args:
+        when (datetime.datetime | None): the time, UTC if it has no zone (None: now).
+
+    Returns:
+        float: JD (UTC).
+    """
     when = when or datetime.now(timezone.utc)
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
@@ -57,15 +64,43 @@ def _rotate(m, ra_deg, dec_deg, inverse=False):
 
 
 def j2000_to_jnow(ra_deg, dec_deg, jd=None):
+    """Precess a J2000 position to the equator and equinox of date (IAU 1976).
+
+    Args:
+        ra_deg (float): right ascension, J2000 deg.
+        dec_deg (float): declination, J2000 deg.
+        jd (float | None): UTC Julian date of the equinox (None: now).
+
+    Returns:
+        tuple[float, float]: (ra, dec) of date, deg.
+    """
     return _rotate(_matrix(jd or julian_day()), ra_deg, dec_deg)
 
 
 def jnow_to_j2000(ra_deg, dec_deg, jd=None):
+    """Precess a position of date back to J2000 (IAU 1976).
+
+    Args:
+        ra_deg (float): right ascension of date, deg.
+        dec_deg (float): declination of date, deg.
+        jd (float | None): UTC Julian date of the equinox (None: now).
+
+    Returns:
+        tuple[float, float]: (ra, dec), J2000 deg.
+    """
     return _rotate(_matrix(jd or julian_day()), ra_deg, dec_deg, inverse=True)
 
 
 def sidereal_deg(jd, lon_east_deg):
-    """Local mean sidereal time (deg) at a UTC JD (IAU 1982 GMST, Meeus 12.4)."""
+    """Local mean sidereal time (IAU 1982 GMST, Meeus 12.4).
+
+    Args:
+        jd (float): UTC Julian date.
+        lon_east_deg (float): longitude, deg, east positive.
+
+    Returns:
+        float: sidereal time, deg (0 .. 360).
+    """
     t = (jd - J2000_JD) / 36525.0
     gmst = (280.46061837 + 360.98564736629 * (jd - J2000_JD) + 0.000387933 * t * t
             - t ** 3 / 38710000.0)
@@ -76,6 +111,16 @@ class Mount:
     """The mount device of an INDI client (the first with the TELESCOPE interface)."""
 
     def __init__(self, client, device=None, timeout=10.0):
+        """The mount, not yet connected.
+
+        Args:
+            client (indi.Client): connected INDI client.
+            device (str | None): the mount's device name (None: the first with the TELESCOPE interface).
+            timeout (float): wait for such a device, s.
+
+        Raises:
+            RuntimeError: no mount among the INDI devices.
+        """
         self.client = client
         self.device = device or client.find_device(TELESCOPE, timeout)
         if self.device is None:
@@ -84,11 +129,18 @@ class Mount:
 
     # ---- connection, site, time ----
     def set_link(self, mode="", port="", timeout=5.0):
-        """How the driver reaches the mount, before connecting: mode 'usb' (serial) / 'wifi' (TCP) /
-        '' (the driver's default; the AM5 driver's is Wi-Fi). port: usb: a serial device, or '' for
-        the listed system port named ZWO, else the only one listed (the driver's auto search stays
-        on); wifi: 'host' or 'host:port' of the mount ('': the driver's, the AM5's own hotspot
-        192.168.4.1:4030). Returns the port or address used, if known."""
+        """How the driver reaches the mount, before connecting.
+
+        Args:
+            mode (str): 'usb' (serial), 'wifi' (TCP) or '' (the driver's default; the AM5 driver's is Wi-Fi).
+            port (str): usb: a serial device, or '' for the listed system port named ZWO, else the only one
+                listed (the driver's auto search stays on); wifi: 'host' or 'host:port' of the mount ('': the
+                driver's, the AM5's own hotspot 192.168.4.1:4030).
+            timeout (float): wait for the driver's properties, s each.
+
+        Returns:
+            str | None: the port or address used, if known.
+        """
         c, dev = self.client, self.device
         if mode and c.wait_property(dev, "CONNECTION_MODE", timeout):
             want = "CONNECTION_SERIAL" if mode == "usb" else "CONNECTION_TCP"
@@ -118,18 +170,40 @@ class Mount:
         return (c.text(dev, "DEVICE_PORT") or {}).get("PORT")
 
     def connect(self, timeout=20.0):
+        """Connect the driver to the mount and wait for its coordinates.
+
+        Args:
+            timeout (float): wait for the connection and for the coordinates, s each.
+
+        Returns:
+            Mount: itself.
+
+        Raises:
+            RuntimeError: the driver did not connect.
+        """
         if not self.client.connect_device(self.device, timeout):
             raise RuntimeError(f"{self.device}: could not connect")
         self.client.wait_property(self.device, "EQUATORIAL_EOD_COORD", timeout)
         return self
 
     def set_site(self, lat, lon, elev_m=0.0):
-        """lon east positive (INDI wants 0 .. 360 east)."""
+        """Give the mount the site, where the driver takes it.
+
+        Args:
+            lat (float): latitude, deg, north positive.
+            lon (float): longitude, deg, east positive (INDI wants 0 .. 360 east).
+            elev_m (float): elevation, m.
+        """
         if self.client.get(self.device, "GEOGRAPHIC_COORD") is not None:
             self.client.set_number(self.device, "GEOGRAPHIC_COORD",
                                    {"LAT": lat, "LONG": lon % 360.0, "ELEV": elev_m or 0.0})
 
     def set_time(self, when=None):
+        """Give the mount the UTC time (offset 0), where the driver takes it.
+
+        Args:
+            when (datetime.datetime | None): aware time (None: now).
+        """
         when = (when or datetime.now(timezone.utc)).astimezone(timezone.utc)
         if self.client.get(self.device, "TIME_UTC") is not None:
             self.client.set_text(self.device, "TIME_UTC",
@@ -140,7 +214,11 @@ class Mount:
         return self.client.get(self.device, "EQUATORIAL_COORD") is not None
 
     def position(self):
-        """(ra_deg, dec_deg) J2000 where the mount points, or None."""
+        """Where the mount points.
+
+        Returns:
+            tuple[float, float] | None: (ra, dec), J2000 deg; None when not known.
+        """
         if self._j2000_property():
             v = self.client.number(self.device, "EQUATORIAL_COORD")
             return (v["RA"] * 15.0, v["DEC"]) if v else None
@@ -148,14 +226,24 @@ class Mount:
         return jnow_to_j2000(v["RA"] * 15.0, v["DEC"]) if v else None
 
     def slewing(self):
+        """Whether a goto is under way (the coordinates' state is Busy).
+
+        Returns:
+            bool: True while slewing.
+        """
         name = "EQUATORIAL_COORD" if self._j2000_property() else "EQUATORIAL_EOD_COORD"
         return self.client.state(self.device, name) == "Busy"
 
     def tracking(self):
-        """True / False, or None when the driver can neither report nor switch tracking.
-        Without TELESCOPE_TRACK_STATE (indi_lx200generic) an LX200 "Alignment" switch stands in:
-        Land = not tracking, Polar / AltAz = tracking (the GM K150 maps :AL# / :AP# to RA tracking
-        off / on; the driver reads it from <ACK> on connect, a change on the hand box is not seen)."""
+        """Whether the mount tracks.
+
+        Without TELESCOPE_TRACK_STATE (indi_lx200generic) an LX200 "Alignment" switch stands in: Land = not
+        tracking, Polar / AltAz = tracking (the GM K150 maps :AL# / :AP# to RA tracking off / on; the driver
+        reads it from <ACK> on connect, a change on the hand box is not seen).
+
+        Returns:
+            bool | None: True / False; None when the driver can neither report nor switch tracking.
+        """
         sw = self.client.switch(self.device, "TELESCOPE_TRACK_STATE")
         if sw is not None:
             return bool(sw.get("TRACK_ON"))
@@ -165,10 +253,20 @@ class Mount:
         return None
 
     def parked(self):
+        """Whether the driver reports the mount as parked.
+
+        Returns:
+            bool: True when parked; False also when the driver has no park.
+        """
         return bool((self.client.switch(self.device, "TELESCOPE_PARK") or {}).get("PARK"))
 
     def status(self):
-        """Everything the GUI shows, in one dict."""
+        """Everything the GUI shows, in one dict.
+
+        Returns:
+            dict: device, connected, ra, dec (J2000 deg or None), slewing (also while homing), tracking
+            (None: not known), parked, can_home, message (the newest INDI message).
+        """
         pos = self.position()
         return {"device": self.device, "connected": bool(
                     (self.client.switch(self.device, "CONNECTION") or {}).get("CONNECT")),
@@ -186,7 +284,13 @@ class Mount:
             self.client.set_number(self.device, "EQUATORIAL_EOD_COORD", {"RA": ra / 15.0, "DEC": dec})
 
     def goto(self, ra_deg, dec_deg, track=True):
-        """Slew to a J2000 position; track=False switches tracking off once there (pre-point)."""
+        """Slew to a J2000 position; returns at once.
+
+        Args:
+            ra_deg (float): right ascension, J2000 deg.
+            dec_deg (float): declination, J2000 deg.
+            track (bool): False switches tracking off once there (pre-point).
+        """
         self.client.set_switch(self.device, "ON_COORD_SET", {"TRACK": True})
         self._send_coords(ra_deg, dec_deg)
         self._untrack = None
@@ -200,12 +304,24 @@ class Mount:
             self.set_tracking(False)
 
     def wait_slew(self, timeout=600.0):
-        """Block until a slew has ended (True) or timeout."""
+        """Block until a slew has ended.
+
+        Args:
+            timeout (float): at most this long, s.
+
+        Returns:
+            bool: True when it has ended; False at the timeout or when the connection is lost.
+        """
         time.sleep(0.5)
         return self.client.wait(lambda: not self.slewing(), timeout)
 
     def sync(self, ra_deg, dec_deg):
-        """Tell the mount it points at this J2000 position (from a plate solve)."""
+        """Tell the mount it points at this J2000 position (from a plate solve).
+
+        Args:
+            ra_deg (float): right ascension, J2000 deg.
+            dec_deg (float): declination, J2000 deg.
+        """
         for hook in SYNC_HOOKS:
             hook(ra_deg, dec_deg)
         self.client.set_switch(self.device, "ON_COORD_SET", {"SYNC": True})
@@ -218,8 +334,12 @@ class Mount:
            "W": ("TELESCOPE_MOTION_WE", "MOTION_WEST"), "E": ("TELESCOPE_MOTION_WE", "MOTION_EAST")}
 
     def rates(self):
-        """[(element, label)] of the driver's slew rates (AM5: 0.25x .. 1440x sidereal), and the
-        current element ([], None when the driver has none)."""
+        """The driver's slew rates (AM5: 0.25x .. 1440x sidereal).
+
+        Returns:
+            tuple[list[tuple[str, str]], str | None]: ([(element, label)], the current element); ([], None)
+            when the driver has none.
+        """
         prop = self.client.get(self.device, "TELESCOPE_SLEW_RATE")
         if prop is None:
             return [], None
@@ -227,10 +347,20 @@ class Mount:
                 next((k for k, on in prop.values.items() if on), None))
 
     def set_rate(self, element):
+        """Choose the slew rate of the manual motion.
+
+        Args:
+            element (str): one of the elements of rates().
+        """
         self.client.set_switch(self.device, "TELESCOPE_SLEW_RATE", {element: True})
 
     def jog(self, direction, on):
-        """Move N / S / W / E at the slew rate while on; on=False stops that axis."""
+        """Move at the slew rate while on.
+
+        Args:
+            direction (str): 'N', 'S', 'W' or 'E'.
+            on (bool): True starts the motion, False stops that axis.
+        """
         name, element = self.JOG[direction]
         prop = self.client.get(self.device, name)
         if prop is None:
@@ -238,6 +368,7 @@ class Mount:
         self.client.set_switch(self.device, name, {element: True} if on else {k: False for k in prop.values})
 
     def stop_jog(self):
+        """Stop the manual motion of both axes."""
         for name in ("TELESCOPE_MOTION_NS", "TELESCOPE_MOTION_WE"):
             prop = self.client.get(self.device, name)
             if prop is not None and any(prop.values.values()):
@@ -250,12 +381,21 @@ class Mount:
              "E": ("TELESCOPE_TIMED_GUIDE_WE", "TIMED_GUIDE_E", "TIMED_GUIDE_W")}
 
     def can_guide(self):
-        """The driver takes timed guide pulses (INDI's guider interface)."""
+        """Whether the driver takes timed guide pulses (INDI's guider interface).
+
+        Returns:
+            bool: True when it has them for both axes.
+        """
         return all(self.client.get(self.device, n) is not None
                    for n in ("TELESCOPE_TIMED_GUIDE_NS", "TELESCOPE_TIMED_GUIDE_WE"))
 
     def guide_rate(self):
-        """(west/east, north/south) guide rate in x sidereal, or None when the driver has none."""
+        """The guide rates, x sidereal.
+
+        Returns:
+            tuple[float | None, float | None] | None: (west / east, north / south); None when the driver has
+            none.
+        """
         v = self.client.number(self.device, "GUIDE_RATE")
         if not v:
             return None
@@ -264,11 +404,21 @@ class Mount:
         return v.get("GUIDE_RATE_WE"), v.get("GUIDE_RATE_NS")
 
     def pulse(self, direction, ms):
-        """Move at the guide rate for ms milliseconds, N / S / W / E (the mount times it)."""
+        """Move at the guide rate for a time (the mount times it).
+
+        Args:
+            direction (str): 'N', 'S', 'W' or 'E'.
+            ms (float): length of the pulse, ms.
+        """
         name, on, off = self.GUIDE[direction]
         self.client.set_number(self.device, name, {on: float(ms), off: 0.0})
 
     def set_tracking(self, on):
+        """Switch tracking, or its stand-in, the LX200 "Alignment" switch (see tracking()); nothing without.
+
+        Args:
+            on (bool): tracking on / off.
+        """
         if self.client.get(self.device, "TELESCOPE_TRACK_STATE") is not None:
             self.client.set_switch(self.device, "TELESCOPE_TRACK_STATE",
                                    {"TRACK_ON": True} if on else {"TRACK_OFF": True})
@@ -276,6 +426,7 @@ class Mount:
             self.client.set_switch(self.device, ALIGNMENT, {"Polar": True} if on else {"Land": True})
 
     def abort(self):
+        """Stop every motion."""
         self.client.set_switch(self.device, "TELESCOPE_ABORT_MOTION", {"ABORT": True})
 
     # home: INDI 2's standard TELESCOPE_HOME (FIND / SET / GO), else a driver's own GO_HOME (the
@@ -290,14 +441,28 @@ class Mount:
         return None
 
     def can_home(self):
+        """Whether the driver offers a home position.
+
+        Returns:
+            bool: True when it does.
+        """
         return self._home_property() is not None
 
     def homing(self):
+        """Whether the mount is on its way home.
+
+        Returns:
+            bool: True while it is.
+        """
         prop = self._home_property()
         return prop is not None and prop.state == "Busy"
 
     def home(self):
-        """Slew to the mount's home position."""
+        """Slew to the mount's home position.
+
+        Raises:
+            RuntimeError: the driver offers none.
+        """
         prop = self._home_property()
         if prop is None:
             raise RuntimeError(f"{self.device}: the driver offers no home position")
@@ -305,6 +470,11 @@ class Mount:
         self.client.set_switch(self.device, prop.name, {element: True})
 
     def park(self, on=True):
+        """Park or unpark, where the driver can.
+
+        Args:
+            on (bool): True parks, False unparks.
+        """
         if self.client.get(self.device, "TELESCOPE_PARK") is not None:
             self.client.set_switch(self.device, "TELESCOPE_PARK", {"PARK": True} if on else {"UNPARK": True})
 
@@ -313,8 +483,20 @@ class Mount:
 # Coordinates as typed and shown
 # ---------------------------------------------------------------------------
 def parse_radec(text):
-    """'310.357 45.28' (degrees), '20:41:25.7 +45:16:49', '20 41 25.7 45 16 49' or
-    '20h41m25.7s +45d16m49s' -> (ra_deg, dec_deg); ValueError if it is none of them."""
+    """Coordinates as typed.
+
+    '310.357 45.28' (degrees), '20:41:25.7 +45:16:49', '20 41 25.7 45 16 49' or
+    '20h41m25.7s +45d16m49s'.
+
+    Args:
+        text (str): the text.
+
+    Returns:
+        tuple[float, float]: (ra, dec), deg.
+
+    Raises:
+        ValueError: none of these forms, or out of range.
+    """
     s = text.strip().lower()
     for ch in "hmd°'\"s,":
         s = s.replace(ch, " ")
@@ -336,6 +518,14 @@ def parse_radec(text):
 
 
 def hms(ra_deg):
+    """Right ascension as text, e.g. '20h41m25.7s'.
+
+    Args:
+        ra_deg (float): right ascension, deg.
+
+    Returns:
+        str: hours, minutes, seconds to 0.1 s.
+    """
     h = (ra_deg % 360.0) / 15.0
     hh, rem = divmod(round(h * 36000), 36000)
     mm, ss = divmod(rem, 600)
@@ -343,6 +533,14 @@ def hms(ra_deg):
 
 
 def dms(dec_deg):
+    """Declination as text, e.g. '+45°16′49″'.
+
+    Args:
+        dec_deg (float): declination, deg.
+
+    Returns:
+        str: sign, degrees, minutes, seconds to 1".
+    """
     sign = "-" if dec_deg < 0 else "+"
     dd, rem = divmod(round(abs(dec_deg) * 3600), 3600)
     mm, ss = divmod(rem, 60)
@@ -350,7 +548,18 @@ def dms(dec_deg):
 
 
 def altaz(ra_deg, dec_deg, lat, lon, when=None):
-    """(altitude, azimuth from north through east), degrees, of a J2000 position (no refraction)."""
+    """Altitude and azimuth of a J2000 position (no refraction).
+
+    Args:
+        ra_deg (float): right ascension, J2000 deg.
+        dec_deg (float): declination, J2000 deg.
+        lat (float): latitude, deg, north positive.
+        lon (float): longitude, deg, east positive.
+        when (datetime.datetime | None): UTC time (None: now).
+
+    Returns:
+        tuple[float, float]: (altitude, azimuth from north through east), deg.
+    """
     jd = julian_day(when)
     ra, dec = j2000_to_jnow(ra_deg, dec_deg, jd)
     h = math.radians(sidereal_deg(jd, lon) - ra)
@@ -362,7 +571,17 @@ def altaz(ra_deg, dec_deg, lat, lon, when=None):
 
 
 def position_angle(ra1, dec1, ra2, dec2):
-    """Position angle (degrees, north through east) of the second position seen from the first."""
+    """Position angle of the second position seen from the first.
+
+    Args:
+        ra1 (float): right ascension of the first, deg.
+        dec1 (float): its declination, deg.
+        ra2 (float): right ascension of the second, deg.
+        dec2 (float): its declination, deg.
+
+    Returns:
+        float: position angle, deg (0 .. 360, north through east).
+    """
     a1, d1, a2, d2 = (math.radians(v) for v in (ra1, dec1, ra2, dec2))
     y = math.sin(a2 - a1) * math.cos(d2)
     x = math.cos(d1) * math.sin(d2) - math.sin(d1) * math.cos(d2) * math.cos(a2 - a1)
@@ -370,7 +589,17 @@ def position_angle(ra1, dec1, ra2, dec2):
 
 
 def offset_by(ra, dec, pa_deg, sep_deg):
-    """The position sep_deg away from (ra, dec) towards position angle pa_deg (north through east)."""
+    """The position sep_deg away from (ra, dec) towards a position angle.
+
+    Args:
+        ra (float): right ascension, deg.
+        dec (float): declination, deg.
+        pa_deg (float): position angle, deg (north through east).
+        sep_deg (float): distance, deg.
+
+    Returns:
+        tuple[float, float]: (ra, dec), deg.
+    """
     a, d, p, s = (math.radians(v) for v in (ra, dec, pa_deg, sep_deg))
     d2 = math.asin(max(-1.0, min(1.0, math.sin(d) * math.cos(s) + math.cos(d) * math.sin(s) * math.cos(p))))
     a2 = a + math.atan2(math.sin(p) * math.sin(s) * math.cos(d), math.cos(s) - math.sin(d) * math.sin(d2))
@@ -378,7 +607,17 @@ def offset_by(ra, dec, pa_deg, sep_deg):
 
 
 def separation(ra1, dec1, ra2, dec2):
-    """Angle between two positions, degrees."""
+    """Angle between two positions.
+
+    Args:
+        ra1 (float): right ascension of the first, deg.
+        dec1 (float): its declination, deg.
+        ra2 (float): right ascension of the second, deg.
+        dec2 (float): its declination, deg.
+
+    Returns:
+        float: the angle, deg.
+    """
     a1, d1, a2, d2 = (math.radians(v) for v in (ra1, dec1, ra2, dec2))
     c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(a1 - a2)
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))

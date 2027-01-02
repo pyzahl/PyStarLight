@@ -27,7 +27,15 @@ DECISIVE = 0.5          # best phase's roughness must be below this fraction of 
 
 
 def pack_mipi(values, bits):
-    """uint16 values (rows, w) of `bits` bits -> MIPI CSI-2 packed bytes (rows, w * bits / 8)."""
+    """uint16 values (rows, w) of `bits` bits -> MIPI CSI-2 packed bytes (rows, w * bits / 8).
+
+    Args:
+        values (np.ndarray): pixels, uint16 (rows, w), w a multiple of the packing group.
+        bits (int): bit depth, 12 or 10.
+
+    Returns:
+        np.ndarray: uint8.
+    """
     n, g = GROUP[bits]
     lb = bits - 8
     p = values.reshape(values.shape[0], -1, n)
@@ -41,7 +49,15 @@ def pack_mipi(values, bits):
 
 
 def unpack_mipi_rows(b, bits):
-    """MIPI packed bytes (rows, k * group bytes) -> uint16 (rows, k * group pixels)."""
+    """MIPI packed bytes (rows, k * group bytes) -> uint16 (rows, k * group pixels).
+
+    Args:
+        b (np.ndarray): packed bytes, uint8, whole packing groups per row.
+        bits (int): bit depth, 12 or 10.
+
+    Returns:
+        np.ndarray: pixels, uint16.
+    """
     n, g = GROUP[bits]
     lb = bits - 8
     q = b.reshape(b.shape[0], -1, g).astype(np.uint16)
@@ -53,7 +69,15 @@ def unpack_mipi_rows(b, bits):
 
 def row_phases(packed, bits):
     """Per row: the phase d (bytes) at which the packing groups really start, 0 is aligned;
-    -1 where the row doesn't tell (flat, empty or saturated)."""
+    -1 where the row doesn't tell (flat, empty or saturated).
+
+    Args:
+        packed (np.ndarray): packed bytes of the rows, uint8 (rows, bytes).
+        bits (int): bit depth, 12 or 10.
+
+    Returns:
+        np.ndarray: int, one phase per row: 0 .. 2 (12 bit), 0 .. 4 (10 bit) or -1.
+    """
     n, g = GROUP[bits]
     k = packed.shape[1] // g - 1                # whole groups available at every phase
     rough = np.empty((g, packed.shape[0]))
@@ -68,7 +92,15 @@ def row_phases(packed, bits):
 
 def byte_phase(packed, bits):
     """Phase of a frame from its sample rows (top to bottom): the bottom-most decided row,
-    since a slip mid-frame lasts to the end of the frame. None: no row tells."""
+    since a slip mid-frame lasts to the end of the frame. None: no row tells.
+
+    Args:
+        packed (np.ndarray): packed bytes of the sample rows, uint8 (rows, bytes).
+        bits (int): bit depth, 12 or 10.
+
+    Returns:
+        int | None: the phase in bytes, 0: aligned.
+    """
     p = row_phases(packed, bits)
     p = p[p >= 0]
     return int(p[-1]) if p.size else None
@@ -83,6 +115,15 @@ class SlipGuard:
     FORMATS = {"Y12": (12, 4), "Y12P": (12, None), "Y10": (10, 6), "Y10P": (10, None)}
 
     def __init__(self, pixel_format, width, height, region_x=0):
+        """Choose the sample rows and columns; enabled is False (reason says why) when the format or
+        region can't be checked.
+
+        Args:
+            pixel_format (str): V4L2 pixel format name.
+            width (int): region width in pixels.
+            height (int): region height in pixels.
+            region_x (int): first column of the region.
+        """
         spec = self.FORMATS.get(pixel_format)
         n = GROUP[spec[0]][0] if spec else 1
         # a software x-crop that doesn't start on a packing group breaks the re-packing
@@ -100,7 +141,14 @@ class SlipGuard:
         self.phase = 0              # last decided phase
 
     def sample(self, rows):
-        """Packed bytes of the sample rows; rows: uint8 (height, row bytes) without padding."""
+        """Packed bytes of the sample rows; rows: uint8 (height, row bytes) without padding.
+
+        Args:
+            rows (np.ndarray): the frame's bytes.
+
+        Returns:
+            np.ndarray: uint8 (sample rows, bytes), MIPI packed.
+        """
         r = rows[self.rows]
         if self.shift is None:      # already MIPI packed
             return r[:, self.x0 * self.bits // 8:self.x1 * self.bits // 8]
@@ -108,6 +156,14 @@ class SlipGuard:
         return pack_mipi(v, self.bits)
 
     def check_rows(self, rows):
+        """Check a frame; one without a clear answer (flat image) keeps the last verdict.
+
+        Args:
+            rows (np.ndarray): the frame's bytes, uint8 (height, row bytes) without padding.
+
+        Returns:
+            bool: True when the frame slipped; always False when not enabled.
+        """
         if not self.enabled:
             return False
         p = row_phases(self.sample(rows), self.bits)
@@ -119,13 +175,28 @@ class SlipGuard:
         return self.phase != 0
 
     def check(self, raw):
-        """The same for a raw frame copy (bytes, h * row bytes)."""
+        """The same for a raw frame copy (bytes, h * row bytes).
+
+        Args:
+            raw (bytes | np.ndarray): the frame.
+
+        Returns:
+            bool: True when the frame slipped.
+        """
         return self.check_rows(np.frombuffer(raw, np.uint8).reshape(self.height, -1))
 
 
 def buffer_rows(buf, height):
     """uint8 (height, row bytes) of a stream buffer: the VEYE driver buffer in place (no copy),
-    other backends through a copy."""
+    other backends through a copy.
+
+    Args:
+        buf (Buffer): the stream buffer, not yet handed back.
+        height (int): image height in pixels (for a backend without mapped buffers).
+
+    Returns:
+        np.ndarray: the frame's bytes; for VEYE valid only until the buffer is handed back.
+    """
     s = getattr(buf, "stream", None)
     if s is not None and hasattr(s, "maps"):
         rows = np.frombuffer(s.maps[buf.index], np.uint8, count=s.height * s.bytesperline)
@@ -134,12 +205,28 @@ def buffer_rows(buf, height):
 
 
 def wanted(mode, model):
-    """--slip-guard auto: on for the VEYE IMX265 only."""
+    """--slip-guard auto: on for the VEYE IMX265 only.
+
+    Args:
+        mode (str): 'on', 'off' or 'auto'.
+        model (str | None): the camera's model name.
+
+    Returns:
+        bool: True when the guard should run.
+    """
     return mode == "on" or (mode == "auto" and "IMX265" in (model or "").upper())
 
 
 def install(session, mode="auto"):
-    """Arm the guard on the session's grabber (VEYE cameras); returns True when armed."""
+    """Arm the guard on the session's grabber (VEYE cameras); returns True when armed.
+
+    Args:
+        session (CameraSession): the session, with its grabber set.
+        mode (str): 'on', 'off' or 'auto'.
+
+    Returns:
+        bool: False for another camera or when it is not wanted.
+    """
     if not session.is_veye or not wanted(mode, session.camera.get_model_name()):
         return False
     g, s = session.grabber, session

@@ -26,10 +26,21 @@ MIN_SNR = 5.0
 
 
 def hfd(img, x, y, r=BOX_R):
-    """The star in the box of half size r around (x, y): dict x, y (flux centroid), hfd (px),
-    flux, peak (raw), snr; None outside the frame or with nothing above the noise. Sky from the
-    box edge; only the connected patch above 3 sigma nearest the centre counts; hot pixels out
-    (3 x 3 median)."""
+    """The star in the box of half size r around (x, y): centroid and half-flux diameter.
+
+    Sky from the box edge; only the connected patch above 3 sigma nearest the centre counts; hot pixels
+    out (3 x 3 median).
+
+    Args:
+        img (numpy.ndarray): 2-D image.
+        x (float): expected column of the star, px.
+        y (float): expected row, px.
+        r (int): half size of the box, px.
+
+    Returns:
+        dict | None: x, y (flux centroid, px), hfd (px), flux (ADU), peak (raw, ADU), snr (peak / sky
+        noise); None outside the frame or with nothing above the noise.
+    """
     h, w = img.shape
     xi, yi = int(round(x)), int(round(y))
     if xi - r < 0 or yi - r < 0 or xi + r >= w or yi + r >= h:
@@ -62,8 +73,18 @@ def hfd(img, x, y, r=BOX_R):
 
 
 def pick_star(img, full_scale, near=None, r=BOX_R):
-    """(x, y) of the star to measure: the one nearest to `near` (x, y) within 2 r, else the
-    brightest unsaturated star in the middle half of the frame; None."""
+    """The star to measure: the one picked, else a bright one near the centre.
+
+    Args:
+        img (numpy.ndarray): 2-D image.
+        full_scale (float | None): largest pixel value of the camera, ADU (None: saturation not checked).
+        near (tuple[float, float] | None): (x, y) picked, px: the star nearest to it within 2 r, else
+            what is measured there; None: the brightest unsaturated star in the middle half of the frame.
+        r (int): half size of the measuring box, px.
+
+    Returns:
+        tuple[float, float] | None: (x, y) of its flux centroid, px; None without a star.
+    """
     h, w = img.shape
     stars = [s for s in find_stars(img, 12) if r <= s["x"] < w - r and r <= s["y"] < h - r]
     def centre(x, y):                    # the flux centroid, as hfd() measures it
@@ -86,9 +107,16 @@ def pick_star(img, full_scale, near=None, r=BOX_R):
 
 
 def fit_curve(points):
-    """Best focus from [(position, hfd)]: HFD² = c0 + c1 p + c2 p², least squares. (best
-    position, HFD there, the fitted curve as a function of the position) or None (fewer than 3
-    positions, not a minimum, or the vertex outside the positions measured)."""
+    """Best focus from the points of a focus curve: HFD² = c0 + c1 p + c2 p², least squares.
+
+    Args:
+        points (Iterable[tuple[float, float]]): (focuser position in steps, HFD in px).
+
+    Returns:
+        tuple[float, float, Callable] | None: (best position, HFD there in px, the fitted HFD as a
+        function of the position); None with fewer than 3 positions, no minimum, or the vertex outside
+        the positions measured.
+    """
     pts = np.asarray(points, dtype=float)
     if len(pts) < 3 or len(np.unique(pts[:, 0])) < 3:
         return None
@@ -115,6 +143,14 @@ class FocusMeter(threading.Thread):
     (default r / 2; the Polar alignment window's follower: the whole box, the knobs move it)."""
 
     def __init__(self, decode, full_scale=None, r=BOX_R, follow=None):
+        """Starts the thread, idle.
+
+        Args:
+            decode (Callable): decode(raw) -> image (2-D, or its first plane is taken).
+            full_scale (float | None): largest pixel value of the camera, ADU (None: saturation not checked).
+            r (int): half size of the measuring box, px.
+            follow (float | None): how far the star may move from one frame to the next, px (None: r / 2).
+        """
         super().__init__(daemon=True)
         self.decode, self.full_scale, self.r = decode, full_scale, r
         self.follow = r / 2 if follow is None else follow
@@ -129,20 +165,38 @@ class FocusMeter(threading.Thread):
         self.start()
 
     def wants(self):
+        """Whether the next frame should be offered.
+
+        Returns:
+            bool: True while measuring or with a request waiting, and the last frame taken.
+        """
         return (self.state != "idle" or self.request is not None) and self.inbox.empty()
 
     def put(self, raw, exposure_ns=None, info=None):
+        """Offer a frame; dropped when the last one is still waiting.
+
+        Args:
+            raw (bytes): the camera's buffer, as decode() takes it.
+            exposure_ns (int | None): not used (the grabber's interface).
+            info (dict | None): not used (the grabber's interface).
+        """
         try:
             self.inbox.put_nowait(raw)
         except queue.Full:
             pass
 
     def ask(self, *request):
+        """Choose the star on the next frame, or stop.
+
+        Args:
+            *request (object): ('center',), ('at', x, y) in px, or ('stop',).
+        """
         self.request = request
         if request[0] == "stop":
             self.state, self.star, self.note = "idle", None, ""
 
     def run(self):
+        """The thread's loop: measures the frames offered until close()."""
         while self.running:
             try:
                 raw = self.inbox.get(timeout=0.2)
@@ -157,6 +211,12 @@ class FocusMeter(threading.Thread):
                 self.note = f"focus: {e}"
 
     def process(self, img, t):
+        """One frame: choose the star if asked to, measure it and follow it.
+
+        Args:
+            img (numpy.ndarray): 2-D frame.
+            t (float): its time, s (monotonic).
+        """
         req = self.request
         if req is not None and req[0] in ("center", "at"):
             self.request = None
@@ -186,11 +246,16 @@ class FocusMeter(threading.Thread):
         del self.samples[:-2000]
 
     def box(self):
-        """(x0, y0, x1, y1) of the measuring box, or None."""
+        """The measuring box, to draw.
+
+        Returns:
+            tuple[float, float, float, float] | None: (x0, y0, x1, y1), px; None when idle or without a star.
+        """
         if self.star is None or self.state == "idle":
             return None
         x, y = self.star
         return x - self.r, y - self.r, x + self.r, y + self.r
 
     def close(self):
+        """End the thread (within about 0.2 s)."""
         self.running = False

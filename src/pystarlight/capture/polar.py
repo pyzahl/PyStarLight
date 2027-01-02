@@ -44,23 +44,56 @@ SIGMA_OCT = (317.195229, -88.956499)        # J2000, the south pole's naked-eye 
 
 
 def unit(ra_deg, dec_deg):
+    """Unit vector of a direction on the sphere.
+
+    Args:
+        ra_deg (float): right ascension (or longitude), deg.
+        dec_deg (float): declination (or latitude), deg.
+
+    Returns:
+        numpy.ndarray: (x, y, z).
+    """
     ra, dec = math.radians(ra_deg), math.radians(dec_deg)
     return np.array([math.cos(dec) * math.cos(ra), math.cos(dec) * math.sin(ra), math.sin(dec)])
 
 
 def angles(v):
-    """(longitude, latitude) deg of a vector: (ra, dec) of an equatorial one."""
+    """Longitude and latitude of a vector: (ra, dec) of an equatorial one.
+
+    Args:
+        v (numpy.ndarray): (x, y, z), any length but 0.
+
+    Returns:
+        tuple[float, float]: (longitude 0 .. 360, latitude), deg.
+    """
     v = np.asarray(v, float) / np.linalg.norm(v)
     return math.degrees(math.atan2(v[1], v[0])) % 360.0, math.degrees(math.asin(max(-1.0, min(1.0, v[2]))))
 
 
 def sep_deg(a, b):
+    """Angle between two vectors.
+
+    Args:
+        a (numpy.ndarray): (x, y, z).
+        b (numpy.ndarray): (x, y, z).
+
+    Returns:
+        float: the angle, deg (0 .. 180).
+    """
     a, b = np.asarray(a, float), np.asarray(b, float)
     return math.degrees(math.atan2(np.linalg.norm(np.cross(a, b)), float(np.dot(a, b))))
 
 
 def rotation(axis, angle_deg):
-    """Right-handed rotation about `axis` by angle_deg (Rodrigues), 3 x 3."""
+    """Right-handed rotation about an axis (Rodrigues).
+
+    Args:
+        axis (numpy.ndarray): (x, y, z) of the axis, any length but 0.
+        angle_deg (float): angle, deg.
+
+    Returns:
+        numpy.ndarray: 3 x 3 matrix.
+    """
     k = np.asarray(axis, float) / np.linalg.norm(axis)
     a = math.radians(angle_deg)
     kx = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
@@ -80,31 +113,68 @@ def _hadec_to_enu(lat):
 
 # ---- altitude, azimuth, refraction ----
 def enu(alt_deg, az_deg):
+    """Unit vector of a direction at the site.
+
+    Args:
+        alt_deg (float): altitude, deg.
+        az_deg (float): azimuth from north through east, deg.
+
+    Returns:
+        numpy.ndarray: (east, north, up).
+    """
     alt, az = math.radians(alt_deg), math.radians(az_deg)
     return np.array([math.sin(az) * math.cos(alt), math.cos(az) * math.cos(alt), math.sin(alt)])
 
 
 def altaz(v):
-    """(altitude, azimuth from north through east) deg of an ENU direction."""
+    """Altitude and azimuth of an ENU direction.
+
+    Args:
+        v (numpy.ndarray): (east, north, up), any length but 0.
+
+    Returns:
+        tuple[float, float]: (altitude, azimuth from north through east), deg.
+    """
     v = np.asarray(v, float) / np.linalg.norm(v)
     return (math.degrees(math.asin(max(-1.0, min(1.0, v[2])))),
             math.degrees(math.atan2(v[0], v[1])) % 360.0)
 
 
 def refraction_deg(alt_true):
-    """Refraction (deg) of a star at true altitude alt_true, 10 C and 1010 hPa (Saemundsson);
-    held at its -1 deg value below that."""
+    """Refraction of a star at 10 C and 1010 hPa (Saemundsson); held at its -1 deg value below that.
+
+    Args:
+        alt_true (float): true altitude, deg.
+
+    Returns:
+        float: refraction, deg (the star is seen that much higher).
+    """
     h = max(alt_true, -1.0)
     return 1.02 / math.tan(math.radians(h + 10.3 / (h + 5.11))) / 60.0
 
 
 def refract(v):
-    """The direction a star at true direction v is seen at (raised by the refraction)."""
+    """The direction a star at true direction v is seen at (raised by the refraction).
+
+    Args:
+        v (numpy.ndarray): true direction, ENU.
+
+    Returns:
+        numpy.ndarray: the direction seen, ENU unit vector.
+    """
     alt, az = altaz(v)
     return enu(alt + refraction_deg(alt), az)
 
 
 def unrefract(v):
+    """The true direction of a star seen at direction v (the inverse of refract, iterated).
+
+    Args:
+        v (numpy.ndarray): the direction seen, ENU.
+
+    Returns:
+        numpy.ndarray: true direction, ENU unit vector.
+    """
     alt_seen, az = altaz(v)
     alt = alt_seen
     for _ in range(4):
@@ -120,51 +190,126 @@ class Site:
 
     @property
     def north(self):
+        """True on the northern hemisphere (and the equator)."""
         return self.lat >= 0.0
 
     def lst(self, jd):
+        """Local mean sidereal time.
+
+        Args:
+            jd (float): UTC Julian date.
+
+        Returns:
+            float: sidereal time, deg (0 .. 360).
+        """
         return mt.sidereal_deg(jd, self.lon)
 
     def to_enu(self, ra, dec, jd, seen=False):
-        """J2000 (ra, dec) at UTC jd as an ENU direction; seen: refraction put in."""
+        """The direction of a J2000 position at the site.
+
+        Args:
+            ra (float): right ascension, J2000 deg.
+            dec (float): declination, J2000 deg.
+            jd (float): UTC Julian date.
+            seen (bool): refraction put in.
+
+        Returns:
+            numpy.ndarray: ENU unit vector.
+        """
         q = unit(*mt.j2000_to_jnow(ra, dec, jd))
         v = _hadec_to_enu(self.lat) @ (_rz(-self.lst(jd)) @ q)
         return refract(v) if seen else v
 
     def to_sky(self, v, jd, seen=False):
-        """The inverse of to_enu: J2000 (ra, dec)."""
+        """The inverse of to_enu: the J2000 position of a direction at the site.
+
+        Args:
+            v (numpy.ndarray): direction, ENU.
+            jd (float): UTC Julian date.
+            seen (bool): v is the direction seen: refraction taken out.
+
+        Returns:
+            tuple[float, float]: (ra, dec), J2000 deg.
+        """
         if seen:
             v = unrefract(v)
         q = _rz(self.lst(jd)) @ (_hadec_to_enu(self.lat).T @ np.asarray(v, float))
         return mt.jnow_to_j2000(*angles(q), jd)
 
     def jnow_to_enu(self, ra_jnow, dec_jnow, jd):
+        """The direction of a position of date at the site (no refraction).
+
+        Args:
+            ra_jnow (float): right ascension, equinox of date, deg.
+            dec_jnow (float): declination, equinox of date, deg.
+            jd (float): UTC Julian date.
+
+        Returns:
+            numpy.ndarray: ENU unit vector.
+        """
         return _hadec_to_enu(self.lat) @ (_rz(-self.lst(jd)) @ unit(ra_jnow, dec_jnow))
 
     def pole(self):
-        """The elevated celestial pole, ENU (the true one: polar alignment aims there)."""
+        """The elevated celestial pole (the true one: polar alignment aims there).
+
+        Returns:
+            numpy.ndarray: ENU unit vector.
+        """
         return enu(abs(self.lat), 0.0 if self.north else 180.0)
 
     def hour_angle(self, ra_jnow, jd):
+        """Hour angle of a right ascension of date.
+
+        Args:
+            ra_jnow (float): right ascension, equinox of date, deg.
+            jd (float): UTC Julian date.
+
+        Returns:
+            float: hour angle, deg (-180 .. 180, west positive).
+        """
         return (self.lst(jd) - ra_jnow + 180.0) % 360.0 - 180.0
 
     # ---- the knobs ----
     def alt_axis(self):
-        """The horizontal axis the Alt knob turns about (at right angles to the pole's azimuth),
-        oriented so that a positive turn raises the polar axis."""
+        """The horizontal axis the Alt knob turns about.
+
+        At right angles to the pole's azimuth, oriented so that a positive turn raises the polar axis.
+
+        Returns:
+            numpy.ndarray: ENU unit vector.
+        """
         ph = np.array([0.0, 1.0, 0.0]) if self.north else np.array([0.0, -1.0, 0.0])
         return np.cross(ph, (0.0, 0.0, 1.0))
 
     def knob_rotation(self, alt_deg, az_deg):
-        """The mount's rigid turn by the Alt knob (alt_deg, axis up) and then the Az knob
-        (az_deg, the axis' azimuth up = east)."""
+        """The mount's rigid turn by the Alt knob and then the Az knob.
+
+        Args:
+            alt_deg (float): turn of the Alt knob, deg (positive: axis up).
+            az_deg (float): turn of the Az knob, deg (positive: the axis' azimuth up = east).
+
+        Returns:
+            numpy.ndarray: 3 x 3 matrix on ENU vectors.
+        """
         return rotation((0.0, 0.0, 1.0), -az_deg) @ rotation(self.alt_axis(), alt_deg)
 
 
 def solve_knobs(site, src, dst, start=(0.0, 0.0), iterations=20):
-    """(alt, az) knob turns that move direction src onto dst (Gauss-Newton), and the angle left
-    (deg). Two turns for the two coordinates of a direction: exact unless the knobs move it
-    nowhere (then the step is held small)."""
+    """The knob turns that move direction src onto dst (Gauss-Newton).
+
+    Two turns for the two coordinates of a direction: exact unless the knobs move it nowhere (then the
+    step is held small).
+
+    Args:
+        site (Site): the site.
+        src (numpy.ndarray): direction before the turns, ENU.
+        dst (numpy.ndarray): direction wanted, ENU.
+        start (tuple[float, float]): (alt, az) turns to start from, deg.
+        iterations (int): at most this many steps.
+
+    Returns:
+        tuple[tuple[float, float], float]: ((alt, az) turns, angle left between the directions), deg.
+    """
     x = np.array(start, float)
     src, dst = np.asarray(src, float), np.asarray(dst, float)
     h = 1e-4
@@ -182,9 +327,21 @@ def solve_knobs(site, src, dst, start=(0.0, 0.0), iterations=20):
 
 # ---- the axis ----
 def axis_two_points(v1, v2, theta_deg, hint):
-    """The axis about which v1 turns into v2 by theta_deg (right-handed), the one of the two
-    possible nearer `hint`; and the angle of the points from it (deg). ValueError if no axis
-    turns them by that angle (the points are farther apart than the turn allows)."""
+    """The axis about which v1 turns into v2 by theta_deg (right-handed).
+
+    Args:
+        v1 (numpy.ndarray): first direction, unit vector.
+        v2 (numpy.ndarray): second direction, unit vector.
+        theta_deg (float): angle of the turn, deg (signed).
+        hint (numpy.ndarray): of the two possible axes the one nearer this direction is taken.
+
+    Returns:
+        tuple[numpy.ndarray, float]: (the axis as unit vector, the angle of the points from it in deg).
+
+    Raises:
+        ValueError: a turn under 1 deg, or no axis turns them by that angle (the points are farther apart
+            than the turn allows).
+    """
     v1, v2 = np.asarray(v1, float), np.asarray(v2, float)
     theta = math.radians(theta_deg)
     if abs(math.sin(theta / 2)) < math.sin(math.radians(0.5)):
@@ -211,8 +368,20 @@ def axis_two_points(v1, v2, theta_deg, hint):
 
 
 def axis_three_points(v1, v2, v3, hint):
-    """The normal of the plane through three points of a circle, on the side of `hint`; and
-    the circle's radius (deg)."""
+    """The normal of the plane through three points of a circle, on the side of `hint`.
+
+    Args:
+        v1 (numpy.ndarray): first direction, unit vector.
+        v2 (numpy.ndarray): second direction.
+        v3 (numpy.ndarray): third direction.
+        hint (numpy.ndarray): direction near the axis wanted.
+
+    Returns:
+        tuple[numpy.ndarray, float]: (the axis as unit vector, the circle's radius in deg).
+
+    Raises:
+        ValueError: the three points lie on a line.
+    """
     v1, v2, v3 = (np.asarray(v, float) for v in (v1, v2, v3))
     n = np.cross(v2 - v1, v3 - v1)
     if np.linalg.norm(n) < 1e-9:
@@ -235,7 +404,20 @@ class Point:
 
 
 def measure_axis(site, points, refraction=True):
-    """The RA axis (ENU) from 2 or 3 points, and a dict of what went into it."""
+    """The RA axis from 2 or 3 plate-solved fields.
+
+    Args:
+        site (Site): the site.
+        points (list[Point]): the fields, in the order they were taken.
+        refraction (bool): refraction put into the directions (the telescope points at the refracted star).
+
+    Returns:
+        tuple[numpy.ndarray, dict]: (the axis, ENU unit vector; what went into it: points (number),
+        ha_steps_deg, radius_deg and, from 3 points, two_point_diff_arcmin).
+
+    Raises:
+        ValueError: not 2 or 3 points, or no axis fits them.
+    """
     vs = [site.to_enu(p.ra, p.dec, p.jd, seen=refraction) for p in points]
     hint = site.pole()
     dha = [((site.hour_angle(b.mount_ra, b.jd) - site.hour_angle(a.mount_ra, a.jd) + 180.0) % 360.0) - 180.0
@@ -259,8 +441,16 @@ def measure_axis(site, points, refraction=True):
 
 
 def axis_error(site, axis):
-    """How the axis sits against the pole: dict alt, az (the knob turns that remove it: alt > 0
-    raise, az > 0 east), alt_err / az_err (axis minus pole, deg), total (deg), axis alt / az."""
+    """How the axis sits against the pole.
+
+    Args:
+        site (Site): the site.
+        axis (numpy.ndarray): the RA axis, ENU.
+
+    Returns:
+        dict: alt, az (the knob turns that remove the error: alt > 0 raise, az > 0 east), alt_err, az_err
+        (axis minus pole), total (angle to the pole), axis_alt, axis_az; all deg.
+    """
     alt_a, az_a = altaz(axis)
     alt_p, az_p = altaz(site.pole())
     (alt, az), _ = solve_knobs(site, axis, site.pole())
@@ -289,13 +479,30 @@ class Alignment:
         self.target, _ = solve_knobs(self.site, self.axis, self.site.pole())
 
     def tracked(self, jd):
-        """The mount's turn about its axis by tracking from the reference to jd."""
+        """The mount's turn about its axis by tracking from the reference to jd.
+
+        Args:
+            jd (float): UTC Julian date.
+
+        Returns:
+            numpy.ndarray: 3 x 3 matrix on ENU vectors.
+        """
         sense = -1.0 if self.site.north else 1.0
         return rotation(self.axis, sense * SIDEREAL_DEG_PER_S * (jd - self.jd) * 86400.0)
 
     def telescope(self, jd, knobs):
-        """The camera's turn from the reference: tracking about the measured axis, then the knobs
-        (equal to tracking about the turned axis after the knobs)."""
+        """The camera's turn from the reference.
+
+        Tracking about the measured axis, then the knobs (equal to tracking about the turned axis after the
+        knobs).
+
+        Args:
+            jd (float): UTC Julian date.
+            knobs (tuple[float, float]): (alt, az) turns since the reference, deg.
+
+        Returns:
+            numpy.ndarray: 3 x 3 matrix on ENU vectors.
+        """
         return self.site.knob_rotation(*knobs) @ self.tracked(jd)
 
     def _pixel_of_camera_dir(self, c):
@@ -305,19 +512,50 @@ class Alignment:
         return self.site.to_enu(*self.pix2sky(x, y), self.jd)
 
     def pixel(self, ra, dec, jd, knobs=None):
-        """Where a star (J2000) shows on the image at jd after the knob turns (now's if None)."""
+        """Where a star shows on the image at jd after the knob turns.
+
+        Args:
+            ra (float): right ascension, J2000 deg.
+            dec (float): declination, J2000 deg.
+            jd (float): UTC Julian date.
+            knobs (tuple[float, float] | None): (alt, az) turns since the reference, deg (None: now's).
+
+        Returns:
+            tuple[float, float]: (x, y), px.
+        """
         knobs = self.knobs if knobs is None else knobs
         u = self.site.to_enu(ra, dec, jd)
         return self._pixel_of_camera_dir(self.telescope(jd, knobs).T @ u)
 
     def pick(self, x, y, jd):
-        """The star at pixel (x, y) at jd, with the knob turns known now, is the one followed."""
+        """The star at pixel (x, y) at jd, with the knob turns known now, is the one followed.
+
+        Args:
+            x (float): column, px.
+            y (float): row, px.
+            jd (float): UTC Julian date of the frame.
+
+        Returns:
+            tuple[float, float]: (ra, dec) of the star, J2000 deg.
+        """
         c = self._camera_dir_of_pixel(x, y)
         self.star = self.site.to_sky(self.telescope(jd, self.knobs) @ c, jd)
         return self.star
 
     def knobs_from_star(self, x, y, jd):
-        """The knob turns since the reference from where the followed star is now; also kept."""
+        """The knob turns since the reference from where the followed star is now; also kept.
+
+        Args:
+            x (float): the star's column, px.
+            y (float): its row, px.
+            jd (float): UTC Julian date of the frame.
+
+        Returns:
+            tuple[float, float]: (alt, az) turns, deg.
+
+        Raises:
+            ValueError: no star picked.
+        """
         if self.star is None:
             raise ValueError("no star picked")
         w = self._camera_dir_of_pixel(x, y)
@@ -326,16 +564,32 @@ class Alignment:
         return self.knobs
 
     def axis_now(self):
+        """The RA axis after the knob turns made so far.
+
+        Returns:
+            numpy.ndarray: ENU unit vector.
+        """
         return self.site.knob_rotation(*self.knobs) @ self.axis
 
     def remaining(self):
-        """The turns still to make: (alt, az) deg, and the error of the axis now (axis_error)."""
+        """The turns still to make and the error of the axis now.
+
+        Returns:
+            tuple[tuple[float, float], dict]: ((alt, az) turns in deg, axis_error() of the axis now).
+        """
         return ((self.target[0] - self.knobs[0], self.target[1] - self.knobs[1]),
                 axis_error(self.site, self.axis_now()))
 
     def arrow(self, jd):
-        """[(x, y)] of the followed star now (as the model has it), after the Az turn left, and
-        after the Alt turn too (where it has to go)."""
+        """The way the followed star has to go on the image.
+
+        Args:
+            jd (float): UTC Julian date.
+
+        Returns:
+            list[tuple[float, float]] | None: its (x, y), px: now (as the model has it), after the Az turn
+            left, and after the Alt turn too (where it has to go); None without a star.
+        """
         if self.star is None:
             return None
         a, b = self.knobs
@@ -343,9 +597,17 @@ class Alignment:
         return [self.pixel(*self.star, jd, k) for k in ((a, b), (a, bt), (at, bt))]
 
     def sensitivity(self, jd):
-        """(px per arcmin of the Alt knob, px per arcmin of the Az knob) for the followed star:
-        small means that knob barely moves it here (pick another field: higher, nearer the
-        meridian or the pole)."""
+        """How far each knob moves the followed star on the image.
+
+        Small means that knob barely moves it here (pick another field: higher, nearer the meridian or the
+        pole).
+
+        Args:
+            jd (float): UTC Julian date.
+
+        Returns:
+            tuple[float, float] | None: px per arcmin of the (Alt, Az) knob; None without a star.
+        """
         if self.star is None:
             return None
         p0 = np.array(self.pixel(*self.star, jd))
@@ -355,14 +617,33 @@ class Alignment:
                      for k in ((a + d, b), (a, b + d)))
 
     def pole_and_axis_pixels(self, jd):
-        """Pixels of the pole (moves with the knobs) and of the RA axis (fixed on the image)."""
+        """Where the pole (moves with the knobs) and the RA axis (fixed on the image) lie.
+
+        Args:
+            jd (float): UTC Julian date.
+
+        Returns:
+            tuple[tuple[float, float], tuple[float, float]]: (x, y) of the pole and of the axis, px.
+        """
         pole_cam = self.telescope(jd, self.knobs).T @ self.site.pole()
         return self._pixel_of_camera_dir(pole_cam), self._pixel_of_camera_dir(self.axis)
 
     def rebase(self, pix2sky, sky2pix, jd, centre_pixel, centre_radec):
-        """A new plate solution at the same mount position: the knob turns since the reference
-        follow from where the solved centre is against the model; the axis becomes the turned
-        one, the new solution the reference, the turns zero."""
+        """Take a new plate solution at the same mount position as the reference.
+
+        The knob turns since the old reference follow from where the solved centre is against the model; the
+        axis becomes the turned one, the new solution the reference, the turns zero, the star dropped.
+
+        Args:
+            pix2sky (Callable): the new solution, (x, y) px -> (ra, dec) J2000 deg.
+            sky2pix (Callable): its inverse, (ra, dec) -> (x, y).
+            jd (float): UTC Julian date of the solved image.
+            centre_pixel (tuple[float, float]): (x, y) of the image centre, px.
+            centre_radec (tuple[float, float]): its solved (ra, dec), J2000 deg.
+
+        Returns:
+            tuple[float, float]: the (alt, az) turns made since the old reference, deg.
+        """
         w = self._camera_dir_of_pixel(*centre_pixel)
         u = self.site.to_enu(*centre_radec, jd)
         knobs, _ = solve_knobs(self.site, self.tracked(jd) @ w, u, start=self.knobs)
@@ -377,13 +658,32 @@ class Alignment:
 # ---- where the RA axis may turn ----
 def plan_moves(site, mount_ra, mount_dec, jd, step_deg, moves, direction="auto", min_alt=20.0,
                cross_meridian=False, prefer=None):
-    """The RA turns for the next points from the mount's position now (JNow): (sign, [(ra, dec)
-    JNow targets], lowest altitude on the way), sign +1 west (hour angle up), -1 east. The path
-    (a circle at the mount's Dec) must stay above min_alt and, unless cross_meridian, on its
-    side of the meridian (a German mount would flip: the Dec axis moves). With direction "auto",
-    prefer (+1 / -1) is taken when it fits (repeated measurements turn back and forth, so the
-    mount does not creep towards its limits), else the direction with the higher lowest altitude.
-    ValueError with the reason when neither direction fits."""
+    """The RA turns for the next points from the mount's position now.
+
+    The path (a circle at the mount's Dec) must stay above min_alt and, unless cross_meridian, on its
+    side of the meridian (a German mount would flip: the Dec axis moves). With direction "auto", prefer
+    is taken when it fits (repeated measurements turn back and forth, so the mount does not creep
+    towards its limits), else the direction with the higher lowest altitude.
+
+    Args:
+        site (Site): the site.
+        mount_ra (float): the mount's right ascension, equinox of date, deg.
+        mount_dec (float): its declination, equinox of date, deg.
+        jd (float): UTC Julian date.
+        step_deg (float): RA turn per move, deg.
+        moves (int): number of moves.
+        direction (str): 'auto', 'west' or 'east'.
+        min_alt (float): lowest altitude allowed, deg.
+        cross_meridian (bool): the path may cross the meridian.
+        prefer (int | None): direction preferred with 'auto': +1 west, -1 east.
+
+    Returns:
+        tuple[int, list[tuple[float, float]], float]: (sign: +1 west (hour angle up), -1 east; the
+        (ra, dec) targets, equinox of date, deg; the lowest altitude on the way, deg).
+
+    Raises:
+        ValueError: neither direction fits (with the reasons).
+    """
     ha0 = site.hour_angle(mount_ra, jd)
     total = step_deg * moves
     signs = {"west": [1], "east": [-1]}.get(direction, [1, -1])
@@ -417,7 +717,14 @@ def _alt_at(site, ha_deg, dec_deg):
 
 
 def describe(err):
-    """Two lines for the knobs, e.g. 'Alt: raise 12.3′', 'Az: move east 4.1′'."""
+    """Two lines for the knobs, e.g. 'Alt: raise 12.3′', 'Az: move east 4.1′'.
+
+    Args:
+        err (dict): axis_error(), or a dict with its alt and az (turns to make, deg).
+
+    Returns:
+        tuple[str, str]: the (Alt, Az) line.
+    """
     def amount(deg):
         m = abs(deg) * 60.0
         return f"{m / 60:.2f}°" if m >= 100 else f"{m:.1f}′"

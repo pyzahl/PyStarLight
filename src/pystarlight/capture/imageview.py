@@ -15,6 +15,13 @@ class RecordOverlay(QtWidgets.QFrame):
     MARGIN = 10
 
     def __init__(self, parent, on_click, on_photo=None):
+        """Build the overlay: the clock, the Photo button (if wanted) and the Record button.
+
+        Args:
+            parent (QtWidgets.QWidget): the image view it floats on.
+            on_click (Callable): slot of the Record / Stop button.
+            on_photo (Callable | None): slot of the Photo button; None: no such button.
+        """
         super().__init__(parent)
         self.setObjectName("rec_overlay")
         self.night = False
@@ -45,6 +52,11 @@ class RecordOverlay(QtWidgets.QFrame):
         self.set_night(False)
 
     def set_night(self, on):
+        """Night mode: the clock in dim red; the buttons are restyled on the next update.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.night = on
         self.keys = {}                              # restyle everything on the next update
         clock = NIGHT_DIM if on else "rgba(255, 255, 255, 200)"
@@ -69,11 +81,27 @@ class RecordOverlay(QtWidgets.QFrame):
                              f"{c.blue()}, 90); }}")
 
     def show_photo(self, text, color, active, tip):
+        """Set the Photo button's text, colour and tool tip (nothing without that button).
+
+        Args:
+            text (str): button text.
+            color (str): colour of text and border (shown as a red in night mode).
+            active (bool): a photo is being taken: filled a little stronger.
+            tip (str): tool tip.
+        """
         if self.photo is not None:
             self._style(self.photo, text, color, active, tip)
 
     def show_state(self, text, color, active, clock, source):
-        """Button text / colour and the clock; only what changed is redrawn."""
+        """Button text / colour and the clock; only what changed is redrawn.
+
+        Args:
+            text (str): text of the Record button.
+            color (str): its colour (shown as a red in night mode).
+            active (bool): armed or recording: filled a little stronger.
+            clock (str): the time shown, HH:MM:SS UTC.
+            source (str): the clock the time is from, for the tool tip.
+        """
         self._style(self.button, text, color, active)
         if clock != self.clock.text():
             self.clock.setText(clock)
@@ -98,6 +126,7 @@ class ImageView(QtWidgets.QWidget):
     MAX_ZOOM = 64.0
 
     def __init__(self):
+        """An empty view ("waiting for frames..."), fitted, without marks."""
         super().__init__()
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
         self.setMinimumSize(320, 240)
@@ -128,10 +157,16 @@ class ImageView(QtWidgets.QWidget):
         self.polar = None           # the Polar alignment window's marks (polar_gui.paint_overlay)
 
     def reset_view(self):
+        """Show the whole image again (zoom 1, centred) and ask for a new rendering."""
         self.zoom, self.center = 1.0, None
         self.changed.emit()
 
     def resizeEvent(self, event):
+        """The view was resized: put the record overlay back into its corner.
+
+        Args:
+            event (QtGui.QResizeEvent): the resize event.
+        """
         super().resizeEvent(event)
         for child in self.findChildren(RecordOverlay):
             child.place()
@@ -141,7 +176,15 @@ class ImageView(QtWidgets.QWidget):
         return min(max(1, self.width()) / w, max(1, self.height()) / h)
 
     def render(self, frame, lut):
-        """frame: full-resolution (h, w) or (h, w, 3) raw values; lut: raw -> 8 bit."""
+        """Draw the visible part of a frame at the present zoom and centre.
+
+        Sets the mapping used by to_image() and to_screen(). A frame of another size (new region) starts
+        from the whole image again.
+
+        Args:
+            frame (numpy.ndarray): full-resolution (h, w) or (h, w, 3) raw values.
+            lut (numpy.ndarray): look-up table raw value -> 8 bit.
+        """
         H, W = frame.shape[:2]
         if self.img_size != (W, H):             # new region: start from the whole image
             self.img_size, self.zoom, self.center = (W, H), 1.0, None
@@ -168,14 +211,39 @@ class ImageView(QtWidgets.QWidget):
         self.update()
 
     def to_image(self, pos):
+        """Screen position to image pixels (needs a rendered frame).
+
+        Args:
+            pos (QtCore.QPointF): position in the widget, screen px.
+
+        Returns:
+            tuple[float, float]: (x, y) in image pixels; whole numbers are pixel edges.
+        """
         ox, oy, x0, y0, sx, sy = self.map
         return x0 + (pos.x() - ox) / sx, y0 + (pos.y() - oy) / sy
 
     def to_screen(self, x, y):
+        """Image position to screen pixels (needs a rendered frame).
+
+        Args:
+            x (float): image x, px (whole numbers are pixel edges).
+            y (float): image y, px.
+
+        Returns:
+            tuple[float, float]: (x, y) in the widget, screen px.
+        """
         ox, oy, x0, y0, sx, sy = self.map
         return ox + (x - x0) * sx, oy + (y - y0) * sy
 
     def paintEvent(self, event):
+        """Paint the rendered frame and everything on it.
+
+        In this order: selection and lock / focus boxes, the dashed line, star circles, markers, polar
+        alignment marks, crosshair, compass, zoom note and banner.
+
+        Args:
+            event (QtGui.QPaintEvent): the paint event.
+        """
         p = QtGui.QPainter(self)
         p.fillRect(self.rect(), QtCore.Qt.black)
         if self.qimg is None:
@@ -240,8 +308,13 @@ class ImageView(QtWidgets.QWidget):
     CROSS_GAP_PX = 18               # the open middle of the crosshair (screen px)
 
     def paint_crosshair(self, p):
-        """A crosshair through the image centre, across the whole image, its middle left open
-        (the star there stays visible)."""
+        """A crosshair through the image centre, across the whole image.
+
+        Its middle is left open (the star there stays visible).
+
+        Args:
+            p (QtGui.QPainter): the active painter of the view.
+        """
         w, h = self.img_size
         cx, cy = self.to_screen(w / 2, h / 2)
         x0, y0 = self.to_screen(0, 0)
@@ -255,8 +328,15 @@ class ImageView(QtWidgets.QWidget):
             p.drawLine(QtCore.QPointF(*a), QtCore.QPointF(*b))
 
     def paint_compass(self, p, length=34):
-        """N and E arrows in the lower-right corner (top right: the Record button, top left: the
-        zoom note, bottom left: the banner), from the plate solution (as in the analysis)."""
+        """N and E arrows in the lower-right corner, from the plate solution (as in the analysis).
+
+        The other corners are taken: top right the Record button, top left the zoom note, bottom left
+        the banner.
+
+        Args:
+            p (QtGui.QPainter): the active painter of the view.
+            length (float): length of the arrows, screen px.
+        """
         ox, oy = self.width() - 58.0, self.height() - 58.0
         pen = QtGui.QPen(QtGui.QColor("#ffa726"), 2)
         pen.setCosmetic(True)
@@ -270,8 +350,13 @@ class ImageView(QtWidgets.QWidget):
             p.drawText(QtCore.QPointF(ox + ux * (length + 12) - 4, oy + uy * (length + 12) + 5), label)
 
     def paint_markers(self, p):
-        """Four ticks around each star, starting outside its image (the star stays visible),
-        and the label up and to the right of the upper-right tick, on a dark box."""
+        """Four ticks around each star of `markers`, starting outside its image (the star stays visible).
+
+        The label goes up and to the right of the upper-right tick, on a dark box.
+
+        Args:
+            p (QtGui.QPainter): the active painter of the view.
+        """
         for x, y, r, text, color in self.markers:
             cx, cy = self.to_screen(x + 0.5, y + 0.5)
             if not (-50 < cx < self.width() + 50 and -50 < cy < self.height() + 50):
@@ -291,6 +376,11 @@ class ImageView(QtWidgets.QWidget):
                 p.drawText(br, QtCore.Qt.AlignCenter, text)
 
     def wheelEvent(self, e):
+        """Mouse wheel: zoom by 1.25 per notch (1 to MAX_ZOOM) around the image point under the cursor.
+
+        Args:
+            e (QtGui.QWheelEvent): the wheel event.
+        """
         if self.map is None:
             return
         new = min(max(self.zoom * 1.25 ** (e.angleDelta().y() / 120), 1.0), self.MAX_ZOOM)
@@ -308,6 +398,13 @@ class ImageView(QtWidgets.QWidget):
         return abs(pos.y() - self.to_screen(0, self.hline[0] + 0.5)[1]) <= 5
 
     def mousePressEvent(self, e):
+        """Left button pressed: hand the point to pick_callback (once), or start a drag.
+
+        A drag moves the dashed line when it starts on it, draws a rectangle in select mode, else pans.
+
+        Args:
+            e (QtGui.QMouseEvent): the mouse event.
+        """
         if self.map is None or e.button() != QtCore.Qt.LeftButton:
             return
         if self.pick_callback is not None:            # one click: a star picked
@@ -324,6 +421,11 @@ class ImageView(QtWidgets.QWidget):
             self.drag = ("pan", event_pos(e), self.center or (W / 2, H / 2))
 
     def mouseMoveEvent(self, e):
+        """Mouse moved: note the image point under it, and go on with the drag or set the cursor shape.
+
+        Args:
+            e (QtGui.QMouseEvent): the mouse event.
+        """
         if self.map is None:
             return
         self.cursor_img = self.to_image(event_pos(e))
@@ -346,6 +448,11 @@ class ImageView(QtWidgets.QWidget):
             self.update()
 
     def mouseReleaseEvent(self, e):
+        """End of a drag: emit selected for a drawn rectangle, hline_moved for the dashed line.
+
+        Args:
+            e (QtGui.QMouseEvent): the mouse event.
+        """
         if self.drag is not None and self.drag[0] == "select" and self.band is not None:
             W, H = self.img_size
             x0, y0, x1, y1 = self.band
@@ -356,7 +463,17 @@ class ImageView(QtWidgets.QWidget):
         self.update()
 
     def leaveEvent(self, e):
+        """The mouse left the view: no image point under it any more.
+
+        Args:
+            e (QtCore.QEvent): the leave event.
+        """
         self.cursor_img = None
 
     def mouseDoubleClickEvent(self, e):
+        """Double-click: show the whole image again.
+
+        Args:
+            e (QtGui.QMouseEvent): the mouse event.
+        """
         self.reset_view()

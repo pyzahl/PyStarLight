@@ -27,13 +27,27 @@ _table = None
 
 
 def key(text):
-    """'Alpha  UMi' -> 'alfumi', "Barnard's Star" -> 'barnardsstar', 'mu. Cep' -> 'mucep'."""
+    """The form in which names are compared.
+
+    'Alpha  UMi' -> 'alfumi', "Barnard's Star" -> 'barnardsstar', 'mu. Cep' -> 'mucep'.
+
+    Args:
+        text (str | None): a name or designation.
+
+    Returns:
+        str: lower-case letters and digits, Greek letters as SIMBAD abbreviates them.
+    """
     words = re.findall(r"[a-z0-9]+", str(text or "").lower())
     return "".join(GREEK.get(w, w) for w in words)
 
 
 def table():
-    """{key: (name, entry)} for the names and the main designations (names win)."""
+    """The names and the main designations (names win), read once.
+
+    Returns:
+        dict[str, tuple[str, list]]: key() -> (name, entry [ra, dec, pmra, pmdec, mag, designation]);
+        empty when the file does not read.
+    """
     global _table
     if _table is None:
         path = os.path.join(os.path.dirname(__file__), "star_names.json")
@@ -52,8 +66,15 @@ def table():
 
 
 def lookup(text):
-    """{'name', 'designation', 'ra', 'dec' (J2000), 'pmra', 'pmdec' (mas/yr), 'mag'} of a named
-    star, None if the text is no name in the table."""
+    """A named star.
+
+    Args:
+        text (str | None): its name or main designation.
+
+    Returns:
+        dict | None: 'name', 'designation', 'ra', 'dec' (J2000 deg), 'pmra' (with cos dec), 'pmdec'
+        (mas/yr), 'mag'; None if the text is no name in the table.
+    """
     k = key(text)
     hit = table().get(k) if k else None
     if hit is None:
@@ -64,6 +85,14 @@ def lookup(text):
 
 
 def decimal_year(when=None):
+    """A time as decimal year.
+
+    Args:
+        when (datetime.datetime | None): aware time (None: now).
+
+    Returns:
+        float: e.g. 2026.5.
+    """
     when = when or datetime.now(timezone.utc)
     start = datetime(when.year, 1, 1, tzinfo=timezone.utc)
     end = datetime(when.year + 1, 1, 1, tzinfo=timezone.utc)
@@ -71,8 +100,17 @@ def decimal_year(when=None):
 
 
 def position(star, epoch=None):
-    """(ra, dec) deg of a lookup() result at a decimal year (default now): J2000 + proper motion
-    (pmra includes cos dec, as SIMBAD's). Linear: < 0.1" in 30 years but for the fastest stars."""
+    """Where a star is at an epoch: J2000 + proper motion.
+
+    Linear: < 0.1" in 30 years but for the fastest stars.
+
+    Args:
+        star (dict): from lookup() (pmra includes cos dec, as SIMBAD's).
+        epoch (float | None): decimal year (None: now).
+
+    Returns:
+        tuple[float, float]: (ra, dec), deg, ICRS axes.
+    """
     years = (epoch if epoch is not None else decimal_year()) - 2000.0
     dec = star["dec"] + star["pmdec"] * years / 3.6e6
     cosd = math.cos(math.radians(star["dec"]))

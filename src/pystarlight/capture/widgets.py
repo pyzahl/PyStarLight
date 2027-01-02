@@ -47,7 +47,15 @@ QAbstractScrollArea::corner, QSizeGrip, QMainWindow::separator {{ background: #0
 
 
 def night_color(color, night):
-    """A colour as shown: in night mode a red of the same brightness (dimmed), else itself."""
+    """A colour as shown: in night mode a red of the same brightness (dimmed), else itself.
+
+    Args:
+        color (str | QtGui.QColor): the daytime colour.
+        night (bool): night mode is on.
+
+    Returns:
+        QtGui.QColor: the colour to draw with (alpha kept).
+    """
     c = QtGui.QColor(color)
     if not night:
         return c
@@ -63,6 +71,12 @@ class CollapsibleBox(QtWidgets.QWidget):
     toggled = Signal(bool)                   # True: open
 
     def __init__(self, title, opened=True):
+        """Build the section: a title button with an arrow over the body, whose grid takes the contents.
+
+        Args:
+            title (str): the section's title.
+            opened (bool): start unfolded.
+        """
         super().__init__()
         self.title = title
         self.summary = ""
@@ -89,6 +103,11 @@ class CollapsibleBox(QtWidgets.QWidget):
         self.toggled.emit(opened)
 
     def set_summary(self, text):
+        """Set the text shown after the title while the section is folded.
+
+        Args:
+            text (str): the summary ('' for none).
+        """
         if text != self.summary:
             self.summary = text
             self._title()
@@ -100,6 +119,14 @@ class CollapsibleBox(QtWidgets.QWidget):
 
 
 def grid_box(title):
+    """A titled group box with a grid layout whose second column takes the spare width.
+
+    Args:
+        title (str): the box's title.
+
+    Returns:
+        tuple[QtWidgets.QGroupBox, QtWidgets.QGridLayout]: the box and its grid.
+    """
     box = QtWidgets.QGroupBox(title)
     grid = QtWidgets.QGridLayout(box)
     grid.setColumnStretch(1, 1)
@@ -107,9 +134,17 @@ def grid_box(title):
 
 
 def zscale(img):
-    """IRAF zscale display limits (as pystarlight-view): faint stars without burning out the
-    sky. Large frames are subsampled first (zscale samples ~1000 pixels anyway); the odd step
-    keeps all colours of a Bayer mosaic."""
+    """IRAF zscale display limits (as pystarlight-view): faint stars without burning out the sky.
+
+    Large frames are subsampled first (zscale samples ~1000 pixels anyway); the odd step keeps all
+    colours of a Bayer mosaic.
+
+    Args:
+        img (numpy.ndarray): the image, raw values.
+
+    Returns:
+        tuple[float, float]: black and white level, raw values.
+    """
     from astropy.visualization import ZScaleInterval
     img = np.asarray(img)
     step = 2 * (int(np.sqrt(img.size / 250_000)) // 2) + 1
@@ -124,6 +159,15 @@ class LevelsBox(QtWidgets.QGroupBox):
     changed = Signal()
 
     def __init__(self, image, gamma=1.0, full=None):
+        """Build the Display box: Black / White sliders and numbers, Auto, Full, per frame and gamma.
+
+        Args:
+            image (Callable[[], numpy.ndarray | None]): gives the shown image (raw values), None without
+                one.
+            gamma (float): display gamma at the start.
+            full (Callable[[], tuple[float, float]] | None): gives the raw value range for the "Full"
+                button; None: no such button.
+        """
         super().__init__("Display")
         self.image, self.full = image, full
         self.auto, self.per_frame = True, False
@@ -167,18 +211,37 @@ class LevelsBox(QtWidgets.QGroupBox):
 
     @property
     def gamma(self):
+        """Display gamma of the spin box (> 1 brightens faint detail)."""
         return self.gamma_spin.value()
 
     @staticmethod
     def useful_range(img, lo, hi):
-        """Levels slider range: the useful part of the histogram, not up to saturated stars."""
+        """Levels slider range: the useful part of the histogram, not up to saturated stars.
+
+        Args:
+            img (numpy.ndarray): the shown image, raw values.
+            lo (float): black level, raw value.
+            hi (float): white level, raw value.
+
+        Returns:
+            tuple[float, float]: the sliders' smallest and largest value, raw values (always includes lo
+                and hi).
+        """
         p_lo, p_hi = (float(v) for v in np.percentile(img[::4, ::4], (0.1, 99.9)))
         span = max(hi - lo, 1.0)
         return min(p_lo, lo), max(p_hi, hi + 4 * span)
 
     def set_levels(self, lo, hi, manual=True, reset_range=False, slider_range=None):
-        """Black / white point. manual=False: set by auto levels. reset_range: slider range
-        from the shown image (else it only grows); slider_range: exactly this range."""
+        """Set the black / white point, move the sliders and numbers along and emit changed.
+
+        Args:
+            lo (float): black level, raw value.
+            hi (float): white level, raw value (kept at least 1 above lo).
+            manual (bool): set by the user, which ends the automatic levels; False: set by auto levels.
+            reset_range (bool): slider range from the shown image (else it only grows).
+            slider_range (tuple[float, float] | None): exactly this slider range (widened only to hold
+                lo and hi).
+        """
         self.lo, self.hi = float(lo), float(max(hi, lo + 1.0))
         if manual:
             self.auto = False
@@ -206,11 +269,18 @@ class LevelsBox(QtWidgets.QGroupBox):
             self.set_levels(*zscale(img), manual=False, reset_range=True)
 
     def full_levels(self):
+        """The "Full" button: manual levels over the whole raw value range given by full()."""
         lo, hi = self.full()
         self.set_levels(lo, hi, manual=True, slider_range=(lo, hi))
 
     def new_image(self):
-        """The shown image changed: True if per-frame auto levels were set (changed emitted)."""
+        """The shown image changed: with per-frame auto levels, move them towards its zscale.
+
+        Small changes are smoothed (LEVELS_SMOOTH), a jump larger than the window is taken at once.
+
+        Returns:
+            bool: True if per-frame auto levels were set (changed emitted).
+        """
         img = self.image()
         if self.auto and self.per_frame and img is not None:
             lo, hi = zscale(img)
@@ -223,7 +293,12 @@ class LevelsBox(QtWidgets.QGroupBox):
         return False
 
     def on_level(self, lo, hi):
-        """User moved a black / white slider or spin box: manual levels."""
+        """User moved a black / white slider or spin box: manual levels, black kept below white.
+
+        Args:
+            lo (float | None): new black level, raw value; None: unchanged.
+            hi (float | None): new white level, raw value; None: unchanged.
+        """
         lo = self.lo if lo is None else float(lo)
         hi = self.hi if hi is None else float(hi)
         if hi <= lo:                        # keep black below white
@@ -234,12 +309,24 @@ class LevelsBox(QtWidgets.QGroupBox):
         self.set_levels(lo, hi, manual=True)
 
     def on_per_frame(self, on):
+        """The "per frame" check box: on recomputes the automatic levels now and on every frame.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         self.per_frame = on
         if on:
             self.auto_levels()
 
     def lut(self, n, scale=1.0):
-        """Raw value (0..n-1) -> 8 bit through the levels and gamma; scale: the image holds
-        raw values times this."""
+        """Look-up table raw value (0..n-1) -> 8 bit through the levels and gamma.
+
+        Args:
+            n (int): number of raw values.
+            scale (float): the image holds raw values times this.
+
+        Returns:
+            numpy.ndarray: n display values, uint8.
+        """
         x = (np.arange(n, dtype=np.float32) / scale - self.lo) / max(self.hi - self.lo, 1e-6)
         return np.round(255.0 * np.clip(x, 0.0, 1.0) ** (1.0 / self.gamma)).astype(np.uint8)

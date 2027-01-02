@@ -30,8 +30,17 @@ JOG_BUTTON_PX = 36
 
 
 def driver_combo(entries, current):
-    """A combo of (label, executable) entries plus '(none)', `current` selected (kept even when
-    it is not installed here: a remote server may have it)."""
+    """A combo box of INDI drivers plus '(none)', with `current` selected.
+
+    A current driver that is not installed here is kept in the list: a remote server may have it.
+
+    Args:
+        entries (list[tuple[str, str]]): (label, executable) of the installed drivers.
+        current (str | None): executable to select; None or '' selects '(none)'.
+
+    Returns:
+        QtWidgets.QComboBox: the combo, the executable as each entry's data.
+    """
     combo = QtWidgets.QComboBox()
     combo.addItem(NO_DRIVER, "")
     for label, exe in sorted(entries, key=lambda e: (e[0].lower(), e[1])):
@@ -47,13 +56,26 @@ def driver_combo(entries, current):
 
 
 def narrow(combo, chars=10):
-    """A combo box that does not widen the panel to its longest entry (the list still shows it)."""
+    """Keep a combo box from widening the panel to its longest entry (the list still shows it).
+
+    Args:
+        combo (QtWidgets.QComboBox): the combo box.
+        chars (int): its width, in characters.
+    """
     combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
     combo.setMinimumContentsLength(chars)
     combo.view().setMinimumWidth(260)
 
 
 def motion(st):
+    """What the mount does, in words.
+
+    Args:
+        st (dict): the mount's status().
+
+    Returns:
+        str: 'slewing', 'parked', 'tracking', 'not tracking' or 'tracking not reported'.
+    """
     return ("slewing" if st["slewing"] else "parked" if st["parked"] else
             "tracking" if st["tracking"] else
             "tracking not reported" if st["tracking"] is None else "not tracking")
@@ -61,6 +83,11 @@ def motion(st):
 
 class MountDock(QtWidgets.QDockWidget):
     def __init__(self, main):
+        """Build the Mount dock and its INDI settings dialog from the config's [indi], start the 500 ms timer.
+
+        Args:
+            main (MainWindow): the camera window.
+        """
         super().__init__("Mount", main)
         self.setObjectName("dock_mount")         # saveState / restoreState
         self.main = main
@@ -205,6 +232,7 @@ class MountDock(QtWidgets.QDockWidget):
 
     # ---- INDI settings (a window of their own, menu INDI Telescope Controls) ----
     def make_settings_dialog(self):
+        """Build the INDI settings dialog: drivers, connection, port, server."""
         d = self.settings_dialog = QtWidgets.QDialog(self.main)
         d.setWindowTitle("INDI settings")
         form = QtWidgets.QFormLayout(d)
@@ -244,11 +272,18 @@ class MountDock(QtWidgets.QDockWidget):
         form.addRow(close)
 
     def show_settings(self):
+        """The menu entry INDI settings: show the dialog, in front."""
         self.settings_dialog.show()
         self.settings_dialog.raise_()
 
     # ---- connection ----
     def on_connect(self):
+        """The Connect / Disconnect button.
+
+        Connect saves the INDI settings (into a config in use, never a new one), then in a thread starts
+        the server if wanted, connects, and finds the mount (site and time set) and the focuser. Errors
+        go to the message line.
+        """
         if self.client is not None:
             self.disconnect_indi()
             return
@@ -312,6 +347,7 @@ class MountDock(QtWidgets.QDockWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def disconnect_indi(self):
+        """Stop a jog, close the connection and stop the INDI server if it was started here."""
         self.job = None
         if self.mount is not None and self.client is not None and self.client.connected:
             try:
@@ -326,7 +362,12 @@ class MountDock(QtWidgets.QDockWidget):
         self.client = self.server = self.mount = self.focuser = None
 
     def site(self):
-        """(lat, lon, alt_m) from the GPS fix, else the config's [observer] site; None."""
+        """The observing site: the GPS fix, else the config's [observer] site.
+
+        Returns:
+            tuple[float, float, float] | None: (latitude in deg, longitude in deg, altitude in m); None
+                when neither is known.
+        """
         meta = station_header.site_meta(self.main.c.gps, localconfig.section("observer"))
         if meta.get("latitude") is None or meta.get("longitude") is None:
             return None
@@ -334,9 +375,16 @@ class MountDock(QtWidgets.QDockWidget):
 
     # ---- target ----
     def target(self):
-        """The target field as (ra, dec) J2000: RA Dec as typed, or a star's name: one named on
-        the image by the last plate solve, or the target looked up in the stack panel (no
-        network needed for either)."""
+        """The target field as a J2000 position.
+
+        RA Dec as typed, a star's proper name (offline table), the Moon or a planet (where it is now), a
+        star named on the image by the last plate solve, or the target looked up in the stack panel (no
+        network needed for any of them).
+
+        Returns:
+            tuple[float, float] | None: (ra, dec) J2000, deg; None when not understood (the reason goes
+                to the message line).
+        """
         text = self.target_edit.text()
         try:
             return mt.parse_radec(text)
@@ -361,8 +409,16 @@ class MountDock(QtWidgets.QDockWidget):
         return found
 
     def named_star(self, text):
-        """(ra, dec) of a star of that name among the plate solve's named stars and the stack
-        panel's target, None if it is not there. Spaces, hyphens and case do not matter."""
+        """Look a name up among the plate solve's named stars and the stack panel's target.
+
+        Spaces, hyphens and case do not matter.
+
+        Args:
+            text (str): the star's name.
+
+        Returns:
+            tuple[float, float] | None: (ra, dec) J2000, deg; None if it is not there.
+        """
         def key(s):
             return "".join(ch for ch in str(s).lower() if ch.isalnum())
         want = key(text)
@@ -378,10 +434,20 @@ class MountDock(QtWidgets.QDockWidget):
         return None
 
     def set_target(self, ra, dec):
+        """Write a position into the target field.
+
+        Args:
+            ra (float): right ascension J2000, deg.
+            dec (float): declination J2000, deg.
+        """
         self.target_edit.setText(f"{mt.hms(ra).replace('h', ':').replace('m', ':').rstrip('s')} "
                                  f"{mt.dms(dec).replace('°', ':').replace('′', ':').rstrip('″')}")
 
     def on_from_target(self):
+        """The From target button: the camera window's target into the target field.
+
+        The Moon and planets go in by name (Goto / Sync compute the position then), others as RA Dec.
+        """
         name = self.main.target_name()
         if bodies.is_body(name):                     # by name: Goto / Sync compute it then
             self.target_edit.setText(name)
@@ -392,6 +458,7 @@ class MountDock(QtWidgets.QDockWidget):
                           "type RA Dec here")
 
     def on_from_solve(self):
+        """The From solve button: the centre of the last plate solve into the target field."""
         sol = self.main.solution
         if sol:
             self.set_target(sol["center"]["ra"], sol["center"]["dec"])
@@ -411,9 +478,22 @@ class MountDock(QtWidgets.QDockWidget):
         self.error = "click on the image where to center"
 
     def click_target(self, x, y):
-        """J2000 target that brings live-image pixel (x, y) to the middle: its offset from the image
-        centre, taken through the last solution's WCS (scale, orientation), applied to where the
-        mount says it points (so a field moved since the solve still works)."""
+        """The J2000 target that brings a live-image pixel to the middle.
+
+        Its offset from the image centre, taken through the last solution's WCS (scale, orientation), is
+        applied to where the mount says it points (so a field moved since the solve still works).
+
+        Args:
+            x (float): clicked column of the live image, px.
+            y (float): clicked row, px.
+
+        Returns:
+            tuple[tuple[float, float], float]: (ra, dec) J2000 in deg, and the offset from the middle in
+                deg.
+
+        Raises:
+            RuntimeError: the mount reports no position.
+        """
         from astropy.io import fits
         from astropy.wcs import WCS
         main, c = self.main, self.main.c
@@ -431,6 +511,12 @@ class MountDock(QtWidgets.QDockWidget):
         return mt.offset_by(*here, pa, sep), sep
 
     def on_click_picked(self, x, y):
+        """The click after Click & center: its position becomes the target, then the Center loop runs.
+
+        Args:
+            x (float): clicked column of the live image, px.
+            y (float): clicked row, px.
+        """
         try:
             (ra, dec), sep = self.click_target(x, y)
         except Exception as e:
@@ -442,8 +528,14 @@ class MountDock(QtWidgets.QDockWidget):
 
     # ---- motion ----
     def note_goto(self, t):
-        """A goto to t (J2000): the night's target folders follow it (a new one 2 deg or more away,
-        named after the target if it is one, not RA Dec) and the session log notes it."""
+        """Tell the night's target folders and the session log about a goto.
+
+        The folders follow the target (a new one 2 deg or more away, named after the target if it has a
+        name, not for a typed RA Dec).
+
+        Args:
+            t (tuple[float, float]): the goto's (ra, dec) J2000, deg.
+        """
         text = self.target_edit.text().strip()
         try:
             mt.parse_radec(text)
@@ -456,11 +548,23 @@ class MountDock(QtWidgets.QDockWidget):
             layout.log(f"goto {mt.hms(t[0])} {mt.dms(t[1])}{' ' + name if name else ''}")
 
     def note_sync(self, ra, dec, why):
+        """Write a sync into the session log.
+
+        Args:
+            ra (float): right ascension J2000, deg.
+            dec (float): declination J2000, deg.
+            why (str): where the position is from ('target', 'plate solve').
+        """
         layout = self.main.data_layout() if hasattr(self.main, "data_layout") else None
         if layout is not None:
             layout.log(f"sync {mt.hms(ra)} {mt.dms(dec)} ({why})")
 
     def on_goto(self, track=True):
+        """The Goto and Goto, still buttons: slew to the target field's position.
+
+        Args:
+            track (bool): track there (Goto); False: stop tracking on arrival (Goto, still).
+        """
         t = self.target()
         if self.mount is not None and t:
             self.note_goto(t)
@@ -468,12 +572,14 @@ class MountDock(QtWidgets.QDockWidget):
             self.error = ""
 
     def on_sync(self):
+        """The Sync button: tell the mount (in a thread) that it points at the target position."""
         t = self.target()
         if self.mount is not None and t:
             self.note_sync(*t, "target")
             threading.Thread(target=self.mount.sync, args=t, daemon=True).start()
 
     def on_abort(self):
+        """The Abort button: end Solve & sync / Center and stop any goto, slew, homing or jog."""
         self.job = None
         if self.mount is not None:
             self.jogging.clear()
@@ -481,7 +587,15 @@ class MountDock(QtWidgets.QDockWidget):
             self.mount.abort()
 
     def confirm(self, title, text):
-        """A guard against a stray click: Yes / No, No the default."""
+        """A guard against a stray click: Yes / No, No the default.
+
+        Args:
+            title (str): the question box's title.
+            text (str): the question.
+
+        Returns:
+            bool: True for Yes.
+        """
         box = QtWidgets.QMessageBox.question(self, title, text,
                                              QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                                              QtWidgets.QMessageBox.No)
@@ -493,13 +607,22 @@ class MountDock(QtWidgets.QDockWidget):
     night = False
 
     def set_night(self, on):
-        """Night mode on / off: the jog area's tint again in the matching colours."""
+        """Night mode on / off: the jog area's tint again in the matching colours.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.night = on
         self.set_tint(self.tracking_shown)
 
     def set_tint(self, tracking):
-        """The jog area's background: green tracking, red not tracking, plain not connected (night
-        mode: dark green / dark red with a border, a dim red outline)."""
+        """Colour the jog area: green tracking, red not tracking, plain not connected or not reported.
+
+        Night mode: dark green / dark red with a border, or a dim red outline.
+
+        Args:
+            tracking (bool | None): the mount tracks; None: unknown.
+        """
         self.tracking_shown = tracking
         if self.night:
             bg, border = self.NIGHT_TINTS[tracking]
@@ -515,6 +638,7 @@ class MountDock(QtWidgets.QDockWidget):
             tracking, "tracking not reported by the driver" if self.mount else "not connected"))
 
     def on_home(self):
+        """The Home button: after a Yes, slew to the mount's home position."""
         self.job = None
         if self.mount is not None and self.confirm(
                 "Home", f"Slew {self.mount.device} to its home position?\n(any recording keeps running)"):
@@ -525,12 +649,23 @@ class MountDock(QtWidgets.QDockWidget):
                 self.error = str(e)
 
     def on_jog(self, direction, on):
+        """A jog button (N, S, W, E) was pressed or released: start or stop moving that way.
+
+        Args:
+            direction (str): 'N', 'S', 'W' or 'E'.
+            on (bool): True while pressed.
+        """
         if self.mount is None:
             return
         (self.jogging.add if on else self.jogging.discard)(direction)
         self.mount.jog(direction, on)
 
     def on_rate(self, index):
+        """A jog speed was picked: set it and remember it for this mount.
+
+        Args:
+            index (int): its entry in the speed list.
+        """
         element = self.rate_combo.itemData(index)
         if self.mount is not None and element:
             self.mount.set_rate(element)
@@ -552,6 +687,7 @@ class MountDock(QtWidgets.QDockWidget):
         self.rate_combo.setCurrentIndex(max(0, self.rate_combo.findData(current)))
 
     def on_park(self):
+        """The Park / Unpark button: unpark at once, park after a Yes."""
         if self.mount is None:
             return
         if self.mount.parked():
@@ -563,11 +699,16 @@ class MountDock(QtWidgets.QDockWidget):
 
     # ---- plate-solve loop ----
     def on_solve_sync(self):
+        """The Solve & sync button: a new stack, plate-solved, then the mount synced to its centre."""
         if self.mount is not None:
             self.job = {"kind": "sync", "phase": "stack", "count": self.main.solve_count}
             self.main.on_stack_button("solve")
 
     def on_center(self):
+        """The Center button: goto the target, then solve, sync and go again until it is centred.
+
+        At most CENTER_ROUNDS rounds, done within CENTER_TOLERANCE_DEG; step_job() does the steps.
+        """
         t = self.target()
         if self.mount is None or not t:
             return
@@ -636,6 +777,11 @@ class MountDock(QtWidgets.QDockWidget):
 
     # ---- status ----
     def poll(self):
+        """Timer (every 500 ms): advance Solve & sync / Center and show the mount's state.
+
+        Also notices a lost connection, stops a jog whose button is no longer down and tells the
+        simulated camera and the camera window where the mount points.
+        """
         connected = self.mount is not None and self.client is not None and self.client.connected
         if self.client is not None and not self.client.connected and not self.busy:
             self.error = self.error or f"INDI connection lost ({self.client.error or 'server gone'})"
@@ -704,8 +850,14 @@ class MountDock(QtWidgets.QDockWidget):
 
     # ---- the field moves with a slew: markers and star lock follow (camera window) ----
     def watch_slew(self, st):
-        """A slew starting: the camera window is told (the lock stops); ending: told the shift of
-        the field it expects, in pixels, from the positions before and after."""
+        """Tell the camera window about slews: the markers and the star lock follow.
+
+        At the start field_moving() is called (the lock stops), at the end field_moved() with the shift
+        of the field it expects, from the positions before and after.
+
+        Args:
+            st (dict): the mount's status().
+        """
         slewing = bool(st["slewing"])
         pos = (st["ra"], st["dec"]) if st["ra"] is not None else None
         if slewing and not getattr(self, "was_slewing", False):
@@ -722,8 +874,15 @@ class MountDock(QtWidgets.QDockWidget):
         self.was_slewing = slewing
 
     def field_shift(self, before, after):
-        """(dx, dy) px the stars move on the image when the mount goes from `before` to `after`
-        (ra, dec), by the last plate solution's WCS; None when either is not known."""
+        """How far the stars move on the image between two pointings, by the last plate solution's WCS.
+
+        Args:
+            before (tuple[float, float] | None): (ra, dec) J2000 before, deg.
+            after (tuple[float, float] | None): (ra, dec) J2000 after, deg.
+
+        Returns:
+            tuple[float, float] | None: (dx, dy), px; None when a position or the solution is not known.
+        """
         sol = getattr(self.main, "solution", None)
         if not before or not after or not sol or not sol.get("wcs"):
             return None
@@ -737,13 +896,18 @@ class MountDock(QtWidgets.QDockWidget):
             return None
 
     def summary(self):
-        """One line for the camera window's status bar ('' when not connected)."""
+        """One line for the camera window's status bar.
+
+        Returns:
+            str: the mount and what it does, '' when not connected.
+        """
         if self.mount is None:
             return ""
         st = self.mount.status()
         return f"{st['device']}: {motion(st)}"
 
     def shutdown(self):
+        """The camera window closes: stop the timer and disconnect."""
         self.timer.stop()
         self.disconnect_indi()
 

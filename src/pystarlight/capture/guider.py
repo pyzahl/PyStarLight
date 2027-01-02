@@ -77,6 +77,12 @@ class Settings:
     diverge_windows = 4     # corrections in a row with a growing error: guiding off
 
     def __init__(self, **kw):
+        """Settings with some values changed.
+
+        Args:
+            **kw (object): values by setting name, converted to the default's type; unknown names are
+                ignored.
+        """
         for k, v in kw.items():
             default = getattr(Settings, k, None)
             if default is not None and not callable(default):
@@ -87,11 +93,23 @@ class Settings:
 # Measuring
 # ---------------------------------------------------------------------------
 def measure(img, x, y, r, ap=None):
-    """One star in the box of half size r around (x, y): dict x, y (centroid), flux (circular
-    aperture `ap` around the centroid, sky from the box edge), fwhm, snr, peak (raw), or None
-    (outside the frame, nothing above the noise). Centroid and width from the pixels above 20 %
-    of the peak (and 3 sigma): the width is that of the core, smaller than the true FWHM but
-    the same for every frame; a hot pixel is one pixel, no width."""
+    """One star in the box of half size r around (x, y).
+
+    Centroid and width from the pixels above 20 % of the peak (and 3 sigma): the width is that of the
+    core, smaller than the true FWHM but the same for every frame; a hot pixel is one pixel, no width.
+
+    Args:
+        img (numpy.ndarray): 2-D image.
+        x (float): expected column of the star, px.
+        y (float): expected row, px.
+        r (int): half size of the box, px.
+        ap (float | None): radius of the flux aperture, px (None: 2 x the width, at least 3).
+
+    Returns:
+        dict | None: x, y (centroid, px), fwhm (px), snr (peak / sky noise), peak (raw, ADU), sky, noise
+        (ADU), flux (circular aperture around the centroid, sky from the box edge, ADU); None outside
+        the frame or with nothing above the noise.
+    """
     h, w = img.shape
     xi, yi = int(round(x)), int(round(y))
     if xi - r < 0 or yi - r < 0 or xi + r >= w or yi + r >= h:
@@ -119,7 +137,17 @@ def measure(img, x, y, r, ap=None):
 
 
 def aperture(d, cx, cy, radius):
-    """Sum of the sky-subtracted box d inside a circle (centre relative to the box centre)."""
+    """Sum of the sky-subtracted box d inside a circle (centre relative to the box centre).
+
+    Args:
+        d (numpy.ndarray): square box (2 r + 1 pixels a side), sky subtracted.
+        cx (float): column of the circle's centre from the box centre, px.
+        cy (float): row of it, px.
+        radius (float): radius of the circle, px.
+
+    Returns:
+        float: the sum, ADU.
+    """
     r = d.shape[0] // 2
     ax = np.arange(-r, r + 1, dtype=np.float32)
     inside = (ax[None, :] - cx) ** 2 + (ax[:, None] - cy) ** 2 <= radius ** 2
@@ -127,7 +155,18 @@ def aperture(d, cx, cy, radius):
 
 
 def target_flux(img, x, y, r, ap):
-    """The target's flux in a fixed aperture at (x, y) (not re-centred), sky from the box edge."""
+    """The target's flux in a fixed aperture at (x, y) (not re-centred), sky from the box edge.
+
+    Args:
+        img (numpy.ndarray): 2-D image.
+        x (float): column of the aperture's centre, px.
+        y (float): row of it, px.
+        r (int): half size of the box, px.
+        ap (float): aperture radius, px.
+
+    Returns:
+        float | None: the flux, ADU; None when the box leaves the frame.
+    """
     h, w = img.shape
     xi, yi = int(round(x)), int(round(y))
     if xi - r < 0 or yi - r < 0 or xi + r >= w or yi + r >= h:
@@ -138,8 +177,20 @@ def target_flux(img, x, y, r, ap):
 
 
 def find_stars(img, r, nsigma=6.0, limit=200):
-    """Star candidates of a whole frame: local maxima of the high-passed image above nsigma x
-    the noise, measured (brightest first). Hot pixels are filtered out first (3 x 3 median)."""
+    """Star candidates of a whole frame, measured.
+
+    Local maxima of the high-passed image above nsigma x the noise. Hot pixels are filtered out first
+    (3 x 3 median).
+
+    Args:
+        img (numpy.ndarray): 2-D image.
+        r (int): half size of the measuring box, px.
+        nsigma (float): detection threshold, x the noise of the high-passed image.
+        limit (int): at most this many peaks are measured (the highest).
+
+    Returns:
+        list[dict]: the stars as measure() gives them, brightest first.
+    """
     f = cv2.medianBlur(np.ascontiguousarray(img, dtype=np.float32), 3)
     hp = f - cv2.GaussianBlur(f, (0, 0), 8)
     sample = hp[::4, ::4]
@@ -158,9 +209,21 @@ def find_stars(img, r, nsigma=6.0, limit=200):
 
 
 def pick(stars, shape, s, full_scale, target=None):
-    """Lock stars from find_stars: unsaturated, bright enough, star-shaped, isolated, away from
-    the edges and from the target; the brightest, then always the one farthest from those chosen
-    (among the brighter half). Returns (chosen, notes)."""
+    """Lock stars from find_stars.
+
+    Unsaturated, bright enough, star-shaped, isolated, away from the edges and from the target; the
+    brightest, then always the one farthest from those chosen (among the brighter half).
+
+    Args:
+        stars (list[dict]): candidates from find_stars(), brightest first.
+        shape (tuple[int, int]): (height, width) of the frame, px.
+        s (Settings): the lock's settings.
+        full_scale (float | None): largest pixel value of the camera, ADU (None: saturation not checked).
+        target (tuple[float, float] | None): (x, y) of the target, px: never a lock star.
+
+    Returns:
+        tuple[list[dict], collections.Counter]: (chosen stars, number of candidates refused by reason).
+    """
     h, w = shape
     bright = [m["fwhm"] for m in stars if m["snr"] >= 2 * s.min_snr and s.min_fwhm <= m["fwhm"] <= s.box / 2]
     fw = np.median(bright[:20]) if bright else 0    # the stars' width (not that of noise / hot pixels)
@@ -198,6 +261,16 @@ class StarLock:
     reads the public fields; LockThread feeds it from the grabber."""
 
     def __init__(self, settings=None, pulse=None, full_scale=None, log=print):
+        """An idle lock.
+
+        Args:
+            settings (Settings | None): the settings (None: the defaults).
+            pulse (Callable[[str, int], None] | None): pulse(direction, ms) sends a guide pulse,
+                direction 'N', 'S', 'W' or 'E'; None: measure only.
+            full_scale (float | None): largest pixel value of the camera, ADU (None: saturated stars are
+                not recognised).
+            log (Callable[[str], None]): takes the messages.
+        """
         self.s = settings or Settings()
         self.pulse = pulse              # pulse(direction, ms) or None: measure only
         self.full_scale = full_scale
@@ -238,8 +311,17 @@ class StarLock:
 
     # ---- control ----
     def lock(self, img, t, target=None):
-        """Choose the lock stars on this frame. target (x, y): never a lock star; its flux is
-        plotted. Returns True when locked."""
+        """Choose the lock stars on this frame.
+
+        Args:
+            img (numpy.ndarray): 2-D frame.
+            t (float): its time, s (monotonic).
+            target (tuple[float, float] | None): (x, y) of the target, px: never a lock star; its flux is
+                plotted.
+
+        Returns:
+            bool: True when locked; False without a usable star (the reason in `message`).
+        """
         cands = find_stars(img, self.s.box)
         chosen, notes = pick(cands, img.shape, self.s, self.full_scale, target)
         if not chosen:
@@ -262,6 +344,11 @@ class StarLock:
         return True
 
     def release(self, note=""):
+        """Give up the lock: idle, guiding off, the CSV log closed.
+
+        Args:
+            note (str): kept as the last event (`note`).
+        """
         self._clear()
         self.guide = False
         self.message = "released"
@@ -271,12 +358,25 @@ class StarLock:
             f.close()
 
     def event(self, text):
+        """Keep a text as the last event (`note`) and log it.
+
+        Args:
+            text (str): what happened.
+        """
         self.note = text
         self.log(f"lock: {text}")
 
     def calibrate(self, t):
-        """Start the calibration (needs a lock and the pulse callback): the field's own drift
-        first (two windows 2 s apart), then pulses north and west."""
+        """Start the calibration (needs a lock and the pulse callback).
+
+        The field's own drift first (two windows 2 s apart), then pulses north and west.
+
+        Args:
+            t (float): time now, s (monotonic).
+
+        Returns:
+            bool: True when started; False without a lock or a pulse callback.
+        """
         if self.pulse is None or not self.ref:
             self.event("calibration needs a lock and a mount that takes guide pulses")
             return False
@@ -291,7 +391,13 @@ class StarLock:
 
     # ---- per frame ----
     def process(self, img, t, utc_s=None):
-        """One frame (2-D array) at monotonic time t; utc_s: its time stamp for the flux plot."""
+        """One frame: measure, and at the end of a window correct, hold or calibrate.
+
+        Args:
+            img (numpy.ndarray): 2-D frame.
+            t (float): its time, s (monotonic).
+            utc_s (float | None): its time stamp for the flux plot, UTC in Unix s (None: not plotted).
+        """
         if self.state == IDLE:
             return
         self.frames += 1
@@ -476,8 +582,12 @@ class StarLock:
         self.message = "the mount slews: waiting"
 
     def moved(self, t, hint=None):
-        """The slew has ended; hint (dx, dy): the expected shift of the field in px (None: not
-        known). The pattern is searched for on the next frames, and the lock re-referenced."""
+        """The slew has ended: search for the pattern on the next frames and re-reference the lock.
+
+        Args:
+            t (float): time now, s (monotonic).
+            hint (tuple[float, float] | None): expected shift (dx, dy) of the field, px (None: not known).
+        """
         if self.state != MOVING:
             return
         self.rebase = True
@@ -535,7 +645,14 @@ class StarLock:
 
     # ---- for the GUI ----
     def rms(self, seconds=60.0):
-        """RMS of the window errors over the last `seconds` (px), None without any."""
+        """RMS of the window errors over the last `seconds`.
+
+        Args:
+            seconds (float): length of the span up to the newest window, s.
+
+        Returns:
+            float | None: RMS length of the error, px; None without any window.
+        """
         if not self.errors:
             return None
         t_end = self.errors[-1][0]
@@ -543,7 +660,11 @@ class StarLock:
         return float(np.sqrt((e ** 2).sum(axis=1).mean()))
 
     def boxes(self):
-        """[(x0, y0, x1, y1, kind)] of the lock stars ('star') and the target ('target')."""
+        """The measuring boxes to draw.
+
+        Returns:
+            list[tuple]: (x0, y0, x1, y1, kind), px, of the lock stars ('star') and the target ('target').
+        """
         b = self.s.box
         out = [(x - b, y - b, x + b, y + b, "star") for x, y in self.pos]
         if self.target is not None and self.state != IDLE:
@@ -553,10 +674,17 @@ class StarLock:
 
 
 class LockThread(threading.Thread):
-    """Feeds a StarLock from the grabber (wants() / put(), as the live stacker) in a thread of
-    its own. lock_request(target) chooses the stars on the next frame."""
+    """Feeds a StarLock from the grabber (wants() / put(), as the live stacker) in a thread of its own.
+    ask('lock', target) chooses the stars on the next frame.
+    """
 
     def __init__(self, lock, decode):
+        """Starts the thread.
+
+        Args:
+            lock (StarLock): the lock to feed.
+            decode (Callable): decode(raw) -> image (2-D, or its first plane is taken).
+        """
         super().__init__(daemon=True)
         self.lock = lock
         self.decode = decode
@@ -567,18 +695,37 @@ class LockThread(threading.Thread):
         self.start()
 
     def wants(self):
+        """Whether the next frame should be offered.
+
+        Returns:
+            bool: True while locked or with a request waiting, and the last frame taken.
+        """
         return (self.lock.state != IDLE or self.request is not None) and self.inbox.empty()
 
     def put(self, raw, exposure_ns, info=None):
+        """Offer a frame; dropped when the last one is still waiting.
+
+        Args:
+            raw (bytes): the camera's buffer, as decode() takes it.
+            exposure_ns (int | None): start of its exposure, UTC ns (None: not known).
+            info (dict | None): not used (the grabber's interface).
+        """
         try:
             self.inbox.put_nowait((raw, exposure_ns))
         except queue.Full:
             pass
 
     def ask(self, *request):
+        """Request something from the lock, done in the thread; a request not yet done is replaced.
+
+        Args:
+            *request (object): ('lock', target (x, y) or None), ('release'[, note]), ('calibrate',),
+                ('moving',) when the mount slews, or ('moved', hint (dx, dy) px or None) after it.
+        """
         self.request = request
 
     def run(self):
+        """The thread's loop: requests first, then the newest frame, until close()."""
         while self.running:
             req = self.request
             if req is not None and req[0] in ("release", "calibrate", "moving", "moved"):
@@ -610,4 +757,5 @@ class LockThread(threading.Thread):
                 self.error = f"lock: {e}"
 
     def close(self):
+        """End the thread (within about 0.2 s)."""
         self.running = False

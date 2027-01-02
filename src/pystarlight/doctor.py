@@ -48,16 +48,42 @@ class Check(NamedTuple):
 
 
 def sync_fix(extra: str) -> str:
+    """The command that installs an extra.
+
+    Args:
+        extra (str): the extra's name in pyproject.toml.
+
+    Returns:
+        str: the installer's command in a checkout, else the pip command.
+    """
     if CHECKOUT:
         return f"{INSTALLER} <your extras> {extra}   (or: uv sync --extra ... --extra {extra})"
     return f'pip install "starlight-photometry[{extra}]"'
 
 
 def version_of(module) -> str:
+    """A module's version.
+
+    Args:
+        module (module): an imported module.
+
+    Returns:
+        str: its `__version__` or `VERSION`, '' if it has neither.
+    """
     return str(getattr(module, "__version__", "") or getattr(module, "VERSION", "") or "")
 
 
 def importable(name: str, extra: str, label: Optional[str] = None) -> Result:
+    """Check that a module imports.
+
+    Args:
+        name (str): the module's import name.
+        extra (str): the extra that brings it, for the fix ('' = a base package).
+        label (str | None): name shown in the message (default: the import name).
+
+    Returns:
+        Result: ok with the version, or missing with the error and the fix.
+    """
     try:
         mod = importlib.import_module(name)
     except Exception as e:  # noqa: BLE001 (any import failure is the finding)
@@ -74,6 +100,11 @@ def importable(name: str, extra: str, label: Optional[str] = None) -> Result:
 # Checks
 # ---------------------------------------------------------------------------
 def check_python() -> Result:
+    """Check the Python version against the repo's .python-version (in a checkout).
+
+    Returns:
+        Result: ok or warn, with the version and the environment's path.
+    """
     v = platform.python_version()
     where = sys.prefix if sys.prefix != sys.base_prefix else sys.executable
     detail = f"{v} ({where})"
@@ -87,6 +118,11 @@ def check_python() -> Result:
 
 
 def check_environment() -> Result:
+    """Check that VIRTUAL_ENV, when set, names the environment that is running.
+
+    Returns:
+        Result: ok without text, or warn.
+    """
     other = os.environ.get("VIRTUAL_ENV")
     if other and Path(other).resolve() != Path(sys.prefix).resolve():
         return Result("warn", f"VIRTUAL_ENV={other} is set but not this environment (uv ignores it, warning)",
@@ -95,6 +131,11 @@ def check_environment() -> Result:
 
 
 def check_tk() -> Result:
+    """Check that this Python has Tk, which the viewer's window needs.
+
+    Returns:
+        Result: ok with Tk's version, or missing with the fix for this system.
+    """
     try:
         import tkinter
     except Exception as e:  # noqa: BLE001
@@ -111,6 +152,11 @@ def check_tk() -> Result:
 
 
 def check_qt() -> Result:
+    """Check that a Qt binding loads (player, camera).
+
+    Returns:
+        Result: ok with the binding's name, or missing.
+    """
     try:
         from pystarlight.capture import qt
     except Exception as e:  # noqa: BLE001
@@ -119,6 +165,11 @@ def check_qt() -> Result:
 
 
 def check_adv2() -> Result:
+    """Check that Adv2 and its native library load.
+
+    Returns:
+        Result: ok, or missing with the fix for the part that fails.
+    """
     try:
         import Adv2  # noqa: F401
     except ImportError as e:
@@ -134,6 +185,11 @@ def check_adv2() -> Result:
 
 
 def check_aravis() -> Result:
+    """Check PyGObject and the Aravis 0.8 typelib (Linux only).
+
+    Returns:
+        Result: ok with both versions, missing, or info on other systems.
+    """
     if not sys.platform.startswith("linux"):
         return Result("info", "Linux only")
     try:
@@ -155,6 +211,11 @@ def check_aravis() -> Result:
 
 
 def check_zwo() -> Result:
+    """Check for ZWO's camera library; never required.
+
+    Returns:
+        Result: ok with the SDK's version, or info.
+    """
     try:
         from pystarlight.capture import asi_cam
         lib = asi_cam.library()
@@ -168,6 +229,12 @@ def check_zwo() -> Result:
 
 
 def check_solver() -> Result:
+    """Check for the offline plate solvers: ASTAP with a star database, `solve-field` with index files;
+    never required.
+
+    Returns:
+        Result: ok, warn (solve-field without index files), or info.
+    """
     try:
         from pystarlight.config import load
         from pystarlight.wcs import solve
@@ -202,6 +269,12 @@ def check_solver() -> Result:
 
 
 def check_settime_helper() -> Result:
+    """Compare the installed root helper that sets the Pi's clock with the repo's (Linux only).
+
+    Returns:
+        Result: ok when they are the same, warn when they differ or cannot be compared, info when it is
+            not installed.
+    """
     if not sys.platform.startswith("linux"):
         return Result("info", "Linux only")
     src = Path(__file__).resolve().parent / "capture" / "settime_helper.py"
@@ -218,6 +291,11 @@ def check_settime_helper() -> Result:
 
 
 def check_config() -> Result:
+    """Check for the private config; only its path is shown, never its content.
+
+    Returns:
+        Result: ok with the path, or info.
+    """
     try:
         from pystarlight import config
         path = config.find_config()
@@ -255,6 +333,14 @@ CHECKS = [
 
 
 def expand(extras) -> set:
+    """Extras with all those they pull in (`EXTRAS_IN`).
+
+    Args:
+        extras (Iterable[str]): names of extras.
+
+    Returns:
+        set[str]: these and the ones they contain.
+    """
     out, todo = set(), list(extras)
     while todo:
         e = todo.pop()
@@ -265,7 +351,15 @@ def expand(extras) -> set:
 
 
 def chosen_extras(arg: Optional[str]) -> tuple[Optional[set], str]:
-    """The extras to hold the install to, and where they came from (None: unknown)."""
+    """The extras to hold the install to, and where they came from (None: unknown).
+
+    Args:
+        arg (str | None): the --extras option: comma-separated names, or 'none'; None: read the
+            installer's .pystarlight-install.json.
+
+    Returns:
+        tuple[set[str] | None, str]: the extras, expanded, and their source ('' if unknown).
+    """
     if arg is not None:
         return expand([] if arg == "none" else [e for e in arg.split(",") if e]), "--extras"
     try:
@@ -276,7 +370,15 @@ def chosen_extras(arg: Optional[str]) -> tuple[Optional[set], str]:
 
 
 def run_checks(extras: Optional[set], out=print) -> int:
-    """Print one line per check (and the fix under it); 1 when something required is missing."""
+    """Print one line per check (and the fix under it); 1 when something required is missing.
+
+    Args:
+        extras (set[str] | None): the extras that must work (None: only the base packages).
+        out (Callable[[str], None]): takes each line.
+
+    Returns:
+        int: 1 when something required is missing, else 0.
+    """
     failed = 0
     for check in CHECKS:
         try:
@@ -299,6 +401,17 @@ def run_checks(extras: Optional[set], out=print) -> int:
 
 
 def main(argv=None) -> int:
+    """Command line of `pystarlight doctor`: run every check and print the report.
+
+    Args:
+        argv (list[str] | None): arguments without the program name (None: sys.argv).
+
+    Returns:
+        int: exit code, 1 when something required is missing.
+
+    Raises:
+        SystemExit: wrong arguments, or --help.
+    """
     import argparse
     p = argparse.ArgumentParser(prog="pystarlight doctor", description=__doc__.split("\n\n")[0])
     p.add_argument("--extras", help="comma-separated extras that must work, e.g. all,camera,aravis "

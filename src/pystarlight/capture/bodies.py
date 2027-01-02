@@ -22,7 +22,17 @@ WGS84_A_KM, WGS84_F = 6378.137, 1 / 298.257223563
 
 
 def body_name(text):
-    """'jupiter ' -> 'Jupiter'; None for anything else. ValueError for the Sun."""
+    """The Moon or planet a text names ('jupiter ' -> 'Jupiter').
+
+    Args:
+        text (str | None): the text.
+
+    Returns:
+        str | None: its name in BODIES; None for anything else.
+
+    Raises:
+        ValueError: the Sun.
+    """
     key = "".join(ch for ch in str(text or "").lower() if ch.isalpha())
     if key in ("sun", "sonne", "sol"):
         raise ValueError("the Sun is not a target here (no solar filter check): never point at it")
@@ -35,6 +45,14 @@ def body_name(text):
 
 
 def is_body(text):
+    """Whether a text names the Moon, a planet or the Sun (refused where it is looked up).
+
+    Args:
+        text (str | None): the text.
+
+    Returns:
+        bool: True when it does.
+    """
     try:
         return body_name(text) is not None
     except ValueError:
@@ -47,9 +65,13 @@ _ephem = None
 
 
 def ephemeris():
-    """'de440s' when jplephem is installed and the file is in astropy's cache already (< 1"),
-    else 'builtin' (vs JPL Horizons: Mercury-Mars < 2", Uranus, Neptune ~5", the Moon ~8",
-    Saturn ~18", Jupiter ~22"). Never downloads: no stall in the field."""
+    """The ephemeris in use; never downloads: no stall in the field.
+
+    Returns:
+        str: 'de440s' when jplephem is installed and the file is in astropy's cache already (< 1"), else
+        'builtin' (vs JPL Horizons: Mercury-Mars < 2", Uranus, Neptune ~5", the Moon ~8", Saturn ~18",
+        Jupiter ~22").
+    """
     global _ephem
     if _ephem is None:
         _ephem = "builtin"
@@ -64,8 +86,15 @@ def ephemeris():
 
 
 def geocentric(name, when=None):
-    """(ra_deg, dec_deg, distance_km): astrometric position of the body from the Earth's centre
-    at UTC `when` (a datetime, default now), ICRS axes, light time included."""
+    """Astrometric position of a body from the Earth's centre, ICRS axes, light time included.
+
+    Args:
+        name (str): a name in BODIES.
+        when (datetime.datetime | None): UTC time (None: now).
+
+    Returns:
+        tuple[float, float, float]: (ra in deg, dec in deg, distance in km).
+    """
     import warnings
 
     import astropy.units as u
@@ -88,8 +117,19 @@ def geocentric(name, when=None):
 
 
 def observer_km(lat_deg, lon_deg, alt_m, jd):
-    """The site's geocentric vector (km) on the ICRS axes at UTC JD: WGS84, mean sidereal time,
-    precessed back to J2000 (nutation and polar motion left out: < 0.1 km)."""
+    """The site's geocentric vector on the ICRS axes.
+
+    WGS84, mean sidereal time, precessed back to J2000 (nutation and polar motion left out: < 0.1 km).
+
+    Args:
+        lat_deg (float): latitude, deg, north positive.
+        lon_deg (float): longitude, deg, east positive.
+        alt_m (float): altitude, m.
+        jd (float): UTC Julian date.
+
+    Returns:
+        tuple[float, float, float]: (x, y, z), km.
+    """
     phi = math.radians(lat_deg)
     e2 = WGS84_F * (2 - WGS84_F)
     n = WGS84_A_KM / math.sqrt(1 - e2 * math.sin(phi) ** 2)
@@ -102,8 +142,20 @@ def observer_km(lat_deg, lon_deg, alt_m, jd):
 
 
 def position(text, site=None, when=None):
-    """(name, ra_deg, dec_deg) J2000 of the Moon or a planet as seen from site (lat, lon, alt_m;
-    None: from the Earth's centre) at UTC `when` (default now). ValueError if it is none."""
+    """The Moon or a planet as seen from a site.
+
+    Args:
+        text (str): its name.
+        site (Sequence[float] | None): (latitude, longitude east positive [, altitude]), deg, deg, m (None:
+            from the Earth's centre).
+        when (datetime.datetime | None): UTC time (None: now).
+
+    Returns:
+        tuple[str, float, float]: (name, ra, dec), J2000 deg.
+
+    Raises:
+        ValueError: not the Moon or a planet, or the Sun.
+    """
     name = body_name(text)
     if name is None:
         raise ValueError(f"not the Moon or a planet: {text!r}")

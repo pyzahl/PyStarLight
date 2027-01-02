@@ -57,6 +57,14 @@ DSLR_PIXEL_UM = {"A7R II": 4.51, "A7RII": 4.51, "ILCE-7RM2": 4.51, "D7000": 4.78
 
 
 def pixel_um_of(model):
+    """Pixel pitch of a known DSLR, for the plate-scale hint.
+
+    Args:
+        model (str | None): the camera's name.
+
+    Returns:
+        float | None: pitch, um; None for a model not in DSLR_PIXEL_UM.
+    """
     m = str(model or "").upper().replace("-", " ").replace("_", " ")
     return next((um for k, um in DSLR_PIXEL_UM.items() if k.upper().replace("-", " ") in m), None)
 
@@ -65,12 +73,24 @@ BAYER_GENICAM = {"RGGB": "BayerRG", "BGGR": "BayerBG", "GRBG": "BayerGR", "GBRG"
 
 
 def gp():
+    """python-gphoto2, imported when used.
+
+    Returns:
+        module: gphoto2.
+
+    Raises:
+        ImportError: it is not installed.
+    """
     import gphoto2
     return gphoto2
 
 
 def available():
-    """'' when python-gphoto2 imports, else why not (for the window and pystarlight doctor)."""
+    """Whether python-gphoto2 imports (for the window and pystarlight doctor).
+
+    Returns:
+        str: '' when it does, else why not.
+    """
     try:
         gp()
     except Exception as e:
@@ -80,7 +100,11 @@ def available():
 
 
 def find_dslrs():
-    """[(model, port)] of the cameras gphoto2 sees ([] without python-gphoto2)."""
+    """The cameras gphoto2 sees.
+
+    Returns:
+        list[tuple[str, str]]: (model, port); [] without python-gphoto2.
+    """
     try:
         g = gp()
     except Exception:
@@ -91,8 +115,14 @@ def find_dslrs():
 
 # ---- shutter speeds and ISO as the camera names them ----
 def shutter_seconds(text):
-    """Seconds of a shutter-speed choice ('1/4000', '0.3', '30', '30"', '2.5s', '1/3s'); None for
-    bulb / time or what is no speed."""
+    """Seconds of a shutter-speed choice as the camera names it.
+
+    Args:
+        text (str): e.g. '1/4000', '0.3', '30', '30"', '2.5s', '1/3s'.
+
+    Returns:
+        float | None: the time, s; None for bulb / time or what is no speed.
+    """
     t = str(text).strip().lower().replace(",", ".").rstrip("s\"″' ").strip()
     if t in ("bulb", "b", "time", "t", "") or "bulb" in t:
         return None
@@ -106,13 +136,29 @@ def shutter_seconds(text):
 
 
 def iso_value(text):
-    """The number of an ISO choice ('1600', 'ISO 1600', '1600 (H)'); None for Auto / others."""
+    """The number of an ISO choice.
+
+    Args:
+        text (str): e.g. '1600', 'ISO 1600', '1600 (H)'.
+
+    Returns:
+        int | None: the ISO; None for Auto / others.
+    """
     m = re.search(r"\d+", str(text))
     return int(m.group()) if m and "auto" not in str(text).lower() else None
 
 
 def nearest(choices, value, key):
-    """The choice whose key(choice) is nearest to value on a log scale; None if none has one."""
+    """The choice nearest to a value on a log scale.
+
+    Args:
+        choices (Iterable[str]): the camera's choices.
+        value (float): the value wanted (> 0).
+        key (Callable): key(choice) -> its value, None when it has none.
+
+    Returns:
+        str | None: the choice; None if none has a value.
+    """
     best, dist = None, math.inf
     for c in choices:
         k = key(c)
@@ -125,14 +171,28 @@ def nearest(choices, value, key):
 
 
 def fnumber_value(text):
-    """4.5 of 'f/4.5' / 'F4.5' / '4.5'; None for 'implicit auto', 'f/0' and the like."""
+    """The number of an aperture choice.
+
+    Args:
+        text (str): e.g. 'f/4.5', 'F4.5', '4.5'.
+
+    Returns:
+        float | None: the f-number; None for 'implicit auto', 'f/0' and the like.
+    """
     m = re.search(r"\d+(\.\d+)?", str(text))
     v = float(m.group()) if m else 0.0
     return v if v > 0 else None
 
 
 def raw_choice(choices):
-    """The image format that is RAW alone ('RAW', 'NEF (Raw)'), None if the camera has none."""
+    """The image format that is RAW alone ('RAW', 'NEF (Raw)').
+
+    Args:
+        choices (Iterable[str]): the camera's image formats.
+
+    Returns:
+        str | None: the choice; None if the camera has none.
+    """
     raw = [c for c in choices if "raw" in c.lower() and "+" not in c and "jpeg" not in c.lower()
            and "jpg" not in c.lower() and "fine" not in c.lower()]
     return raw[0] if raw else None
@@ -150,7 +210,11 @@ class Shot:
     bulb: bool = False
 
     def raw_file(self):
-        """(name, data) of the RAW file, else of the first file."""
+        """The RAW file, else the first file.
+
+        Returns:
+            tuple[str, bytes]: (name, data).
+        """
         for name, data in self.files:
             if not name.lower().endswith((".jpg", ".jpeg")):
                 return name, data
@@ -171,7 +235,19 @@ class Image:
 
 
 def decode(name, data):
-    """Image of a camera file: RAW through rawpy (LibRaw), JPEG through OpenCV."""
+    """Decode a camera file: RAW through rawpy (LibRaw), JPEG through OpenCV.
+
+    Args:
+        name (str): the file's name (.jpg / .jpeg: a JPEG, else RAW).
+        data (bytes): its content.
+
+    Returns:
+        Image: the Bayer mosaic, or the RGB planes of a JPEG.
+
+    Raises:
+        ValueError: not a JPEG despite its name.
+        RuntimeError: a RAW file without rawpy installed.
+    """
     if name.lower().endswith((".jpg", ".jpeg")):
         import cv2
         bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
@@ -200,8 +276,18 @@ def decode(name, data):
 
 
 def preview_rgb(img, width=900):
-    """An 8-bit RGB (h, w, 3) quick look of a photo: debayered with the camera's white balance,
-    black level off, at most `width` wide, stretched for the sky (stretch_rgb)."""
+    """A quick look of a photo.
+
+    Debayered with the camera's white balance, black level off, stretched for the sky (stretch_rgb); a
+    JPEG as it is.
+
+    Args:
+        img (Image): the photo.
+        width (int): at most this wide, px.
+
+    Returns:
+        numpy.ndarray: RGB (h, w, 3), uint8.
+    """
     import cv2
 
     from .decode import BAYER_CODES
@@ -226,9 +312,17 @@ def preview_rgb(img, width=900):
 
 
 def stretch_rgb(rgb):
-    """8-bit RGB of linear RGB: black at the sky (the median), asinh with its knee at 8 x the sky
-    noise, white at 99.97 % of the light: a dark sky, faint stars and a bright core alike (a
-    noisy high-ISO frame does not turn grey)."""
+    """8-bit RGB of linear RGB, stretched for the sky.
+
+    Black at the sky (the median), asinh with its knee at 8 x the sky noise, white at 99.97 % of the
+    light: a dark sky, faint stars and a bright core alike (a noisy high-ISO frame does not turn grey).
+
+    Args:
+        rgb (numpy.ndarray): linear RGB (h, w, 3), float.
+
+    Returns:
+        numpy.ndarray: RGB (h, w, 3), uint8.
+    """
     lum = rgb[::2, ::2].mean(axis=2)
     bg = float(np.median(lum))
     noise = 1.4826 * float(np.median(np.abs(lum - bg)))
@@ -241,7 +335,17 @@ def stretch_rgb(rgb):
 
 
 def fits_cards(img, shot, header_cards):
-    """FITS cards of a DSLR photo: photo.header's (time, site, target, ...) and the camera's."""
+    """FITS cards of a DSLR photo: photo.header's (time, site, target, ...) and the camera's.
+
+    Args:
+        img (Image): the decoded photo.
+        shot (Shot): the capture (time, settings, files).
+        header_cards (Iterable[tuple]): (key, value[, comment]) from photo.header(); DATE-OBS and BITDEPTH
+            are replaced.
+
+    Returns:
+        list[tuple]: (key, value[, comment]).
+    """
     cards = list(header_cards)
     s = shot.settings
     cards = [c for c in cards if c[0] not in ("DATE-OBS", "BITDEPTH")]
@@ -268,8 +372,18 @@ def fits_cards(img, shot, header_cards):
 
 
 def save_files(shot, out_dir, name):
-    """The camera's own files as <name>_<UTC>Z_photo.<ext> in out_dir (-1, -2 ... for a second
-    photo in the same second); [paths], in the order of shot.files."""
+    """Write the camera's own files as <name>_<UTC>Z_photo.<ext>.
+
+    -1, -2 ... are added for a second photo in the same second.
+
+    Args:
+        shot (Shot): the capture.
+        out_dir (str): folder, made when missing.
+        name (str): start of the file names.
+
+    Returns:
+        list[str]: the paths, in the order of shot.files.
+    """
     os.makedirs(out_dir, exist_ok=True)
     stamp = datetime.fromtimestamp(shot.start_ns / 1e9, timezone.utc).strftime("%Y%m%dT%H%M%S")
     base = os.path.join(out_dir, f"{name}_{stamp}Z_photo")
@@ -287,7 +401,16 @@ def save_files(shot, out_dir, name):
 
 
 def save_fits(shot, paths, header_cards):
-    """The FITS of a shot beside its saved files (the RAW one's name, .fits): (path, Image)."""
+    """Write the FITS of a shot beside its saved files (the RAW one's name, .fits).
+
+    Args:
+        shot (Shot): the capture.
+        paths (list[str]): its files from save_files().
+        header_cards (Iterable[tuple]): cards from photo.header().
+
+    Returns:
+        tuple[str, Image]: (path of the FITS, the decoded photo).
+    """
     from .stacker import write_fits
     raw_name = shot.raw_file()[0]
     k = next(i for i, (n, _) in enumerate(shot.files) if n == raw_name)
@@ -298,9 +421,17 @@ def save_fits(shot, paths, header_cards):
 
 
 def save(shot, out_dir, name, header_cards):
-    """The camera's files and a FITS: <name>_<UTC>Z_photo.<ext> and _photo.fits in out_dir.
-    header_cards: photo.header(...) of the main camera's knowledge (site, target, ...).
-    Returns (paths, Image)."""
+    """Write the camera's files and a FITS: <name>_<UTC>Z_photo.<ext> and _photo.fits.
+
+    Args:
+        shot (Shot): the capture.
+        out_dir (str): folder, made when missing.
+        name (str): start of the file names.
+        header_cards (Iterable[tuple]): photo.header(...) of the main camera's knowledge (site, target, ...).
+
+    Returns:
+        tuple[list[str], Image]: (paths, the FITS last; the decoded photo).
+    """
     paths = save_files(shot, out_dir, name)
     fits_path, img = save_fits(shot, paths, header_cards)
     return paths + [fits_path], img
@@ -311,15 +442,24 @@ class FitsSaver(threading.Thread):
     a second: the program's cadence must not wait for it). put(shot, paths, cards)."""
 
     def __init__(self):
+        """Starts the thread; `written` counts the files, `errors` keeps what failed."""
         super().__init__(daemon=True)
         self.inbox = queue.Queue()
         self.written, self.errors = 0, []
         self.start()
 
     def put(self, shot, paths, cards):
+        """Queue a photo.
+
+        Args:
+            shot (Shot): the capture.
+            paths (list[str]): its files from save_files().
+            cards (Iterable[tuple]): cards from photo.header().
+        """
         self.inbox.put((shot, paths, cards))
 
     def run(self):
+        """The thread's loop: writes what is queued until close()."""
         while True:
             item = self.inbox.get()
             if item is None:
@@ -331,6 +471,11 @@ class FitsSaver(threading.Thread):
                 self.errors.append(f"FITS of {os.path.basename(item[1][0])}: {e}")
 
     def close(self, timeout=30.0):
+        """Write what is still queued and end the thread.
+
+        Args:
+            timeout (float): wait at most this long, s.
+        """
         self.inbox.put(None)
         self.join(timeout)
 
@@ -341,15 +486,40 @@ class ProgramCamera:
     left on the camera's card, where the camera has a card target, else downloaded)."""
 
     def __init__(self, dslr, out_dir, name, header=lambda shot: []):
+        """The camera of a program.
+
+        Args:
+            dslr (Dslr): the connected camera.
+            out_dir (str): folder of the photos.
+            name (str): start of their file names.
+            header (Callable[[Shot], list]): header(shot) -> FITS cards (photo.header()).
+        """
         self.dslr, self.out_dir, self.name, self.header = dslr, out_dir, name, header
         self.saver = None
         self.has_card = any("card" in str(c).lower() for c in dslr.choices("target"))
         self.notes = []
 
     def prepare(self, exposure, shutter):
+        """Set an exposure on the camera before its slot.
+
+        Args:
+            exposure (schedule.Exposure): ISO and f-number.
+            shutter (float | None): shutter time, s (None: as the camera is set).
+        """
         self.dslr.prepare(exposure, shutter)
 
     def release(self, shutter, files):
+        """Take the photo and keep its files.
+
+        Args:
+            shutter (float | None): shutter time, s (None: as the camera is set).
+            files (str): 'files', 'fits' (a FITS too, in the background) or 'card' (left on the camera's card;
+                downloaded when the camera has no card target).
+
+        Returns:
+            tuple[list[str], int, dict]: (paths, [] on the card; UTC ns the release was sent; the camera's
+            settings then).
+        """
         if files == "card" and not self.has_card:
             if not self.notes:
                 self.notes.append(f"{self.dslr.model}: no card target in gphoto2: files downloaded")
@@ -369,6 +539,7 @@ class ProgramCamera:
         return paths, shot.start_ns, shot.settings
 
     def close(self):
+        """Finish writing the FITS files."""
         if self.saver is not None:
             self.saver.close()
 
@@ -378,6 +549,17 @@ class Dslr:
     """One camera through gphoto2. Not thread-safe: use it from one thread (DslrThread)."""
 
     def __init__(self, model="", port="", clock: Callable[[], int] = time.time_ns, g=None):
+        """Connect to a camera.
+
+        Args:
+            model (str): its name as find_dslrs() gives it ('': read from the camera).
+            port (str): its port ('': the first camera).
+            clock (Callable[[], int]): UTC now, ns (the GPS clock when anchored).
+            g (module | None): gphoto2, or a stand-in (None: gp()).
+
+        Raises:
+            RuntimeError: the camera does not open (e.g. held by the desktop's file manager).
+        """
         self.g = g or gp()
         self.clock = clock
         self.names = {}               # meaning -> the camera's config name
@@ -417,10 +599,26 @@ class Dslr:
         return None
 
     def read(self, meaning):
+        """The camera's present value of a setting.
+
+        Args:
+            meaning (str): a key of NAMES ('iso', 'shutter', ...), or a gphoto2 config name.
+
+        Returns:
+            object | None: the value (text for a choice); None when the camera has no such setting.
+        """
         found = self._widget(meaning)
         return None if found is None else found[1].get_value()
 
     def choices(self, meaning):
+        """The choices of a setting, as the camera names them.
+
+        Args:
+            meaning (str): as for read().
+
+        Returns:
+            list[str]: the choices; [] without the setting or for one without choices.
+        """
         found = self._widget(meaning)
         if found is None:
             return []
@@ -431,6 +629,15 @@ class Dslr:
             return []
 
     def write(self, meaning, value):
+        """Change a setting (nothing sent when it has the value already).
+
+        Args:
+            meaning (str): as for read().
+            value (object): the new value: one of choices(), or a number for a toggle.
+
+        Raises:
+            RuntimeError: the camera has no such setting.
+        """
         found = self._widget(meaning)
         if found is None:
             raise RuntimeError(f"{self.model}: no {meaning} setting")
@@ -444,22 +651,45 @@ class Dslr:
             self.cam.set_config(cfg)
 
     def settings(self):
-        """{'iso', 'shutter', 'aperture', 'format', 'target', 'battery'} as the camera has them
-        now (missing ones: None), with the choices of each in 'choices'."""
+        """The camera's settings now.
+
+        Returns:
+            dict: 'iso', 'shutter', 'aperture', 'format', 'target', 'battery' (missing ones: None), and
+            'choices': the choices of each but the battery.
+        """
         out = {k: self.read(k) for k in ("iso", "shutter", "aperture", "format", "target", "battery")}
         out["choices"] = {k: self.choices(k) for k in ("iso", "shutter", "aperture", "format", "target")}
         return out
 
     # ---- exposure ----
     def timed_max_s(self):
+        """The longest shutter speed the camera times itself.
+
+        Returns:
+            float: the time, s (30 when it lists none).
+        """
         return max((v for v in map(shutter_seconds, self.choices("shutter")) if v), default=30.0)
 
     def has_bulb(self):
+        """Whether the camera offers Bulb.
+
+        Returns:
+            bool: True when it does.
+        """
         return any(shutter_seconds(c) is None and "bulb" in str(c).lower() for c in self.choices("shutter"))
 
     def set_exposure(self, seconds):
-        """The shutter speed for `seconds`: the nearest timed one, or Bulb beyond the longest
-        (then the computer times it). Returns (setting, bulb)."""
+        """Set the shutter speed: the nearest timed one, or Bulb beyond the longest (the computer times it).
+
+        Args:
+            seconds (float): exposure, s.
+
+        Returns:
+            tuple[str, bool]: (the camera's setting, whether it is Bulb).
+
+        Raises:
+            RuntimeError: no shutter speeds to choose from.
+        """
         choices = self.choices("shutter")
         if seconds > self.timed_max_s() * 1.05 and self.has_bulb():
             bulb = next(c for c in choices if "bulb" in str(c).lower())
@@ -472,8 +702,16 @@ class Dslr:
         return best, False
 
     def set_iso(self, iso):
-        """The nearest plain ISO (not one of the multi-shot modes some cameras list, e.g. Sony's
-        '12800 Multi Frame Noise Reduction+')."""
+        """Set the nearest plain ISO.
+
+        Not one of the multi-shot modes some cameras list, e.g. Sony's '12800 Multi Frame Noise Reduction+'.
+
+        Args:
+            iso (int): the ISO wanted.
+
+        Returns:
+            str | None: the camera's setting; None when it offers none.
+        """
         choices = self.choices("iso")
         plain = [c for c in choices if re.fullmatch(r"(iso\s*)?\d+", str(c).strip().lower())]
         best = nearest(plain or choices, iso, iso_value)
@@ -482,15 +720,27 @@ class Dslr:
         return best
 
     def set_fnumber(self, f):
-        """The nearest aperture ('f/4'); None when the camera offers none (no lens contacts)."""
+        """Set the nearest aperture ('f/4').
+
+        Args:
+            f (float): the f-number wanted.
+
+        Returns:
+            str | None: the camera's setting; None when it offers none (no lens contacts).
+        """
         best = nearest(self.choices("aperture"), f, fnumber_value)
         if best is not None:
             self.write("aperture", best)
         return best
 
     def single_drive(self):
-        """Single-shot drive when the camera is in a self-timer or bracket drive mode (SoFiMagic:
-        a timer drive mode spoils programmed shooting). Returns what was changed, or ''."""
+        """Single-shot drive when the camera is in a self-timer or bracket drive mode.
+
+        SoFiMagic: a timer drive mode spoils programmed shooting.
+
+        Returns:
+            str: what was changed, or what to set on the camera; '' when there was nothing to do.
+        """
         now = str(self.read("drive") or "")
         if not now or not re.search(r"timer|self|bracket|delay", now, re.I):
             return ""
@@ -501,8 +751,11 @@ class Dslr:
         return f"drive mode {now!r} -> {single!r}"
 
     def manual_focus(self):
-        """Manual focus (SoFiMagic's MF: focused beforehand, the camera must not hunt). Returns
-        what was changed, or ''."""
+        """Manual focus (SoFiMagic's MF: focused beforehand, the camera must not hunt).
+
+        Returns:
+            str: what was changed, or what to set on the camera; '' when there was nothing to do.
+        """
         now = str(self.read("focus") or "")
         if not now or re.fullmatch(r"(manual|mf)", now, re.I):
             return ""
@@ -513,7 +766,14 @@ class Dslr:
         return f"focus mode {now!r} -> {mf!r}"
 
     def prepare(self, exposure, shutter):
-        """A program's exposure (schedule.Exposure) set on the camera: ISO, aperture, shutter."""
+        """Set a program's exposure on the camera: ISO, aperture, shutter.
+
+        An aperture the camera does not take is a warning, not an error.
+
+        Args:
+            exposure (schedule.Exposure): ISO and f-number.
+            shutter (float | None): shutter time, s (None: as the camera is set).
+        """
         if exposure.iso:
             self.set_iso(exposure.iso)
         if exposure.fnumber:
@@ -531,15 +791,29 @@ class Dslr:
             self.set_exposure(shutter)
 
     def warn(self, text):
-        """A warning for the program's status (each once)."""
+        """A warning for the program's status (each once).
+
+        Args:
+            text (str): the warning.
+        """
         if text not in self.warnings:
             self.warnings.append(text)
 
     # ---- photos ----
     def capture(self, seconds=None, timeout_s=60.0, download=True):
-        """One photo (see the module doc). seconds: the exposure (None: as the camera is set).
-        download False: the files stay on the camera's card (released by trigger_capture; Shot
-        without files)."""
+        """One photo (see the module doc).
+
+        Args:
+            seconds (float | None): exposure, s (None: as the camera is set).
+            timeout_s (float): wait for a bulb exposure's files, s.
+            download (bool): False: the files stay on the camera's card (released by trigger_capture).
+
+        Returns:
+            Shot: the capture; without files when not downloaded.
+
+        Raises:
+            RuntimeError: no file came, or Bulb without a remote release in gphoto2.
+        """
         bulb = False
         if seconds is not None:
             _, bulb = self.set_exposure(seconds)
@@ -594,7 +868,14 @@ class Dslr:
         return path.name, bytes(memoryview(f.get_data_and_size()))
 
     def preview(self):
-        """A live-view frame: RGB (h, w, 3) uint8 (the camera's JPEG)."""
+        """A live-view frame (the camera's JPEG).
+
+        Returns:
+            numpy.ndarray: RGB (h, w, 3), uint8.
+
+        Raises:
+            RuntimeError: the camera sent no image.
+        """
         import cv2
         f = self.cam.capture_preview()
         data = bytes(memoryview(f.get_data_and_size()))
@@ -612,6 +893,7 @@ class Dslr:
             pass
 
     def close(self):
+        """Live view off and the camera released."""
         try:
             self.end_preview()
             self.cam.exit()
@@ -631,6 +913,12 @@ class DslrThread(threading.Thread):
     live_view is set), exposing_until (monotonic end of an exposure)."""
 
     def __init__(self, clock=time.time_ns, factory=Dslr):
+        """Starts the thread, no camera connected.
+
+        Args:
+            clock (Callable[[], int]): UTC now, ns.
+            factory (Callable): factory(model, port, clock=...) -> the camera (Dslr).
+        """
         super().__init__(daemon=True)
         self.clock, self.factory = clock, factory
         self.runner = None              # the program running (schedule.Runner)
@@ -644,12 +932,23 @@ class DslrThread(threading.Thread):
         self.start()
 
     def ask(self, *request):
+        """Queue a request.
+
+        Args:
+            *request (object): a name and its arguments (see the class doc).
+        """
         self.inbox.put(request)
 
     def pending(self):
+        """How many requests wait.
+
+        Returns:
+            int: about the number in the queue.
+        """
         return self.inbox.qsize()
 
     def run(self):
+        """The thread's loop: requests in order, live-view frames between them, until close()."""
         while self.running:
             try:
                 req = self.inbox.get(timeout=0.05)
@@ -671,6 +970,15 @@ class DslrThread(threading.Thread):
                     self.state = "idle" if self.dslr is not None else "closed"
 
     def do(self, what, *args):
+        """Do one request (called by the thread).
+
+        Args:
+            what (str): the request's name.
+            *args (object): its arguments (see the class doc).
+
+        Raises:
+            RuntimeError: no DSLR connected.
+        """
         if what == "connect":
             if self.dslr is not None:
                 self.dslr.close()
@@ -719,6 +1027,7 @@ class DslrThread(threading.Thread):
             self.error, self.live_view = f"live view: {e}", False
 
     def close(self):
+        """Release the camera and end the thread (waits up to 3 s)."""
         self.ask("close")
         self.running = False
         self.join(timeout=3.0)

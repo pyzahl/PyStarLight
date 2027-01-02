@@ -34,7 +34,17 @@ TELESCOPE, FOCUSER = 1 << 0, 1 << 3      # INDI's DRIVER_INTERFACE bits
 
 
 def number(text):
-    """An INDI number: decimal, or sexagesimal 'd:m:s' / 'd m s' (the sign on the whole)."""
+    """An INDI number: decimal, or sexagesimal 'd:m:s' / 'd m s' (the sign on the whole).
+
+    Args:
+        text (str | None): the element's text.
+
+    Returns:
+        float: the value; nan when empty.
+
+    Raises:
+        ValueError: not a number.
+    """
     s = (text or "").strip()
     try:
         return float(s)
@@ -54,6 +64,14 @@ class Property:
     """One property vector: kind (Number / Switch / Text / Light / BLOB), state, values."""
 
     def __init__(self, device, name, kind, attrs):
+        """A property without values yet (parse() fills them).
+
+        Args:
+            device (str): device name.
+            name (str): property name, e.g. 'CONNECTION'.
+            kind (str): 'Number', 'Switch', 'Text', 'Light' or 'BLOB'.
+            attrs (dict): the XML attributes: label, group, perm, rule, state.
+        """
         self.device, self.name, self.kind = device, name, kind
         self.label = attrs.get("label", name)
         self.group = attrs.get("group", "")
@@ -65,6 +83,12 @@ class Property:
         self.updated = time.monotonic()
 
     def parse(self, elem, define):
+        """Take state and values (and, when defined, labels) from an element of the stream.
+
+        Args:
+            elem (xml.etree.ElementTree.Element): a def*Vector or set*Vector element.
+            define (bool): it is a definition: the elements' labels too.
+        """
         if "state" in elem.attrib:
             self.state = elem.attrib["state"]
         for child in elem:
@@ -90,6 +114,12 @@ class Client:
     """Connection to an INDI server; properties[device][name] -> Property."""
 
     def __init__(self, host="localhost", port=PORT):
+        """A client, not yet connected.
+
+        Args:
+            host (str): the INDI server's host.
+            port (int): its TCP port.
+        """
         self.host, self.port = host, port
         self.sock = None
         self.properties = {}
@@ -103,6 +133,17 @@ class Client:
 
     # ---- connection ----
     def connect(self, timeout=5.0):
+        """Connect, start the reader thread and ask for all properties.
+
+        Args:
+            timeout (float): for the TCP connection, s.
+
+        Returns:
+            Client: itself.
+
+        Raises:
+            OSError: no server answers there.
+        """
         self.sock = socket.create_connection((self.host, self.port), timeout=timeout)
         self.sock.settimeout(None)
         self.connected, self.error = True, None
@@ -112,6 +153,7 @@ class Client:
         return self
 
     def close(self):
+        """Close the connection and end the reader thread."""
         self.connected = False
         if self.sock is not None:
             try:
@@ -124,6 +166,15 @@ class Client:
             self.reader.join(timeout=2.0)
 
     def send(self, xml):
+        """Send one XML element.
+
+        Args:
+            xml (str): the element.
+
+        Raises:
+            ConnectionError: not connected.
+            OSError: the connection failed.
+        """
         if self.sock is None:
             raise ConnectionError("not connected to an INDI server")
         self.sock.sendall(xml.encode("utf-8") + b"\n")
@@ -202,25 +253,65 @@ class Client:
 
     # ---- reading ----
     def devices(self):
+        """The devices the server has defined so far.
+
+        Returns:
+            list[str]: their names.
+        """
         with self.lock:
             return list(self.properties)
 
     def get(self, device, name):
+        """One property.
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+
+        Returns:
+            Property | None: the property; None when not defined.
+        """
         with self.lock:
             return self.properties.get(device, {}).get(name)
 
     def values(self, device, name):
+        """The values of a property (also as number(), text() and switch(), to say which kind is read).
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+
+        Returns:
+            dict | None: element name -> float (Number), bool (Switch) or str; None when not defined.
+        """
         prop = self.get(device, name)
         return dict(prop.values) if prop is not None else None
 
     number = text = switch = values
 
     def state(self, device, name):
+        """The state of a property.
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+
+        Returns:
+            str | None: 'Idle', 'Ok', 'Busy' or 'Alert'; None when not defined.
+        """
         prop = self.get(device, name)
         return prop.state if prop is not None else None
 
     def wait(self, predicate, timeout=10.0):
-        """Wait until predicate() is true (checked whenever something arrives); True if it was."""
+        """Wait until predicate() is true (checked whenever something arrives).
+
+        Args:
+            predicate (Callable[[], object]): the condition; an exception in it counts as false.
+            timeout (float): at most this long, s.
+
+        Returns:
+            bool: True if it was; False at the timeout or when the connection is lost.
+        """
         end = time.monotonic() + timeout
         with self.changed:
             while True:
@@ -235,10 +326,27 @@ class Client:
                 self.changed.wait(min(left, 0.5))
 
     def wait_property(self, device, name, timeout=10.0):
+        """Wait until a property is defined.
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+            timeout (float): at most this long, s.
+
+        Returns:
+            bool: True when it is there.
+        """
         return self.wait(lambda: name in self.properties.get(device, {}), timeout)
 
     def interfaces(self, device):
-        """The driver's interface bits (DRIVER_INFO.DRIVER_INTERFACE: TELESCOPE, FOCUSER, ...)."""
+        """The driver's interface bits (DRIVER_INFO.DRIVER_INTERFACE: TELESCOPE, FOCUSER, ...).
+
+        Args:
+            device (str): device name.
+
+        Returns:
+            int: the bits; 0 when not known.
+        """
         prop = self.properties.get(device, {}).get("DRIVER_INFO")
         info = prop.values if prop is not None else {}
         try:
@@ -247,8 +355,17 @@ class Client:
             return 0
 
     def find_device(self, interface, timeout=10.0):
-        """The first device whose driver offers `interface` (TELESCOPE, FOCUSER: INDI's bits;
-        known before the device is connected, unlike most of its properties)."""
+        """The first device whose driver offers an interface.
+
+        Known before the device is connected, unlike most of its properties.
+
+        Args:
+            interface (int): INDI's interface bit (TELESCOPE, FOCUSER).
+            timeout (float): wait for such a device, s.
+
+        Returns:
+            str | None: the device name; None without one.
+        """
         found = []
 
         def look():
@@ -268,17 +385,55 @@ class Client:
                   f"{one}</new{kind}Vector>")
 
     def set_number(self, device, name, values):
+        """Send new values of a number property.
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+            values (dict[str, float]): element name -> value.
+
+        Raises:
+            OSError: not connected, or the connection failed.
+        """
         self._new("Number", device, name, values, lambda v: repr(float(v)))
 
     def set_switch(self, device, name, values):
-        """values: {element: True/False}; for a one-of-many switch give just the one to turn on."""
+        """Send new values of a switch property.
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+            values (dict[str, bool]): element name -> on; for a one-of-many switch give just the one
+                to turn on.
+
+        Raises:
+            OSError: not connected, or the connection failed.
+        """
         self._new("Switch", device, name, values, lambda v: "On" if v else "Off")
 
     def set_text(self, device, name, values):
+        """Send new values of a text property.
+
+        Args:
+            device (str): device name.
+            name (str): property name.
+            values (dict[str, str]): element name -> text.
+
+        Raises:
+            OSError: not connected, or the connection failed.
+        """
         self._new("Text", device, name, values, str)
 
     def connect_device(self, device, timeout=20.0):
-        """Switch the driver's CONNECTION on and wait for it (True: connected)."""
+        """Switch the driver's CONNECTION on and wait for it.
+
+        Args:
+            device (str): device name.
+            timeout (float): wait for the property and for the connection, s each.
+
+        Returns:
+            bool: True when connected.
+        """
         if not self.wait_property(device, "CONNECTION", timeout):
             return False
         if (self.switch(device, "CONNECTION") or {}).get("CONNECT"):
@@ -292,8 +447,15 @@ class Client:
 # The server and the installed drivers
 # ---------------------------------------------------------------------------
 def drivers_installed(directory=DRIVER_DIR):
-    """{group: [(label, executable), ...]} from INDI's driver lists (drivers.xml and the 3rd-party
-    driver packages' XML files); only drivers whose executable is installed."""
+    """The drivers in INDI's lists (drivers.xml and the 3rd-party driver packages' XML files).
+
+    Args:
+        directory (str): folder of the XML files.
+
+    Returns:
+        dict[str, list[tuple[str, str]]]: group -> [(label, executable)]; only drivers whose executable is
+        installed.
+    """
     out = {}
     for path in sorted(glob.glob(os.path.join(directory, "*.xml"))):
         if path.endswith("_sk.xml"):
@@ -321,11 +483,28 @@ class Server:
     """`indiserver` with the given drivers, started by us (and stopped again)."""
 
     def __init__(self, drivers, port=PORT):
+        """The server, not yet started.
+
+        Args:
+            drivers (Iterable[str]): driver executables; empty names are left out.
+            port (int): TCP port to listen on.
+        """
         self.drivers = [d for d in drivers if d]
         self.port = port
         self.proc = None
 
     def start(self, wait_s=5.0):
+        """Start indiserver and wait until it answers.
+
+        Args:
+            wait_s (float): at most this long, s.
+
+        Returns:
+            Server: itself.
+
+        Raises:
+            RuntimeError: indiserver is not installed, ended at once, or does not answer.
+        """
         exe = shutil.which("indiserver")
         if exe is None:
             raise RuntimeError("indiserver not found (Debian / Raspberry Pi OS: sudo apt install indi-bin)")
@@ -347,9 +526,15 @@ class Server:
         raise RuntimeError(f"indiserver not answering on port {self.port}")
 
     def running(self):
+        """Whether the server process runs.
+
+        Returns:
+            bool: True while it does.
+        """
         return self.proc is not None and self.proc.poll() is None
 
     def stop(self):
+        """End the server (terminated, after 5 s killed)."""
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
             try:

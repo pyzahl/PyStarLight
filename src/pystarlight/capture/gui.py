@@ -69,8 +69,16 @@ SOLVE_RADIUS_DEG = 3.0      # plate solve: search this far around the expected p
 
 
 def player_command(path):
-    """Command line that opens `path` in the player (pystarlight.capture.player): this
-    interpreter when the full package is importable (uv run), else the repo's .venv."""
+    """Command line that opens a recording in the player (pystarlight.capture.player).
+
+    This interpreter when the full package is importable (uv run), else the repo's .venv.
+
+    Args:
+        path (str | os.PathLike): the recording.
+
+    Returns:
+        list[str] | None: the command, None when neither is there.
+    """
     module = ["-m", "pystarlight.capture.player", str(path)]
     if importlib.util.find_spec("pystarlight") is not None:
         return [sys.executable, *module]
@@ -84,6 +92,13 @@ class MainWindow(QtWidgets.QMainWindow):
     favorites_ready = Signal(object)         # PySyzygos favorites (list) or an error message (str)
 
     def __init__(self, ctx, args):
+        """Build the camera window: live view, panels, menus, docks, keys and timers.
+
+        Args:
+            ctx (object): the app's context (app.py): camera, controller, grabber, recorder, stacker,
+                gps ...
+            args (argparse.Namespace): the command line.
+        """
         super().__init__()
         self.args = args
         self.c = ctx                        # camera, controller, grabber, recorder, gps ...
@@ -212,6 +227,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- panel: camera ----
     def make_camera_box(self):
+        """Build the Camera panel: exposure, gain, measured frame timing and depth.
+
+        Returns:
+            QtWidgets.QGroupBox: the panel.
+        """
         c = self.c
         box, g = grid_box("Camera")
         self.exp_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal, maximum=EXP_STEPS)
@@ -277,7 +297,14 @@ class MainWindow(QtWidgets.QMainWindow):
         return box
 
     def camera_key(self, what):
-        """QSettings key of a per-camera value, e.g. 'camera/ZWO ASI432MM/gain_db'."""
+        """QSettings key of a per-camera value, e.g. 'camera/ZWO ASI432MM/gain_db'.
+
+        Args:
+            what (str): the value's name.
+
+        Returns:
+            str: the key.
+        """
         return f"camera/{self.c.describe()}/{what}"
 
     def restore_camera_settings(self):
@@ -302,18 +329,28 @@ class MainWindow(QtWidgets.QMainWindow):
             self.c.controller.request("gain", db)
 
     def remember_camera_settings(self):
+        """Keep the exposure and gain asked for, for this camera model's next start."""
         self.settings.setValue(self.camera_key("exposure_us"), self.target["exposure"])
         self.settings.setValue(self.camera_key("gain_db"), self.target["gain"])
 
     def exp_ranges(self):
-        """(short, long) slider ranges in us; long is None when the camera stops at 2 s."""
+        """The exposure slider's ranges.
+
+        Returns:
+            tuple[tuple[float, float], tuple[float, float] | None]: (shortest, longest) exposure of the
+                short and of the long range, us; long is None when the camera stops at 2 s.
+        """
         lo, hi = self.c.exp_min, self.c.exp_max
         short = (lo, min(hi, EXP_SHORT_MAX_US))
         return short, ((max(lo, EXP_LONG_MIN_US), hi) if hi > EXP_SHORT_MAX_US else None)
 
     def choose_exp_range(self, us):
         """Slider range for a typed exposure: long above 2 s, short below 1 s, else as it is
-        (the slider itself never switches it, so a drag stays in its range)."""
+        (the slider itself never switches it, so a drag stays in its range).
+
+        Args:
+            us (float): the exposure, us.
+        """
         short, long = self.exp_ranges()
         current = getattr(self, "exp_range", None)
         if long is not None and us > EXP_SHORT_MAX_US:
@@ -332,11 +369,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self.exp_slider.setToolTip(tip)
 
     def exp_to_slider(self, us):
+        """Exposure to slider position (log scale of the present range).
+
+        Args:
+            us (float): exposure, us (kept within the range).
+
+        Returns:
+            int: position, 0 to EXP_STEPS.
+        """
         lo, hi = self.exp_range
         us = min(max(us, lo), hi)
         return int(round(EXP_STEPS * np.log(us / lo) / np.log(hi / lo)))
 
     def slider_to_exp(self, pos):
+        """Slider position to exposure (log scale of the present range).
+
+        Args:
+            pos (int): position, 0 to EXP_STEPS.
+
+        Returns:
+            float: exposure, us.
+        """
         lo, hi = self.exp_range
         return float(lo * (hi / lo) ** (pos / EXP_STEPS))
 
@@ -347,16 +400,31 @@ class MainWindow(QtWidgets.QMainWindow):
         widget.blockSignals(False)
 
     def set_exposure_widgets(self, us):
+        """Show an exposure on the slider and in the box without setting it.
+
+        Args:
+            us (float): exposure, us.
+        """
         self._quiet(self.exp_slider, self.exp_to_slider(float(np.clip(us, self.c.exp_min, self.c.exp_max))))
         self._quiet(self.exp_spin, us / 1000)
 
     def set_gain_widgets(self, db):
+        """Show a gain on the slider and in the box without setting it.
+
+        Args:
+            db (float): gain, dB (a video device: its own units).
+        """
         self._quiet(self.gain_slider, int(round((db - self.c.gain_min) * GAIN_STEPS)))
         self._quiet(self.gain_spin, db)
 
     def set_exposure(self, us, typed=False, user=False):
-        """typed: from the box or the e / E keys, which may switch the slider's range. user: set
-        by hand, which overrides "Exposure: longest for the rate" (unticked)."""
+        """Ask the camera for an exposure (kept within its limits) and remember it.
+
+        Args:
+            us (float): exposure, us.
+            typed (bool): from the box or the e / E keys, which may switch the slider's range.
+            user (bool): set by hand, which overrides "Exposure: longest for the rate" (unticked).
+        """
         if user and getattr(self, "expmax_check", None) is not None and self.expmax_check.isChecked() \
                 and self.mode() == "gps":
             self.expmax_check.blockSignals(True)
@@ -372,6 +440,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.remember_camera_settings()
 
     def step_exposure(self, factor, user=False):
+        """The e / E keys: exposure times a factor.
+
+        Args:
+            factor (float): multiplies the exposure last asked for.
+            user (bool): set by hand, as for set_exposure.
+        """
         self.set_exposure(self.target["exposure"] * factor, typed=True, user=user)
 
     def fit_exposure_to_rate(self):
@@ -392,6 +466,11 @@ class MainWindow(QtWidgets.QMainWindow):
             print(f"exposure {us / 1000:.3f} ms: the longest for {rate_str(self.gps_rate())}")
 
     def set_gain(self, db):
+        """Ask the camera for a gain (kept within its limits) and remember it.
+
+        Args:
+            db (float): gain, dB (a video device: its own units).
+        """
         db = float(np.clip(db, self.c.gain_min, self.c.gain_max))
         self.target["gain"] = db
         self.set_gain_widgets(db)
@@ -399,6 +478,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.remember_camera_settings()
 
     def show_bits(self):
+        """Show the camera's present depth (a video device: pixel format) in the Depth list."""
         bits = self.c.pixel_format if self.c.is_v4l2 else format_bits(self.c.pixel_format)
         if bits in self.bits_choices:
             self.bits_combo.blockSignals(True)
@@ -406,6 +486,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.bits_combo.blockSignals(False)
 
     def on_bits(self, index):
+        """A depth was picked: switch the camera to its pixel format.
+
+        Args:
+            index (int): its entry in the Depth list.
+        """
         c = self.c
         fmt = (self.bits_choices[index] if c.is_v4l2 else
                format_for_bits(self.bits_choices[index], c.available, c.pixel_format))
@@ -415,6 +500,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- panel: sensor region ----
     def make_roi_box(self):
+        """Build the Sensor region (ROI) panel: x, y, w, h and the Select, Apply, Full sensor buttons.
+
+        Returns:
+            QtWidgets.QGroupBox: the panel.
+        """
         c = self.c
         sw, sh = c.sensor
         box, g = grid_box("Sensor region (ROI)")
@@ -447,16 +537,39 @@ class MainWindow(QtWidgets.QMainWindow):
         return box
 
     def set_title(self, c):
+        """Set the window title: version, camera, size and pixel format.
+
+        Args:
+            c (object): the app's context.
+        """
         self.setWindowTitle(f"PyStarLight camera {CAMERA_VERSION} - {c.camera.get_vendor_name()} "
                             f"{c.camera.get_model_name()} - {c.width}x{c.height} {c.pixel_format}")
 
     def show_roi(self, region):
+        """Show a region in the x, y, w, h boxes without applying it.
+
+        Args:
+            region (tuple[int, int, int, int]): x, y, width, height, sensor px.
+        """
         for spin, v in zip(self.roi_spins, region):
             self._quiet(spin, int(v))
 
     def snap_roi(self, x, y, w, h, sensor):
-        """Round to the VEYE steps (x, w: 8; y, h: 4), at least the minimum size, keep it on
-        the sensor (a too small selection grows around its centre)."""
+        """Round a region to what the camera takes, and keep it on the sensor.
+
+        VEYE steps (x, w: 8; y, h: 4), at least the minimum size (a too small selection grows around its
+        centre).
+
+        Args:
+            x (float): left edge, sensor px.
+            y (float): top edge, sensor px.
+            w (float): width, px.
+            h (float): height, px.
+            sensor (tuple[int, int]): the sensor's width and height, px.
+
+        Returns:
+            tuple[int, int, int, int]: x, y, width, height, sensor px.
+        """
         sw, sh = sensor
         mw, mh = self.min_roi
         cx, cy = x + w / 2, y + h / 2
@@ -468,14 +581,30 @@ class MainWindow(QtWidgets.QMainWindow):
         return x, y, w, h
 
     def on_roi_typed(self):
+        """A region box changed: mark the new region on the image (Apply sets it)."""
         self.roi_pending = self.snap_roi(*(s.value() for s in self.roi_spins), self.c.sensor)
         self.update_roi_marks()
 
     def on_roi_select_mode(self, on):
+        """The Select button: on, a left drag on the image draws the region.
+
+        Args:
+            on (bool): the button is down.
+        """
         self.view.select_mode = on
         self.view.setCursor(QtCore.Qt.CrossCursor if on else QtCore.Qt.ArrowCursor)
 
     def on_roi_selected(self, x0, y0, x1, y1):
+        """A rectangle was drawn on the image: take it as the pending region (Apply sets it).
+
+        Smaller than 8 px: a click, ignored.
+
+        Args:
+            x0 (int): left edge, image px.
+            y0 (int): top edge, image px.
+            x1 (int): right edge, image px.
+            y1 (int): bottom edge, image px.
+        """
         rx, ry = self.c.region[:2]              # image pixels -> sensor pixels
         if x1 - x0 < 8 or y1 - y0 < 8:
             return                              # a click, not a rectangle
@@ -495,6 +624,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view.update()
 
     def apply_roi(self, region=None):
+        """The Apply and Full sensor buttons: ask the camera for a region.
+
+        Args:
+            region (tuple[int, int, int, int] | None): x, y, width, height, sensor px; None (also
+                Apply's False): the boxes' values.
+        """
         region = self.snap_roi(*(region or (s.value() for s in self.roi_spins)), self.c.sensor)
         if tuple(region) == tuple(self.c.region):
             return
@@ -519,25 +654,45 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- view ----
     def on_view_changed(self):
+        """The view moved or the markers were switched: draw the image again with the next timer tick."""
         self.redraw = True
 
     def shown_image(self):
-        """The image the levels belong to: the stack (raw values) while shown, else the frame."""
+        """The image the levels belong to: the stack while shown, else the frame.
+
+        Returns:
+            numpy.ndarray | None: raw values, None before the first frame.
+        """
         if self.stack_show.isChecked() and self.stack_mean is not None:
             return self.stack_mean
         return self.img
 
     def on_levels(self):
+        """Display levels or gamma changed: new look-up table, draw the image again."""
         self.lut = None                         # rebuilt for the shown image
         self.redraw = True
 
     def display_lut(self, n, scale):
+        """The display look-up table, rebuilt only when levels, size or scale changed.
+
+        Args:
+            n (int): number of values of the image.
+            scale (float): the image holds raw values times this.
+
+        Returns:
+            numpy.ndarray: n display values, uint8.
+        """
         if self.lut is None or self.lut_key != (n, scale):
             self.lut, self.lut_key = self.levels.lut(n, scale), (n, scale)
         return self.lut
 
     # ---- panel: trigger ----
     def make_trigger_box(self):
+        """Build the Trigger panel: GPS trigger, rate, delay, y-trigger row, software trigger.
+
+        Returns:
+            QtWidgets.QGroupBox: the panel.
+        """
         box, g = grid_box("Trigger")
         base = {"hw": "external trigger", "sw": "software trigger"}.get(self.args.trigger, "free run")
         self.base_mode = self.args.trigger if self.args.trigger in ("hw", "sw") else "free"
@@ -606,14 +761,28 @@ class MainWindow(QtWidgets.QMainWindow):
         return box
 
     def mode(self):
+        """The trigger mode set in the panel.
+
+        Returns:
+            str: 'gps' with GPS trigger ticked, else the command line's 'hw' or 'sw', or 'free'.
+        """
         return "gps" if self.gps_check.isChecked() else self.base_mode
 
     def on_expmax(self, on):
+        """The check box "Exposure: longest for the rate": remember it and, when on, set the exposure.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         self.settings.setValue("exposure_for_rate", on)
         self.fit_exposure_to_rate()
 
     def gps_rate(self):
-        """The selected GPS trigger rate (Fraction, fps)."""
+        """The selected GPS trigger rate.
+
+        Returns:
+            Fraction: rate, fps.
+        """
         return self.selected_rate
 
     def on_rate_text(self):
@@ -646,7 +815,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.on_rate()
 
     def timing_ready(self):
-        """GPS trigger: anchored and stamping exactly at the selected rate."""
+        """Whether the GPS trigger is anchored and stamps exactly at the selected rate.
+
+        Returns:
+            bool: True when ready to record (always without a GPS).
+        """
         c = self.c
         st = c.grabber.stamper
         return (c.gps is None or
@@ -655,8 +828,14 @@ class MainWindow(QtWidgets.QMainWindow):
                  and st.rate == self.selected_rate and st.ready))
 
     def predicted_lag_ns(self):
-        """Frame start after the trigger pulse: by the VEYE sensor's timing (IMX178, measured:
-        frame period + ~3 ms); elsewhere just a guess (exposure + 3 ms)."""
+        """Expected frame start after the trigger pulse.
+
+        By the VEYE sensor's timing (IMX178, measured: frame period + ~3 ms); elsewhere just a guess
+        (exposure + 3 ms). The trigger delay is included.
+
+        Returns:
+            float: lag, ns.
+        """
         c = self.c
         delay = c.trigger_delay_ns()
         if c.is_veye:
@@ -665,6 +844,11 @@ class MainWindow(QtWidgets.QMainWindow):
         return c.controller.exposure_us * 1000 + LAG_EXTRA_NS + delay
 
     def on_trigger_mode(self, initial=False):
+        """GPS trigger was switched: set the camera's trigger mode and how the frames are stamped.
+
+        Args:
+            initial (bool): at the start: the camera is in this mode already.
+        """
         c = self.c
         mode = self.mode()
         if not initial:
@@ -683,15 +867,24 @@ class MainWindow(QtWidgets.QMainWindow):
             c.grabber.stamper = None
 
     def pulse_rate(self):
-        """The rate the pulses really come at: as the GPS confirmed it (its default 1 Hz
-        until then), or without a GPS the selected one."""
+        """The rate the pulses really come at.
+
+        As the GPS confirmed it (its default 1 Hz until then), or without a GPS the selected one.
+
+        Returns:
+            Fraction: rate, fps.
+        """
         gps = self.c.gps
         if gps is None:
             return Fraction(self.gps_rate())
         return Fraction(gps.tp_rate) if gps.tp_rate else Fraction(1)
 
     def wanted_rate(self):
-        """The selected rate, or 1 Hz until the GPS clock is anchored."""
+        """The selected rate, or 1 Hz until the GPS clock is anchored.
+
+        Returns:
+            Fraction: rate, fps.
+        """
         gps = self.c.gps
         if gps is not None and not gps.clock.anchored:
             return Fraction(1)
@@ -735,9 +928,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @Slot()
     def on_rate_later(self):
+        """The GPS took a rate (called from its thread): catch up if the selection changed meanwhile."""
         self.on_rate()
 
     def on_delay(self, ms):
+        """The Trigger delay box changed: set the camera's delay and the lag the stamps expect.
+
+        Args:
+            ms (float): delay from trigger edge to exposure start, ms (camera units).
+        """
         self.c.trigger_delay_us = ms * 1000             # camera units (µs)
         if self.mode() != "free":
             self.c.controller.request("delay", self.c.trigger_delay_us)
@@ -746,7 +945,11 @@ class MainWindow(QtWidgets.QMainWindow):
             stamper.lag_ns = self.predicted_lag_ns()    # new pulse-to-frame lag
 
     def y_trigger_delay_us(self):
-        """The delay that puts the timepulse on the y-trigger row (None: off or not GPS)."""
+        """The delay that puts the timepulse on the y-trigger row.
+
+        Returns:
+            float | None: delay, us; None when it is off or the mode is not GPS.
+        """
         c = self.c
         if not (c.is_veye and self.mode() == "gps" and self.ytrig_check.isChecked()):
             return None
@@ -758,8 +961,13 @@ class MainWindow(QtWidgets.QMainWindow):
                               c.timing)
 
     def follow_y_trigger(self, busy=False):
-        """Keeps the delay on the y-trigger row as exposure, region, depth and rate change
-        (not while recording: each change restarts the camera)."""
+        """Keep the delay on the y-trigger row as exposure, region, depth and rate change.
+
+        Also draws the row on the image, with the dotted lines around it.
+
+        Args:
+            busy (bool): recording or armed: the delay stays (each change restarts the camera).
+        """
         us = self.y_trigger_delay_us()
         self.view.hline = None if us is None else (self.ytrig_spin.value(), QtGui.QColor("#ff9100"))
         # dotted: rows whose exposure ends / starts on the pulse (the edge is spread between;
@@ -771,17 +979,27 @@ class MainWindow(QtWidgets.QMainWindow):
             self.delay_spin.setValue(round(us) / 1000)  # -> on_delay
 
     def on_hline_moved(self, row):
-        """The y-trigger line was dragged in the image."""
+        """The y-trigger line was dragged in the image: its row becomes the y-trigger row.
+
+        Args:
+            row (int): the new image row.
+        """
         if self.ytrig_spin.isEnabled():
             self.ytrig_spin.setValue(row)       # -> follow_y_trigger -> new delay
         self.follow_y_trigger()                 # (locked: the line goes back)
 
     def software_trigger(self):
+        """The Software trigger button (key t): one trigger, in software trigger mode only."""
         if self.mode() == "sw":
             self.c.camera.software_trigger()   # a single register write, fine on the GUI thread
 
     # ---- panel: GPS ----
     def make_gps_box(self):
+        """Build the GPS panel: fix, position, time base, stamps and the sensor's row timing.
+
+        Returns:
+            CollapsibleBox: the panel.
+        """
         opened = self.settings.value("gps_open", True, type=bool)
         box = self.gps_box = CollapsibleBox("GPS", opened)
         box.toggled.connect(lambda o: self.settings.setValue("gps_open", o))
@@ -808,6 +1026,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return box
 
     def update_rows_label(self):
+        """Show the sensor's row timing (rolling or global shutter, measured or estimated); VEYE only."""
         c = self.c
         if not c.is_veye:
             return
@@ -832,6 +1051,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- panel: recording ----
     def make_record_box(self):
+        """Build the Recording panel: folder, format, station, asteroid, start, stop, Record.
+
+        Returns:
+            QtWidgets.QGroupBox: the panel.
+        """
         box, g = grid_box("Recording")
         self.dir_edit = QtWidgets.QLineEdit(self.args.record_dir)
         self.dir_edit.setToolTip("base folder of the data: each night gets <UTC date of sunset>/, "
@@ -958,6 +1182,11 @@ class MainWindow(QtWidgets.QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def on_favorites(self, result):
+        """The PySyzygos server answered: let the user pick an event (if several) and take it over.
+
+        Args:
+            result (list[dict] | str): the events, or an error message.
+        """
         self.fav_button.setEnabled(self.c.recorder.state == "idle")
         if isinstance(result, str):
             self.event_info.setText(result)
@@ -978,8 +1207,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.apply_favorite(fav)
 
     def apply_favorite(self, fav):
-        """Asteroid, target star (and its Gaia DR3 id to verify), start before the event and stop
-        after it by the config's [camera] record_before_s / record_after_s (30 s each)."""
+        """Fill the panel from a PySyzygos event: names, target position, recording window.
+
+        Asteroid, target star (and its Gaia DR3 id to verify), start before the event and stop after it
+        by the config's [camera] record_before_s / record_after_s (30 s each). An event that is over:
+        the same length from now.
+
+        Args:
+            fav (dict): the event, from favorites.fetch_favorites.
+        """
         plan = favorites.recording_plan(fav)
         self.asteroid_edit.setText(plan["asteroid"])
         self.settings.setValue("asteroid", plan["asteroid"])
@@ -1016,6 +1252,7 @@ class MainWindow(QtWidgets.QMainWindow):
               f" UTC for {self.dur_spin.value():.1f} s")
 
     def review_last(self):
+        """The Play last clip button: open the last recording in the player, as a process of its own."""
         path = self.c.recorder.last_path
         cmd = player_command(path) if path else None
         if cmd is None:
@@ -1026,6 +1263,7 @@ class MainWindow(QtWidgets.QMainWindow):
         subprocess.Popen(cmd, start_new_session=True)       # own process: capture goes on
 
     def browse_dir(self):
+        """The … button beside Folder: pick the base folder of the data."""
         d = QtWidgets.QFileDialog.getExistingDirectory(self, "Recording folder",
                                                        self.dir_edit.text())
         if d:
@@ -1033,21 +1271,38 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- station and equipment ([observer] in the private config) ----
     def station(self):
-        """[observer] as it goes into the header (command line over name / telescope)."""
+        """The station data as they go into the header: [observer], the command line over name / telescope.
+
+        Returns:
+            dict: values by [observer] key.
+        """
         return station_header.effective(localconfig.section("observer"), self.args.observer,
                                         self.args.telescope)
 
     def station_missing(self):
+        """Required station data that are still missing (the site only without a GPS).
+
+        Returns:
+            list[str]: their labels, [] when complete.
+        """
         return station_header.missing(self.station(), need_site=self.c.gps is None)
 
     def show_station(self):
+        """Show the station data in one line, and in red what is missing."""
         miss = self.station_missing()
         line = station_header.summary(self.station()) or "no station data yet"
         self.station_info.setText(line + (f"\nmissing: {', '.join(miss)}" if miss else ""))
         self.station_info.setStyleSheet("color: #c0392b" if miss else "")
 
     def edit_station(self, why=""):
-        """The station dialog; Save writes [observer] into the config. True when saved."""
+        """The Station & equipment … button: the dialog; Save writes [observer] into the config.
+
+        Args:
+            why (str): a note at the dialog's top, why it opened ('' for none).
+
+        Returns:
+            bool: True when saved.
+        """
         observer = station_header.migrate(localconfig.section("observer"))   # cm keys of earlier versions
         if station_header.unconfigured(observer):   # the first time: the PySyzygos site as defaults
             site = default_site()
@@ -1082,18 +1337,33 @@ class MainWindow(QtWidgets.QMainWindow):
         return True
 
     def now_ns(self):
-        """UTC now (ns): GPS UTC while the GPS clock is anchored, else the Pi clock."""
+        """UTC now: GPS UTC while the GPS clock is anchored, else the Pi clock.
+
+        Returns:
+            int: Unix ns.
+        """
         return utc_now_ns(self.c.gps.clock if self.c.gps is not None else None)
 
     def now_utc(self):
+        """UTC now, from the same clock as now_ns().
+
+        Returns:
+            datetime.datetime: the time, with time zone UTC.
+        """
         return datetime.fromtimestamp(self.now_ns() / 1e9, timezone.utc)
 
     def set_next_minute(self):
+        """The next min button: start time at the next full minute at least 10 s away."""
         t = self.now_utc() + timedelta(seconds=10)
         t = t.replace(second=0, microsecond=0) + timedelta(minutes=1)
         self.start_time.setTime(QtCore.QTime(t.hour, t.minute, 0))
 
     def on_record_button(self):
+        """The Record button (key r): arm a recording; stop it, or cancel the waiting, when there is one.
+
+        Asks for missing station data first and waits for a GPS fix. With the GPS trigger the clock is
+        anchored on GPS UTC again before the recorder is armed (follow_pending_record).
+        """
         rec = self.c.recorder
         if self.pending_rec is not None:        # cancel while anchoring
             self.pending_rec = None
@@ -1166,6 +1436,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- timers ----
     def on_frame_timer(self):
+        """Timer (every 5 ms): take the newest frame and draw it, or the stack.
+
+        Order: decode, photo check, automatic levels, markers, debayer, crop and scale, look-up table.
+        """
         c = self.c
         if not c.stream_lock.acquire(blocking=False):
             return                              # the stream is being replaced (new ROI)
@@ -1222,6 +1496,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.disp_n += 1
 
     def on_status_timer(self):
+        """Timer (every 250 ms): watch the camera and bring panels and status bar up to date.
+
+        Restarts a stalled stream, follows new regions, exposures and GPS anchoring, arms a waiting
+        recording and locks the controls that must not change meanwhile.
+        """
         c = self.c
         now = time.monotonic()
         self.update_body()
@@ -1480,7 +1759,11 @@ class MainWindow(QtWidgets.QMainWindow):
             + f"frame {self.frame_id}{trig}" + self.cursor_text())
 
     def cursor_text(self):
-        """Sensor position and raw value under the mouse."""
+        """Sensor position and raw value under the mouse.
+
+        Returns:
+            str: '   (x, y) = value', '' outside the image.
+        """
         p, img = self.view.cursor_img, self.img
         if p is None or img is None:
             return ""
@@ -1492,7 +1775,11 @@ class MainWindow(QtWidgets.QMainWindow):
         return f"   ({rx + ix}, {ry + iy}) = {v if np.ndim(v) == 0 else tuple(v)}"
 
     def update_frame_info(self, mode):
-        """Frame number, measured rate and spacing of the last ~200 frames, actual exposure."""
+        """Frame number, measured rate and spacing of the last ~200 frames, actual exposure.
+
+        Args:
+            mode (str): the trigger mode, from mode().
+        """
         c, g, F = self.c, self.c.grabber, self.frame_labels
         F["frame"].setText(f"#{self.frame_id if self.frame_id is not None else '-'}"
                            f"   lost {g.dropped + g.missed}")
@@ -1517,6 +1804,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- panel: stack & plate solve ----
     def make_stack_box(self):
+        """Build the Stack & plate solve panel: stack, solve, target, markers, single photo.
+
+        Returns:
+            CollapsibleBox: the panel.
+        """
         opened = self.settings.value("stack_open", True, type=bool)
         box = self.stack_box = CollapsibleBox("Stack & plate solve", opened)
         box.toggled.connect(lambda o: self.settings.setValue("stack_open", o))
@@ -1655,8 +1947,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_exposure(us)
 
     def check_photo(self, exp_ns):
-        """A new frame while a photo is wanted: the first one whose exposure started after the
-        camera took the photo exposure is the photo."""
+        """A new frame while a photo is wanted: take it if it was exposed for the photo.
+
+        The first one whose exposure started after the camera took the photo exposure counts; once all
+        frames are there the sum is saved in a thread.
+
+        Args:
+            exp_ns (int | None): the frame's exposure start, UTC in Unix ns; None: not known.
+        """
         p, c = self.photo, self.c
         if p["applied"] is None:
             if not c.controller.busy and abs(c.controller.exposure_us - p["us"]) <= max(5, 0.02 * p["us"]):
@@ -1681,8 +1979,12 @@ class MainWindow(QtWidgets.QMainWindow):
         threading.Thread(target=self.save_photo, args=(img, first, exposure_s, n), daemon=True).start()
 
     def photo_left(self):
-        """The photo button's countdown for a long photo (> 1 s): ' 23 s' until the photo frame is
-        read, '' for short ones."""
+        """The photo button's countdown for a long photo (> 1 s).
+
+        Returns:
+            str: ' 23 s' until the photo frame is read, ' (setting)' before and ' (reading)' after; ''
+                for short ones.
+        """
         p = self.photo
         if p is None or p["us"] * p.get("n", 1) <= 1e6:
             return ""
@@ -1692,6 +1994,11 @@ class MainWindow(QtWidgets.QMainWindow):
         return f" {math.ceil(left):.0f} s" if left > 0 else " (reading)"
 
     def end_photo(self, msg):
+        """The photo is taken or given up: the live exposure back.
+
+        Args:
+            msg (str): message for the panel; '' keeps the present one.
+        """
         p, self.photo = self.photo, None
         if p is not None:
             self.set_exposure(p["old"])
@@ -1700,8 +2007,16 @@ class MainWindow(QtWidgets.QMainWindow):
             self.photo_msg = msg
 
     def save_photo(self, img, exp_ns, exposure_s, n=1):
-        """FITS with the camera's header values and, once solved, the WCS moved onto this frame;
-        n > 1: the sum of n frames (no alignment: the mount tracks)."""
+        """Save a photo as FITS in the target's folder (called in a thread).
+
+        With the camera's header values and, once solved, the WCS moved onto this frame.
+
+        Args:
+            img (numpy.ndarray): the image, raw values, or the sum of n frames.
+            exp_ns (int): start of the (first) exposure, UTC in Unix ns.
+            exposure_s (float): total exposure, s.
+            n (int): frames summed (no alignment: the mount tracks).
+        """
         c = self.c
         try:
             info = dict(c.stacker.header_info())
@@ -1732,6 +2047,11 @@ class MainWindow(QtWidgets.QMainWindow):
             print(self.photo_msg)
 
     def on_focal(self, mm):
+        """Focal length changed: keep it for the stacks' headers and the solver, show the plate scale.
+
+        Args:
+            mm (float): effective focal length, mm; 0: unknown.
+        """
         c = self.c
         c.focal_mm = mm
         self.settings.setValue("focal_mm", float(mm))
@@ -1741,8 +2061,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.scale_label.setText("pixel size unknown" if not c.pixel_um else "")
 
     def on_stack_button(self, purpose=None):
-        """A live stack; purpose 'solve' (Mount panel, polar alignment): only for a plate solve, so
-        into the night's tmp/ folder; else (the button, key s) the target's folder."""
+        """The Stack button (key s): start a live stack and show it; cancel a running one.
+
+        Args:
+            purpose (str | None): 'solve' (Mount panel, polar alignment): only for a plate solve, so
+                into the night's tmp/ folder; else (the button, key s) the target's folder.
+        """
         st = self.c.stacker
         if st.state == "stacking":
             st.cancel()
@@ -1758,6 +2082,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stack_show.setChecked(True)
 
     def on_stack_show(self, on):
+        """The Show stack check box: the view shows the stack, or the live frames again.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         self.stack_seen = -1
         self.live_button.setVisible(on)
         if not on:
@@ -1774,6 +2103,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stack_show.setChecked(False)
 
     def on_solve_button(self):
+        """The Solve button: plate-solve the last stack (again); Cancel solve while it runs."""
         if self.solve_thread is not None:
             self.solve_cancel.set()
             return
@@ -1781,6 +2111,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self.start_solve(self.c.stacker.path)
 
     def start_solve(self, path):
+        """Plate-solve a stack in a thread, near solve_hint() if there is one.
+
+        The result goes to self.solution (solve_count counts them), progress and errors to the panel.
+
+        Args:
+            path (str): the stack's FITS file.
+        """
         try:
             from pystarlight.wcs.solve_stack import solve_fits
         except ImportError as e:
@@ -1820,7 +2157,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.solve_thread.start()
 
     def data_layout(self):
-        """The night's folders (capture/datadirs.py), rooted at the Folder field."""
+        """The night's folders (capture/datadirs.py), rooted at the Folder field.
+
+        Returns:
+            capture.datadirs.DataLayout: the folders.
+        """
         if self.c.layout is None:
             from . import datadirs
             self.c.layout = datadirs.DataLayout(site=self.site_now)
@@ -1835,14 +2176,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self.data_layout().set_name(tag)
 
     def file_tag(self):
-        """The middle of the file names: <camera>_<asteroid>_<star>_<UTC>Z (recordings, and the
-        DSLR's photos: dslr_gui)."""
+        """The middle of the file names: <camera>_<asteroid>_<star>_<UTC>Z.
+
+        For recordings, and the DSLR's photos (dslr_gui).
+
+        Returns:
+            str: '<asteroid>_<star>', '' without names.
+        """
         return "_".join(t for t in (file_tag(self.asteroid_edit.text().strip()), file_tag(self.target_name()))
                         if t)
 
     def target_name(self):
-        """The target for file names and headers: its catalogue name once looked up (UCAC4,
-        else TYC, else Gaia DR3), else as typed."""
+        """The target for file names and headers.
+
+        Its catalogue name once looked up (UCAC4, else TYC, else Gaia DR3), else as typed.
+
+        Returns:
+            str: the name, '' without a target.
+        """
         text = self.target_edit.text().strip()
         if self.target_found and self.target_found[0] == text:
             return self.target_found[1]
@@ -1852,15 +2203,28 @@ class MainWindow(QtWidgets.QMainWindow):
             return text
 
     def site_now(self):
-        """(lat, lon, alt_m) from the GPS fix, else the config's [observer] site; None."""
+        """The observing site: the GPS fix, else the config's [observer] site.
+
+        Returns:
+            tuple[float, float, float] | None: (latitude in deg, longitude in deg, altitude in m); None
+                when neither is known.
+        """
         meta = station_header.site_meta(self.c.gps, localconfig.section("observer"))
         if meta.get("latitude") is None or meta.get("longitude") is None:
             return None
         return meta["latitude"], meta["longitude"], meta.get("altitude") or 0.0
 
     def update_body(self, force=False):
-        """The Moon or a planet as the target: its position for the site now (every 10 s, the
-        Moon moves 5" in that time), as target_radec. False if the target is none of them."""
+        """The Moon or a planet as the target: its position for the site now, as target_radec.
+
+        Every 10 s (the Moon moves 5" in that time).
+
+        Args:
+            force (bool): now, whenever the last time was.
+
+        Returns:
+            bool: False if the target is none of them.
+        """
         text = self.target_edit.text().strip()
         if not bodies.is_body(text):
             return False
@@ -1877,9 +2241,15 @@ class MainWindow(QtWidgets.QMainWindow):
         return True
 
     def check_camera_settings(self, now):
-        """The camera lost the gain / exposure asked for (seen after a reboot: 0 dB, 5 ms, its
-        defaults, when the writes came before it was ready): send them again, every 3 s, up to 5
-        times. Only gross misses count for the exposure (half of it), as a GPS rate may clamp it."""
+        """Send exposure and gain again when the camera lost them.
+
+        Seen after a reboot: 0 dB, 5 ms, its defaults, when the writes came before it was ready. Every 3
+        s, up to 5 times. Only gross misses count for the exposure (half of it), as a GPS rate may clamp
+        it.
+
+        Args:
+            now (float): time.monotonic(), s.
+        """
         c, t = self.c, self.target
         ctl = c.controller
         if ctl.busy or self.photo is not None:
@@ -1902,10 +2272,14 @@ class MainWindow(QtWidgets.QMainWindow):
         ctl.request("gain", t["gain"])
 
     def update_star_name(self):
-        """A star's proper name as the target (Polaris, Atlas, alf UMi): its position now from the
-        offline table at once (Mount panel: From target), then, in the background, the
+        """A star's proper name as the target (Polaris, Atlas, alf UMi): look its position up.
+
+        From the offline table at once (Mount panel: From target), then, in the background, the
         catalogue star there (UCAC4, else TYC, else Gaia DR3) for the file names and headers.
-        False if the target is no name in the table."""
+
+        Returns:
+            bool: False if the target is no name in the table.
+        """
         text = self.target_edit.text().strip()
         star = starnames.lookup(text)
         if star is None:
@@ -1947,9 +2321,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.solve_log = f"focal length set to {focal:g} mm from the plate solution (was {old:g})"
 
     def solve_hint(self):
-        """Where the field probably is: where the mount points (Mount panel connected), else the
-        last solution's centre (this run or the last one), else the target's position (from the
-        markers). None: search the whole sky."""
+        """Where the field probably is, for the plate solver.
+
+        Where the mount points (Mount panel connected, not parked), else the last solution's centre
+        (this run or the last one), else the target's position (from the markers).
+
+        Returns:
+            tuple[float, float] | None: (ra, dec) J2000, deg; None: search the whole sky.
+        """
         dock = getattr(self, "mount_dock", None)
         if dock is not None and dock.mount is not None and dock.client is not None and dock.client.connected:
             try:
@@ -1971,6 +2350,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.target_radec
 
     def show_solution_marks(self):
+        """Mark the solution's named stars on the stack while it is shown."""
         sol = self.solution
         if not sol or not self.stack_show.isChecked():
             return
@@ -1982,6 +2362,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ---- markers: target and brightest stars with catalogue names ----
     def on_target(self):
+        """Target, Verify or the number of marked stars changed: remember them, make the markers again.
+
+        The Moon, a planet or a named star gets its position at once.
+        """
         text = self.target_edit.text().strip()
         if self.target_found and self.target_found[0] != text:
             self.target_radec = self.target_found = None    # another target: not the old position
@@ -1994,7 +2378,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.marks_key = None                   # made again (update_stack_box starts it)
 
     def start_marks(self, sol, key):
-        """Name the brightest stars and find the target (worker thread: VO look-ups)."""
+        """Name the brightest stars and find the target (worker thread: VO look-ups).
+
+        Args:
+            sol (dict): the plate solution.
+            key (tuple): (solve count, target, number of stars, verify) the markers are made for.
+        """
         text, n, check = key[1], key[2], key[3]
 
         def log(msg):
@@ -2042,8 +2431,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.marks_thread.start()
 
     def track_marks(self, img):
-        """Field drift of a live frame against the stack: the bright marked stars' centroids
-        near where they were (the target is too faint to steer by)."""
+        """Follow the field's drift on a live frame, for the markers.
+
+        Measured against the stack by the bright marked stars' centroids near where they were (the
+        target is too faint to steer by).
+
+        Args:
+            img (numpy.ndarray | None): the frame, raw values.
+        """
         if self.frame_id == self.marks_frame or img is None or img.ndim != 2:
             return
         self.marks_frame = self.frame_id
@@ -2094,6 +2489,11 @@ class MainWindow(QtWidgets.QMainWindow):
                               colors[m["kind"]]) for m in self.marks]
 
     def update_stack_box(self):
+        """Status timer: bring the Stack & plate solve panel and the stack's banner up to date.
+
+        Also starts the plate solve of a finished stack (Plate-solve when done) and the markers of a new
+        solution.
+        """
         st = self.c.stacker
         if st.state == "stacking":
             self.stack_button.setText("Cancel stack  (s)")
@@ -2158,9 +2558,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.lock_dock.thread.ask("moving")
 
     def field_moved(self, shift):
-        """The Mount panel: the slew has ended, the field moved by about `shift` (dx, dy) px
-        (None: not known). The markers move by it (their tracking refines it), the star lock
-        looks for its stars there and holds the new position."""
+        """The Mount panel: the slew has ended, the field moved.
+
+        The markers move by it (their tracking refines it), the star lock looks for its stars there and
+        holds the new position.
+
+        Args:
+            shift (tuple[float, float] | None): about how far, (dx, dy) px; None: not known.
+        """
         if shift is not None:
             self.marks_shift = (self.marks_shift[0] + shift[0], self.marks_shift[1] + shift[1])
             self.marks_frame = None
@@ -2169,14 +2574,26 @@ class MainWindow(QtWidgets.QMainWindow):
             self.lock_dock.thread.ask("moved", shift)
 
     def on_crosshair(self, on):
+        """The Crosshair check box: show it, and remember the setting.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         self.settings.setValue("crosshair", on)
         self.view.crosshair = on
         self.view.update()
 
     @staticmethod
     def compass_of(sol):
-        """[('N', ux, uy), ('E', ux, uy)]: north and east on the image as unit vectors (screen y
-        down), from the solution's WCS at the field centre; None if it cannot be read."""
+        """North and east on the image, from the solution's WCS at the field centre.
+
+        Args:
+            sol (dict): the plate solution.
+
+        Returns:
+            list[tuple[str, float, float]] | None: ('N', ux, uy) and ('E', ux, uy), unit vectors (screen
+                y down); None if the WCS cannot be read.
+        """
         try:
             from astropy.io import fits
             from astropy.wcs import WCS
@@ -2220,8 +2637,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.full_action = full
 
     def set_night(self, on):
-        """Night mode on / off: the app's style sheet (the GUI) and the buttons on the image; the
-        image and its annotations keep their colours."""
+        """Night mode on / off: the app's style sheet, the buttons on the image, docks and windows.
+
+        The image and its annotations keep their colours.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.settings.setValue("night", on)
         QtWidgets.QApplication.instance().setStyleSheet(NIGHT_QSS if on else "")
         self.rec_overlay.set_night(on)
@@ -2236,6 +2658,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view.update()
 
     def make_telescope_docks(self):
+        """Build the Mount and Star lock docks, the Focuser and Polar alignment windows and their menu.
+
+        The docks are hidden until wanted; their last arrangement is restored.
+        """
         from .focuser_gui import FocuserWindow
         from .telescope_gui import MountDock
         self.solve_status = QtWidgets.QLabel()         # "plate solving 37 s": busy indicator
@@ -2287,10 +2713,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.dslr_window.bind_action(act)
 
     def show_dock(self, dock):
+        """Show a dock, in front.
+
+        Args:
+            dock (QtWidgets.QDockWidget): the dock.
+        """
         dock.show()
         dock.raise_()
 
     def closeEvent(self, event):
+        """The window is closed: remember the layout, shut the docks and windows down, stop the timers.
+
+        Args:
+            event (QtGui.QCloseEvent): the close event.
+        """
         if self.solve_cancel is not None:
             self.solve_cancel.set()
         self.settings.setValue("dock_state", self.saveState())

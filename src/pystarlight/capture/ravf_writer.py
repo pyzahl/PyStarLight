@@ -54,10 +54,26 @@ FIX_NONE, FIX_TIME_POSITION = 0, 3          # satellite fix status: 0 none ... 3
 
 
 def unix_to_ravf(ns):
+    """RAVF time stamp of a Unix time.
+
+    Args:
+        ns (int): UTC in ns since 1970.
+
+    Returns:
+        int: ns since 2010-01-01 UTC.
+    """
     return int(ns) - EPOCH_2010_NS
 
 
 def ravf_to_unix(ns):
+    """Unix time of a RAVF time stamp.
+
+    Args:
+        ns (int): ns since 2010-01-01 UTC.
+
+    Returns:
+        int: UTC in ns since 1970.
+    """
     return int(ns) + EPOCH_2010_NS
 
 
@@ -78,7 +94,17 @@ def _serialize(entries):
 
 
 def read_header(f):
-    """(entries [[name, type, value]], header length) of the file at its start."""
+    """(entries [[name, type, value]], header length) of the file at its start.
+
+    Args:
+        f (BinaryIO): the open file.
+
+    Returns:
+        tuple[list[list], int]: the entries, and the header's length in bytes.
+
+    Raises:
+        ValueError: not a RAVF file.
+    """
     f.seek(0)
     magic, _version, n = struct.unpack("<IHI", f.read(10))
     if magic != HEADER_MAGIC:
@@ -117,7 +143,11 @@ def drop_cache(fd):
     """Tell the kernel the file's pages (written and synced) won't be read back: without this
     a recording fills the page cache at the stream's rate, and once free memory is gone (~15 s
     at 200 MB/s on a 32 GB PC) the reclaim stalls the camera's USB transfers: frames lost
-    upstream of the recorder (measured with a ZWO ASI178 at full frame). Linux; else a no-op."""
+    upstream of the recorder (measured with a ZWO ASI178 at full frame). Linux; else a no-op.
+
+    Args:
+        fd (int): file descriptor of the open file.
+    """
     try:
         os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     except (AttributeError, OSError):
@@ -163,7 +193,14 @@ STATION_ENTRIES = (
 
 
 def station_entries(meta):
-    """The STATION_ENTRIES present in meta, as [name, type, value]."""
+    """The STATION_ENTRIES present in meta, as [name, type, value].
+
+    Args:
+        meta (dict): the recording's metadata (keys: first column of STATION_ENTRIES).
+
+    Returns:
+        list[list]: the entries.
+    """
     out = []
     for key, name, kind in STATION_ENTRIES:
         v = meta.get(key)
@@ -176,7 +213,17 @@ def station_entries(meta):
 
 
 def header_entries(width, height, depth, meta):
-    """The entries the ravf package requires, in its order, then PyStarLight's own."""
+    """The entries the ravf package requires, in its order, then PyStarLight's own.
+
+    Args:
+        width (int): image width in pixels.
+        height (int): image height in pixels.
+        depth (int): significant bits per pixel.
+        meta (dict): the recording's metadata; what is missing is written empty, 0 or NaN (site).
+
+    Returns:
+        list[list]: [name, type, value] of each entry, STATION-DIGEST last.
+    """
     m = meta.get
     color = COLOR_TYPES.get(str(m("pixel_format", ""))[:7], COLOR_MONO)
     entries = [
@@ -252,6 +299,18 @@ class RavfWriter:
     extension = ".ravf"
 
     def __init__(self, path, width, height, depth, meta=None):
+        """Create the file and write its header.
+
+        Args:
+            path (str): the file; an existing one is overwritten.
+            width (int): image width in pixels.
+            height (int): image height in pixels.
+            depth (int): significant bits per pixel.
+            meta (dict | None): metadata for the header (header_entries()).
+
+        Raises:
+            OSError: the file can't be written.
+        """
         self.path = path
         self.width, self.height, self.depth = width, height, depth
         self.entries = header_entries(width, height, depth, meta or {})
@@ -272,7 +331,16 @@ class RavfWriter:
     def write(self, image, exposure_ns, info=None):
         """image: 2-D array; exposure_ns: UTC exposure start (Unix ns); info: frame_id,
         exposure_ns (duration), satellites, fix (0 none .. 3 time + position), almanac
-        (0 leap seconds certain, 1 uncertain), almanac_offset (s)."""
+        (0 leap seconds certain, 1 uncertain), almanac_offset (s).
+
+        Args:
+            image (np.ndarray): the frame, (height, width), written as 16 bit.
+            exposure_ns (int): exposure start, UTC in ns since 1970.
+            info (dict | None): per-frame values, see above (durations in ns).
+
+        Raises:
+            OSError: the disk is full or gone.
+        """
         info = info or {}
         data = np.ascontiguousarray(image, dtype="<u2").tobytes()
         start = unix_to_ravf(exposure_ns)
@@ -302,6 +370,7 @@ class RavfWriter:
         self.last_sync = time.monotonic()
 
     def close(self):
+        """Write the index, close the file and make it read-only; no effect when closed."""
         if self.f is None:
             return
         _finish(self.f, self.entries, self.index)
@@ -326,7 +395,15 @@ def _finish(f, entries, index):
 # ---------------------------------------------------------------------------
 def scan_frames(f, offset_frames=None):
     """[(offset, start timestamp)] of the complete frames in an open RAVF file, read from the
-    frames themselves (stops at the first partial or damaged frame)."""
+    frames themselves (stops at the first partial or damaged frame).
+
+    Args:
+        f (BinaryIO): the open file.
+        offset_frames (int | None): byte offset of the first frame; None: from the header.
+
+    Returns:
+        list[tuple[int, int]]: byte offset and start time stamp (ns since 2010-01-01 UTC) of each frame.
+    """
     if offset_frames is None:
         offset_frames = _get(read_header(f)[0], "OFFSET-FRAMES")
     size = os.fstat(f.fileno()).st_size
@@ -343,7 +420,17 @@ def scan_frames(f, offset_frames=None):
 
 
 def is_finished(f):
-    """True if the header points at an index that ends the file and matches its count."""
+    """True if the header points at an index that ends the file and matches its count.
+
+    Args:
+        f (BinaryIO): the open file.
+
+    Returns:
+        bool: True for a complete recording.
+
+    Raises:
+        ValueError: not a RAVF file.
+    """
     entries, _ = read_header(f)
     off = _get(entries, "OFFSET-INDEX") or 0
     size = os.fstat(f.fileno()).st_size
@@ -356,7 +443,18 @@ def is_finished(f):
 
 def repair(path):
     """Finish an interrupted RAVF recording in place: drop a partial last frame, append the
-    index rebuilt from the frames, update the header. Returns a message."""
+    index rebuilt from the frames, update the header. Returns a message.
+
+    Args:
+        path (str): the file.
+
+    Returns:
+        str: what was done, with the number of frames.
+
+    Raises:
+        ValueError: not a RAVF file.
+        OSError: the file can't be read or written.
+    """
     with open(path, "rb") as f:             # a complete (read-only) file is left alone
         if is_finished(f):
             n = _get(read_header(f)[0], "FRAMES-COUNT")

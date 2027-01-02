@@ -28,6 +28,11 @@ LOG_KEEP = 2_000_000           # bytes of a log kept before a run
 
 
 def log_dir() -> Path:
+    """The folder of the launchers' logs (module doc); not created here.
+
+    Returns:
+        Path: the folder.
+    """
     if sys.platform == 'win32':
         base = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData' / 'Local')) / 'PyStarLight'
     else:
@@ -46,7 +51,12 @@ def _open_log(name: str):
 
 
 def message_box(title: str, text: str) -> None:
-    """A plain error box: Windows' own (no Tk needed), else Tk, else nothing (it is in the log)."""
+    """A plain error box: Windows' own (no Tk needed), else Tk, else nothing (it is in the log).
+
+    Args:
+        title (str): the window's title.
+        text (str): the message.
+    """
     if sys.platform == 'win32':
         try:
             import ctypes
@@ -67,7 +77,15 @@ def message_box(title: str, text: str) -> None:
 
 def run(name: str, argv: list[str]) -> int:
     """`pystarlight <name> argv` with stdout / stderr into the log (a windowed program has none);
-    an exception, or an exit with an error, shows a message box with the end of the log."""
+    an exception, or an exit with an error, shows a message box with the end of the log.
+
+    Args:
+        name (str): the `pystarlight` subcommand, also the log's name.
+        argv (list[str]): its arguments.
+
+    Returns:
+        int: the program's exit code (1 after an exception).
+    """
     from . import __version__
     path, log = _open_log(name)
     saved = sys.stdout, sys.stderr
@@ -95,20 +113,39 @@ def run(name: str, argv: list[str]) -> int:
 
 
 def analyze() -> int:
+    """`pystarlight-analyze-gui`: the analyzer with the command line's arguments.
+
+    Returns:
+        int: exit code.
+    """
     return run('analyze', sys.argv[1:])
 
 
 def player() -> int:
+    """`pystarlight-player-gui`: the player with the command line's arguments.
+
+    Returns:
+        int: exit code.
+    """
     return run('player', sys.argv[1:])
 
 
 def camera() -> int:
+    """`pystarlight-camera-gui`: the capture program with the command line's arguments.
+
+    Returns:
+        int: exit code.
+    """
     return run('camera', sys.argv[1:])
 
 
 def settings() -> int:
     """The private config in the settings editor (pystarlight settings); without Qt / tomlkit in a
-    text editor (Notepad on Windows), created from the template first."""
+    text editor (Notepad on Windows), created from the template first.
+
+    Returns:
+        int: exit code: the editor's, or 0 / 1 for a text editor started / not found.
+    """
     from . import config
     from . import settings as settings_gui
     if settings_gui.gui_available():
@@ -133,7 +170,18 @@ def settings() -> int:
 
 
 def ico_bytes(png_path: Path, sizes=(256, 48, 32, 16)) -> bytes:
-    """A Windows .ico with PNG-compressed images (Vista and later) of the logo at these sizes."""
+    """A Windows .ico with PNG-compressed images (Vista and later) of the logo at these sizes.
+
+    Args:
+        png_path (Path): the logo, any image OpenCV reads (square; grey, BGR or BGRA).
+        sizes (Sequence[int]): edge lengths in pixels, at most 256.
+
+    Returns:
+        bytes: the .ico file's content.
+
+    Raises:
+        OSError: the image cannot be read, or not encoded as PNG.
+    """
     import cv2
     import numpy as np
     img = cv2.imread(str(png_path), cv2.IMREAD_UNCHANGED)
@@ -161,6 +209,18 @@ def ico_bytes(png_path: Path, sizes=(256, 48, 32, 16)) -> bytes:
 
 
 def main(argv=None) -> int:
+    """Command line of the setup's helpers: `icon OUT.ico` writes the logo as an icon file.
+
+    Args:
+        argv (list[str] | None): arguments without the program name (None: sys.argv).
+
+    Returns:
+        int: exit code, 0.
+
+    Raises:
+        SystemExit: wrong arguments, or --help.
+        OSError: the logo cannot be read or the icon not written.
+    """
     import argparse
     p = argparse.ArgumentParser(prog='python -m pystarlight.winlaunch',
                                 description='helpers of the desktop setup')

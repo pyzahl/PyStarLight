@@ -38,14 +38,38 @@ SYNC_INTERVAL_S = 1.0                      # header update + flush + fsync
 
 
 def ns_to_ticks(unix_ns):
+    """.NET ticks of a Unix time.
+
+    Args:
+        unix_ns (int): UTC in ns since 1970.
+
+    Returns:
+        int: 100 ns steps since 0001-01-01.
+    """
     return unix_ns // 100 + TICKS_UNIX_EPOCH
 
 
 def times_path(path):
+    """The time stamp sidecar of a SER file while it is being recorded.
+
+    Args:
+        path (str): the SER file.
+
+    Returns:
+        str: '<path>.times'.
+    """
     return path + ".times"
 
 
 def meta_path(path):
+    """The metadata sidecar of a SER file.
+
+    Args:
+        path (str): the SER file.
+
+    Returns:
+        str: '<path>.meta.json'.
+    """
     return path + ".meta.json"
 
 
@@ -55,6 +79,14 @@ COLOR_IDS = {"BayerRG": 8, "BayerGR": 9, "BayerGB": 10, "BayerBG": 11}    # RGGB
 
 
 def color_id(pixel_format):
+    """SER ColorID of a pixel format.
+
+    Args:
+        pixel_format (str | None): GenICam format name.
+
+    Returns:
+        int: 8 .. 11 for a Bayer mosaic, 0 for mono.
+    """
     return COLOR_IDS.get(str(pixel_format or "")[:7], 0)
 
 
@@ -63,7 +95,18 @@ _LAYOUT = {"OFFSET-FRAMES", "OFFSET-INDEX", "FRAMES-COUNT", "IMAGE-ENDIANESS", "
 
 
 def write_meta(path, width, height, depth, meta):
-    """`<path>.meta.json`: the recording's metadata with the names and values of a RAVF header."""
+    """`<path>.meta.json`: the recording's metadata with the names and values of a RAVF header.
+
+    Args:
+        path (str): the SER file.
+        width (int): image width in pixels.
+        height (int): image height in pixels.
+        depth (int): significant bits per pixel.
+        meta (dict): the recording's metadata (ravf_writer.header_entries()).
+
+    Raises:
+        OSError: the file can't be written.
+    """
     from .ravf_writer import TIMESTAMP, header_entries, ravf_to_unix
     out = {}
     for name, kind, value in header_entries(width, height, depth, meta):
@@ -89,6 +132,18 @@ class SerWriter:
     extension = ".ser"
 
     def __init__(self, path, width, height, depth, meta=None):
+        """Create the file with its header and both sidecars.
+
+        Args:
+            path (str): the file; an existing one is overwritten.
+            width (int): image width in pixels.
+            height (int): image height in pixels.
+            depth (int): significant bits per pixel (above 8: written as 16 bit).
+            meta (dict | None): metadata for the header and the .meta.json.
+
+        Raises:
+            OSError: a file can't be written.
+        """
         meta = meta or {}
         self.path = path
         self.width, self.height, self.depth = width, height, depth
@@ -112,6 +167,16 @@ class SerWriter:
         self.f.seek(max(pos, SER_HEADER_SIZE))
 
     def write(self, image, exposure_ns, info=None):
+        """Write a frame and its time stamp.
+
+        Args:
+            image (np.ndarray): the frame, (height, width).
+            exposure_ns (int): exposure start, UTC in ns since 1970.
+            info (dict | None): not used: SER has no per-frame values (same call as RavfWriter.write).
+
+        Raises:
+            OSError: the disk is full or gone.
+        """
         ticks = int(ns_to_ticks(exposure_ns))
         self.f.write(np.ascontiguousarray(image, dtype=self.dtype).tobytes())
         self.times.write(struct.pack("<q", ticks))
@@ -131,6 +196,8 @@ class SerWriter:
         self.last_sync = time.monotonic()
 
     def close(self):
+        """Write the trailer, remove the .times sidecar, close the file and make it read-only; no effect
+        when closed."""
         if self.f is None:
             return
         self.times.close()
@@ -156,6 +223,15 @@ def repair(path):
     trailer from the sidecar timestamps (if there), fix the frame count. Returns a message.
 
     Complete files (frame count and trailer match the size) are left alone.
+
+    Args:
+        path (str): the SER file.
+
+    Returns:
+        str: what was done, with the number of frames.
+
+    Raises:
+        OSError: the file can't be read or written.
     """
     size = os.path.getsize(path)
     with open(path, "rb") as f:

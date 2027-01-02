@@ -89,6 +89,14 @@ def _invoke(request: dict, timeout: float = TIMEOUT_S) -> list[dict]:
 
 
 def mjd_to_unix(mjd: float) -> float:
+    """Modified Julian date to unix time.
+
+    Args:
+        mjd (float): MJD in days.
+
+    Returns:
+        float: unix seconds, the same time scale.
+    """
     return (float(mjd) - 40587.0) * 86400.0
 
 
@@ -113,9 +121,22 @@ class Observation:
         return self.obs_id + ("-tp.fits" if self.obs_id.endswith("_fast") else "_tp.fits")
 
     def covers(self, unix: float) -> bool:
+        """Whether a time lies in the data set's span.
+
+        Args:
+            unix (float): unix seconds (UTC).
+
+        Returns:
+            bool: False also when the dates are not known.
+        """
         return self.start_unix <= unix <= self.stop_unix
 
     def label(self) -> str:
+        """One line for lists: sector, source, cadence, dates, camera / CCD or TIC number.
+
+        Returns:
+            str: the line.
+        """
         span = (f"{format_utc(self.start_unix)[:10]} .. {format_utc(self.stop_unix)[:10]}"
                 if math.isfinite(self.start_unix) else "dates unknown")
         where = f"cam {self.camera} ccd {self.ccd}" if self.source == "ffi" else f"TIC {self.tic}"
@@ -123,12 +144,30 @@ class Observation:
 
 
 def ffi_cadence_s(sector: int) -> float:
-    """The full-frame image cadence of a sector (TESS's mission phases)."""
+    """The full-frame image cadence of a sector (TESS's mission phases).
+
+    Args:
+        sector (int): TESS sector, from 1.
+
+    Returns:
+        float: the cadence in s: 1800, 600 or 200.
+    """
     return 1800.0 if sector <= 26 else 600.0 if sector <= 55 else 200.0
 
 
 def sectors(ra: float, dec: float) -> list[Observation]:
-    """The FFI sectors that observed (ra, dec) (TESScut's sector service), without dates."""
+    """The FFI sectors that observed (ra, dec) (TESScut's sector service), without dates.
+
+    Args:
+        ra (float): right ascension in degrees.
+        dec (float): declination in degrees.
+
+    Returns:
+        list[Observation]: 'ffi' entries, in TESScut's order.
+
+    Raises:
+        OSError: MAST cannot be reached.
+    """
     url = f"{TESSCUT}/sector?ra={ra:.6f}&dec={dec:.6f}&radius=0m"
     with _open(url) as r:
         rows = json.load(r).get("results", [])
@@ -138,7 +177,17 @@ def sectors(ra: float, dec: float) -> list[Observation]:
 
 def observations(ra: float, dec: float, radius_arcsec: float = 10.0, log: Log = print) -> list[Observation]:
     """Every TESS data set at (ra, dec): FFI sectors with their dates (MAST CAOM; TESScut's sector list
-    when CAOM has none) and the target pixel files of stars within the radius, by sector."""
+    when CAOM has none) and the target pixel files of stars within the radius, by sector.
+
+    Args:
+        ra (float): right ascension in degrees.
+        dec (float): declination in degrees.
+        radius_arcsec (float): search radius in arcsec.
+        log (Callable[[str], None]): takes messages (a service that fails is only logged).
+
+    Returns:
+        list[Observation]: the data sets, sorted by sector, then source; empty if there is none.
+    """
     out: list[Observation] = []
     try:
         rows = _invoke({"service": "Mast.Caom.Filtered.Position", "params": {
@@ -173,7 +222,21 @@ def observations(ra: float, dec: float, radius_arcsec: float = 10.0, log: Log = 
 
 
 def download(url: str, dest: Path, progress: Progress = None, log: Log = print) -> Path:
-    """Fetch url into dest (a .part file first); progress(bytes, total or 0)."""
+    """Fetch url into dest (a .part file first); progress(bytes, total or 0).
+
+    Args:
+        url (str): the address.
+        dest (Path): the file to write (its folder is made).
+        progress (Callable[[int, int], None] | None): called with the bytes so far and the total (0 if
+            unknown).
+        log (Callable[[str], None]): not used.
+
+    Returns:
+        Path: dest.
+
+    Raises:
+        OSError: the download failed (the .part file stays).
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     with _open(url, timeout=600) as r, open(part, "wb") as f:
@@ -192,7 +255,25 @@ def download(url: str, dest: Path, progress: Progress = None, log: Log = print) 
 
 def fetch_cutout(ra: float, dec: float, sector: int, size: int, folder: Path, product: str = "SPOC",
                  progress: Progress = None, log: Log = print) -> Path:
-    """A TESScut cut-out (size x size TESS px) of one sector: the FITS cube, extracted into folder."""
+    """A TESScut cut-out (size x size TESS px) of one sector: the FITS cube, extracted into folder.
+
+    Args:
+        ra (float): right ascension of the centre in degrees.
+        dec (float): declination of the centre in degrees.
+        sector (int): TESS sector.
+        size (int): edge length in TESS pixels.
+        folder (Path): where the cube goes; one already there is not fetched again.
+        product (str): 'SPOC' or 'TICA'.
+        progress (Callable[[int, int], None] | None): as in `download`.
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        Path: the FITS cube.
+
+    Raises:
+        RuntimeError: TESScut's answer holds no FITS file.
+        OSError: the download failed.
+    """
     q = urllib.parse.urlencode({"ra": f"{ra:.6f}", "dec": f"{dec:.6f}", "y": size, "x": size, "units": "px",
                                 "sector": sector, "product": product.upper()})
     stem = f"tesscut_{ra:.5f}_{dec:+.5f}_s{sector:04d}_{size}px_{product.lower()}"
@@ -213,7 +294,20 @@ def fetch_cutout(ra: float, dec: float, sector: int, size: int, folder: Path, pr
 
 
 def fetch_tpf(obs: Observation, folder: Path, progress: Progress = None, log: Log = print) -> Path:
-    """The SPOC target pixel file of obs (cached: not fetched again when it is there)."""
+    """The SPOC target pixel file of obs (cached: not fetched again when it is there).
+
+    Args:
+        obs (Observation): a 'tpf120' or 'tpf20' data set.
+        folder (Path): where the file goes.
+        progress (Callable[[int, int], None] | None): as in `download`.
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        Path: the FITS file.
+
+    Raises:
+        OSError: the download failed.
+    """
     dest = folder / obs.filename
     if dest.exists():
         log(f"{dest.name}: already here")
@@ -225,7 +319,17 @@ def fetch_tpf(obs: Observation, folder: Path, progress: Progress = None, log: Lo
 # ---------------------------------------------------------------- the target
 
 def parse_utc(text: str) -> float:
-    """'2023-11-30T03:12:05.2', '2023-11-30 03:12', with or without Z -> unix seconds (UTC)."""
+    """'2023-11-30T03:12:05.2', '2023-11-30 03:12', with or without Z -> unix seconds (UTC).
+
+    Args:
+        text (str): the time, to the minute, second or fraction (up to 6 digits), or a date alone (0 h).
+
+    Returns:
+        float: unix seconds.
+
+    Raises:
+        ValueError: another layout.
+    """
     t = text.strip().rstrip("Z").replace(" ", "T")
     for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
         try:
@@ -236,6 +340,15 @@ def parse_utc(text: str) -> float:
 
 
 def format_utc(unix: float, digits: int = 1) -> str:
+    """A time as 'YYYY-MM-DDTHH:MM:SS.f' (further digits cut off, not rounded).
+
+    Args:
+        unix (float): unix seconds (UTC).
+        digits (int): decimals of the seconds, 0-6.
+
+    Returns:
+        str: the time, without a Z.
+    """
     s = datetime.fromtimestamp(unix, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
     return s[: 20 + digits] if digits else s[:19]
 
@@ -250,7 +363,19 @@ def _tic(number: str) -> tuple[float, float, str]:
 
 def resolve(text: str, epoch_unix: Optional[float] = None, log: Log = print) -> tuple[float, float, str]:
     """A star given as RA Dec, 'TIC n', a Gaia / UCAC4 / TYC designation or a name -> (ra, dec, name),
-    moved to the epoch where the catalogue has proper motions."""
+    moved to the epoch where the catalogue has proper motions.
+
+    Args:
+        text (str): the star; coordinates in degrees or h:m:s d:m:s.
+        epoch_unix (float | None): the epoch in unix seconds (None: now).
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        tuple[float, float, str]: RA and Dec in degrees, and the name (the coordinates if given so).
+
+    Raises:
+        LookupError: the catalogue does not have the star.
+    """
     t = text.strip()
     m = re.fullmatch(r"tic\s*(\d+)", t, re.I)
     if m:
@@ -292,16 +417,37 @@ class Cube:
 
     @property
     def start_unix(self) -> np.ndarray:
+        """Start of each cadence, UTC at the spacecraft, in unix seconds (mid-exposure - cadence / 2)."""
         return self.mid_unix - self.cadence_s / 2
 
     def pixel(self, ra: float, dec: float) -> tuple[float, float]:
-        """(x, y) in the cube's pixels (0-based) of a sky position."""
+        """(x, y) in the cube's pixels (0-based) of a sky position.
+
+        Args:
+            ra (float): right ascension in degrees.
+            dec (float): declination in degrees.
+
+        Returns:
+            tuple[float, float]: x (column) and y (row), integers at pixel centres.
+        """
         x, y = self.wcs.world_to_pixel_values(ra, dec)
         return float(x), float(y)
 
 
 def read_cube(path: str | Path, source: str = "") -> Cube:
-    """Read a TESScut / SPOC pixel file: flux + background, times in UTC at the spacecraft."""
+    """Read a TESScut / SPOC pixel file: flux + background, times in UTC at the spacecraft.
+
+    Args:
+        path (str | Path): the FITS file.
+        source (str): 'ffi', 'tica', 'tpf120' or 'tpf20' ('': from the file name and the cadence).
+
+    Returns:
+        Cube: the series; cadences without a time have NaN in `btjd` and `mid_unix`.
+
+    Raises:
+        OSError: the file cannot be read.
+        KeyError: it has no TIME or FLUX column.
+    """
     from astropy.io import fits
     from astropy.time import Time
     from astropy.wcs import WCS
@@ -338,7 +484,17 @@ def read_cube(path: str | Path, source: str = "") -> Cube:
 
 def select(cube: Cube, t_from: Optional[float] = None, t_to: Optional[float] = None,
            keep_flagged: bool = False) -> np.ndarray:
-    """Indices of the cadences with data in [t_from, t_to] (unix, mid-exposure), unflagged."""
+    """Indices of the cadences with data in [t_from, t_to] (unix, mid-exposure), unflagged.
+
+    Args:
+        cube (Cube): the series.
+        t_from (float | None): first mid-exposure time, unix seconds (None: no limit).
+        t_to (float | None): last mid-exposure time, unix seconds (None: no limit).
+        keep_flagged (bool): keep cadences with a quality flag.
+
+    Returns:
+        numpy.ndarray: the indices, rising.
+    """
     good = np.isfinite(cube.mid_unix) & np.array([np.isfinite(f).any() for f in cube.flux])
     if not keep_flagged:
         good &= cube.quality == 0
@@ -353,7 +509,19 @@ def select(cube: Cube, t_from: Optional[float] = None, t_to: Optional[float] = N
 
 def asteroid_track(name: str, t_from: float, t_to: float, points: int = 41,
                    log: Log = print) -> tuple[str, list[tuple]]:
-    """(Horizons' name, [(unix, ra, dec, V, distance au)]): astrometric positions seen from TESS."""
+    """(Horizons' name, [(unix, ra, dec, V, distance au)]): astrometric positions seen from TESS.
+
+    Args:
+        name (str): the asteroid, e.g. '(488) Kreusa'.
+        t_from (float): first time, unix seconds (UTC).
+        t_to (float): last time, unix seconds (UTC).
+        points (int): number of positions, evenly spaced (at least 2).
+        log (Callable[[str], None]): not used.
+
+    Returns:
+        tuple[str, list[tuple]]: the name, and per point unix seconds, RA and Dec in degrees, V
+            magnitude (NaN if not given) and the distance from TESS in au.
+    """
     from astroquery.jplhorizons import Horizons
 
     from .wcs.asteroid import body_by_name, label_of, parse_asteroid
@@ -372,14 +540,31 @@ def asteroid_track(name: str, t_from: float, t_to: float, points: int = 41,
 
 def track_at(track: list[tuple[float, float, float, float]],
              unix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The track's (ra, dec) at the given times (linear between Horizons' points)."""
+    """The track's (ra, dec) at the given times (linear between Horizons' points).
+
+    Args:
+        track (list[tuple]): points as from `asteroid_track` (time, RA, Dec first), in time order.
+        unix (numpy.ndarray): times in unix seconds; outside the track its end point is taken.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: RA (0-360) and Dec in degrees.
+    """
     t = np.array([p[0] for p in track])
     ra = np.unwrap(np.radians([p[1] for p in track]))
     return (np.degrees(np.interp(unix, t, ra)) % 360.0, np.interp(unix, t, [p[2] for p in track]))
 
 
 def closest_approach(track, ra: float, dec: float) -> tuple[float, float]:
-    """(unix, separation in arcsec) of the track's closest approach to (ra, dec), on a 1 s grid."""
+    """(unix, separation in arcsec) of the track's closest approach to (ra, dec), on a 1 s grid.
+
+    Args:
+        track (list[tuple]): points as from `asteroid_track`.
+        ra (float): right ascension in degrees.
+        dec (float): declination in degrees.
+
+    Returns:
+        tuple[float, float]: the time in unix seconds and the separation in arcsec.
+    """
     t = np.arange(track[0][0], track[-1][0] + 1.0, 1.0)
     a, d = track_at(track, t)
     dra = ((a - ra + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec))
@@ -391,7 +576,23 @@ def closest_approach(track, ra: float, dec: float) -> tuple[float, float]:
 def tic_cone(ra: float, dec: float, radius_arcsec: float, epoch: float,
              tmag_limit: float = 15.0) -> list[dict]:
     """TIC stars to Tmag tmag_limit within the radius (MAST), moved to `epoch` (TIC: J2000 + proper
-    motion): {'name', 'ra', 'dec', 'tmag', 'g', 'gaia'}, brightest first."""
+    motion): {'name', 'ra', 'dec', 'tmag', 'g', 'gaia'}, brightest first.
+
+    Args:
+        ra (float): right ascension of the centre in degrees.
+        dec (float): declination of the centre in degrees.
+        radius_arcsec (float): radius in arcsec.
+        epoch (float): the epoch as a year, e.g. 2023.9.
+        tmag_limit (float): faintest Tmag.
+
+    Returns:
+        list[dict]: the stars; ra / dec in degrees, 'g' None and 'gaia' '' (Gaia DR2 name) if the TIC has
+            none.
+
+    Raises:
+        RuntimeError: MAST reports an error.
+        OSError: MAST cannot be reached.
+    """
     rows = _invoke({"service": "Mast.Catalogs.Tic.Cone",
                     "params": {"ra": ra, "dec": dec, "radius": radius_arcsec / 3600.0}})
     out = []
@@ -411,7 +612,17 @@ def tic_cone(ra: float, dec: float, radius_arcsec: float, epoch: float,
 
 def star_on_track(track, mag_limit: float = 15.0, log: Log = print) -> Optional[dict]:
     """The star nearest the asteroid's track, within a TESS pixel (TIC at MAST, else Gaia DR3 online);
-    None if none. Its 'sep_arcsec' and 'closest_unix' say where the track passes it."""
+    None if none. Its 'sep_arcsec' and 'closest_unix' say where the track passes it.
+
+    Args:
+        track (list[tuple]): points as from `asteroid_track`.
+        mag_limit (float): faintest Tmag (Gaia: G).
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        dict | None: the star as from `tic_cone` ('tmag' None for a Gaia DR3 one) with 'sep_arcsec' and
+            'closest_unix' (unix seconds).
+    """
     mid = track[len(track) // 2]
     half = max(math.hypot((p[1] - mid[1]) * math.cos(math.radians(mid[2])), p[2] - mid[2]) for p in track)
     radius = half * 3600.0 + PIXEL_ARCSEC
@@ -434,6 +645,16 @@ def star_on_track(track, mag_limit: float = 15.0, log: Log = print) -> Optional[
 # ---------------------------------------------------------------- frames
 
 def folder_name(name: str, sector: int, source: str) -> str:
+    """The frame folder's name, characters other than letters, digits and . + - replaced by '_'.
+
+    Args:
+        name (str): the target's or asteroid's name.
+        sector (int): TESS sector.
+        source (str): one of `SOURCES`.
+
+    Returns:
+        str: '<name>_s<sector>_<source>'.
+    """
     safe = re.sub(r"[^A-Za-z0-9.+-]+", "_", name).strip("_") or "tess"
     return f"{safe}_s{sector:04d}_{source}"
 
@@ -441,7 +662,23 @@ def folder_name(name: str, sector: int, source: str) -> str:
 def write_frames(cube: Cube, idx: np.ndarray, folder: Path, zoom: int = 3, name: str = "TESS",
                  target: Optional[tuple[float, float, str]] = None, log: Log = print) -> Path:
     """FITS frames frame_NNNNN.fits of the cadences idx (see the module text) and, for a target on
-    the frames, <folder>.apertures.json."""
+    the frames, <folder>.apertures.json.
+
+    Args:
+        cube (Cube): the series.
+        idx (numpy.ndarray): indices of the cadences, from `select`.
+        folder (Path): the frame folder; frame_*.fits already in it are deleted.
+        zoom (int): output pixels per TESS pixel on each axis.
+        name (str): OBJECT in the frames' headers.
+        target (tuple[float, float, str] | None): RA and Dec in degrees and the name.
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        Path: the folder.
+
+    Raises:
+        ValueError: idx is empty.
+    """
     from astropy.io import fits
     if not len(idx):
         raise ValueError("no cadences with data in that time span")
@@ -508,7 +745,18 @@ def _aperture(cube: Cube, target, zoom: int, shape) -> Optional[dict]:
 
 
 def aperture_curve(cube: Cube, idx: np.ndarray, x: float, y: float, half: int = 1) -> np.ndarray:
-    """Sum of the (2 half + 1)^2 TESS pixels around (x, y), e- per s, per cadence (a quick look)."""
+    """Sum of the (2 half + 1)^2 TESS pixels around (x, y), e- per s, per cadence (a quick look).
+
+    Args:
+        cube (Cube): the series.
+        idx (numpy.ndarray): indices of the cadences.
+        x (float): column in the cube's pixels (0-based), rounded to a pixel.
+        y (float): row in the cube's pixels (0-based), rounded to a pixel.
+        half (int): pixels on each side of the centre; cut off at the cube's edge.
+
+    Returns:
+        numpy.ndarray: one sum per cadence, background included.
+    """
     h, w = cube.flux.shape[1:]
     cx, cy = int(round(x)), int(round(y))
     ys, xs = slice(max(cy - half, 0), min(cy + half + 1, h)), slice(max(cx - half, 0), min(cx + half + 1, w))
@@ -545,7 +793,21 @@ class Result:
 
 
 def locate(req: Request, log: Log = print) -> tuple[tuple[float, float, str], list, str]:
-    """(target (ra, dec, name), asteroid track or [], asteroid name) of a request."""
+    """(target (ra, dec, name), asteroid track or [], asteroid name) of a request.
+
+    Args:
+        req (Request): the request.
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        tuple[tuple[float, float, str], list, str]: target (degrees), track as from `asteroid_track`, and
+            Horizons' name of the asteroid ('' without one).
+
+    Raises:
+        ValueError: neither star nor asteroid, an asteroid without an event time, or a time that
+            `parse_utc` cannot read.
+        LookupError: the star is not in its catalogue.
+    """
     t_event = parse_utc(req.event) if req.event else None
     track, aname = [], ""
     if req.asteroid:
@@ -577,7 +839,19 @@ def locate(req: Request, log: Log = print) -> tuple[tuple[float, float, str], li
 
 def pick(obs: list[Observation], req: Request, t_event: Optional[float]) -> Observation:
     """The data set of the request: its source and sector, else the one covering the event, else
-    the last sector."""
+    the last sector.
+
+    Args:
+        obs (list[Observation]): the data sets at the position, by sector.
+        req (Request): the request ('tica' takes the 'ffi' sectors).
+        t_event (float | None): the event in unix seconds (UTC).
+
+    Returns:
+        Observation: the data set.
+
+    Raises:
+        LookupError: there is none of that source and sector, or none covers the event.
+    """
     src = "ffi" if req.source == "tica" else req.source
     cand = [o for o in obs if o.source == src]
     if req.sector:
@@ -596,7 +870,24 @@ def pick(obs: list[Observation], req: Request, t_event: Optional[float]) -> Obse
 
 def run(req: Request, progress: Progress = None, log: Log = print,
         obs: Optional[list[Observation]] = None, located=None) -> Result:
-    """Fetch, read and write the frame folder of a request (see the module text)."""
+    """Fetch, read and write the frame folder of a request (see the module text).
+
+    Args:
+        req (Request): what to fetch.
+        progress (Callable[[int, int], None] | None): as in `download`.
+        log (Callable[[str], None]): takes messages.
+        obs (list[Observation] | None): the data sets at the target, when already listed.
+        located (tuple | None): the result of `locate`, when already known.
+
+    Returns:
+        Result: the folder, the cube, the cadences written and what the .tesscut.json holds.
+
+    Raises:
+        ValueError: an incomplete request.
+        LookupError: no such star, data set or cadences.
+        RuntimeError: MAST reports an error.
+        OSError: a download or writing a file failed.
+    """
     t_event = parse_utc(req.event) if req.event else None
     target, track, aname = located or locate(req, log)
     if obs is None:
@@ -657,6 +948,18 @@ def run(req: Request, progress: Progress = None, log: Log = print,
 
 
 def main(argv=None) -> int:
+    """Command line of `pystarlight tesscut` (module doc); the window with --gui or without star and
+    asteroid.
+
+    Args:
+        argv (list[str] | None): arguments without the program name (None: sys.argv).
+
+    Returns:
+        int: exit code, 1 after an error (printed to stderr).
+
+    Raises:
+        SystemExit: wrong arguments, or --help.
+    """
     ap = argparse.ArgumentParser(prog="pystarlight tesscut", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("star", nargs="?", default="", help="RA Dec (deg or h:m:s d:m:s), TIC n, Gaia DR3 n, "

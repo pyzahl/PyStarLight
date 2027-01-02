@@ -40,6 +40,17 @@ from .version import CAMERA_VERSION
 
 
 def rate_arg(text):
+    """argparse type of a GPS trigger rate: checked here, kept as typed.
+
+    Args:
+        text (str): the rate or pulse period (timing.parse_rate()).
+
+    Returns:
+        str: text, unchanged.
+
+    Raises:
+        argparse.ArgumentTypeError: not a rate, or out of range.
+    """
     try:
         parse_rate(text)
     except ValueError as e:
@@ -158,6 +169,11 @@ parser.add_argument("--pysyzygos", default=None, metavar="URL",
 
 
 def hardware_name():
+    """The computer, for the file header.
+
+    Returns:
+        str: the board's model (Raspberry Pi: from the device tree), else the host name.
+    """
     try:
         with open("/proc/device-tree/model") as f:
             return f.read().strip("\0\n ")
@@ -166,7 +182,14 @@ def hardware_name():
 
 
 def gps_frame_info(gps):
-    """Per-frame GPS fields of a GPS-stamped frame (RAVF: satellites, fix, almanac)."""
+    """Per-frame GPS fields of a GPS-stamped frame (RAVF: satellites, fix, almanac).
+
+    Args:
+        gps (Gps | None): the GPS; None: none connected.
+
+    Returns:
+        dict: satellites (used), fix (RAVF fix status) and almanac (0: leap seconds certain, 1: not).
+    """
     if gps is None or not gps.has_fix():
         return {"satellites": gps.sats_used if gps else 0, "fix": ravf_writer.FIX_NONE,
                 "almanac": 1}
@@ -176,6 +199,14 @@ def gps_frame_info(gps):
 
 
 def main(argv=None):
+    """Command line of the camera app: open the camera and GPS, run the window, shut down in order.
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+
+    Raises:
+        SystemExit: bad arguments, or no camera matches.
+    """
     args = parser.parse_args(argv)
     # the data's base folder: --record-dir, else [paths] data_root, else ~/PyStarLightData
     args.record_dir = os.path.expanduser(args.record_dir or (localconfig.section("paths") or {}).get(

@@ -31,17 +31,43 @@ EDITOR_MIN_W = 92            # an exposure cell being edited: wider than its col
 
 
 def qdate(d):
-    """A QDate as a datetime.date (PySide6: toPython, PyQt5: toPyDate)."""
+    """A QDate as a datetime.date (PySide6: toPython, PyQt5: toPyDate).
+
+    Args:
+        d (QtCore.QDate): the date.
+
+    Returns:
+        datetime.date: the same date.
+    """
     return d.toPython() if hasattr(d, "toPython") else d.toPyDate()
 
 
 def time_text(ns, local):
+    """A time of day as text, with milliseconds when it has any.
+
+    Args:
+        ns (int): UTC, Unix ns.
+        local (bool): in the computer's time zone instead of UTC.
+
+    Returns:
+        str: HH:MM:SS[.fff].
+    """
     t = datetime.fromtimestamp(ns / sc.NS, timezone.utc)
     t = t.astimezone() if local else t
     return t.strftime("%H:%M:%S") + (f".{t.microsecond // 1000:03d}" if t.microsecond else "")
 
 
 def tool(text, slot, tip=""):
+    """A flat tool button.
+
+    Args:
+        text (str): its text.
+        slot (Callable): called on a click.
+        tip (str): tool tip.
+
+    Returns:
+        QtWidgets.QToolButton: the button.
+    """
     b = QtWidgets.QToolButton()
     b.setText(text)
     b.setToolTip(tip)
@@ -51,17 +77,34 @@ def tool(text, slot, tip=""):
 
 
 def cell_texts(e):
-    """The grid's five cells of an exposure."""
+    """The grid's five cells of an exposure.
+
+    Args:
+        e (capture.schedule.Exposure): the exposure.
+
+    Returns:
+        list[str]: drive, burst s / bracket code ('' for S), ISO, f-number ('-' as the lens is),
+            shutter.
+    """
     shutter = sc.shutter_text(e.shutter, "") if e.shutter else ""
     return [e.mode, f"{e.burst:g}" if e.mode != "S" else "", str(e.iso or ""),
             f"{e.fnumber:g}" if e.fnumber else "-", shutter]
 
 
 def camera_list(meaning, choices):
-    """A camera's choices for the grid's drop-down: as the SoFiMagic app lists them, by value,
-    fastest / smallest first, one per value. Shutter speeds in one notation (Sony's '32/10' ->
-    '3.2', '1/1600' stays), no Bulb; plain ISOs only (no Auto, no multi-frame modes); f-numbers
-    without 'f/' (no 'f/0': a lens without contacts)."""
+    """A camera's choices for the grid's drop-down, as the SoFiMagic app lists them.
+
+    By value, fastest / smallest first, one per value. Shutter speeds in one notation (Sony's '32/10' ->
+    '3.2', '1/1600' stays), no Bulb; plain ISOs only (no Auto, no multi-frame modes); f-numbers without
+    'f/' (no 'f/0': a lens without contacts).
+
+    Args:
+        meaning (str): 'shutter', 'iso' or 'aperture'.
+        choices (Iterable[str]): the camera's own list.
+
+    Returns:
+        list[str]: the texts to offer.
+    """
     out = {}
     for c in choices:
         text = str(c).strip()
@@ -84,10 +127,25 @@ class ChoiceDelegate(QtWidgets.QStyledItemDelegate):
     """The grid's editor: a drop-down of the row's choices (typing allowed but in CF)."""
 
     def __init__(self, panel):
+        """Editor of the exposure grid.
+
+        Args:
+            panel (ProgramPanel): gives the choices.
+        """
         super().__init__(panel)
         self.panel = panel
 
     def createEditor(self, parent, option, index):
+        """Make a cell's editor: a drop-down of the row's choices, a plain text field for BT.
+
+        Args:
+            parent (QtWidgets.QWidget): the editor's parent.
+            option (QtWidgets.QStyleOptionViewItem): the cell's style and place.
+            index (QtCore.QModelIndex): the cell.
+
+        Returns:
+            QtWidgets.QWidget: the editor.
+        """
         row = index.row()
         if row == 1:
             return QtWidgets.QLineEdit(parent)
@@ -102,13 +160,25 @@ class ChoiceDelegate(QtWidgets.QStyledItemDelegate):
         return c
 
     def updateEditorGeometry(self, editor, option, index):
-        """The editor over its cell, widened to EDITOR_MIN_W (a column is narrower)."""
+        """The editor over its cell, widened to EDITOR_MIN_W (a column is narrower).
+
+        Args:
+            editor (QtWidgets.QWidget): the editor.
+            option (QtWidgets.QStyleOptionViewItem): the cell's style and place.
+            index (QtCore.QModelIndex): the cell.
+        """
         r = QtCore.QRect(option.rect)
         if r.width() < EDITOR_MIN_W:
             r.setWidth(EDITOR_MIN_W)
         editor.setGeometry(r)
 
     def setEditorData(self, editor, index):
+        """Put the cell's text into its editor.
+
+        Args:
+            editor (QtWidgets.QWidget): the editor.
+            index (QtCore.QModelIndex): the cell.
+        """
         text = index.data() or ""
         if isinstance(editor, QtWidgets.QComboBox):
             i = editor.findText(text)
@@ -120,12 +190,24 @@ class ChoiceDelegate(QtWidgets.QStyledItemDelegate):
             editor.setText(text)
 
     def setModelData(self, editor, model, index):
+        """Put the editor's text into the cell.
+
+        Args:
+            editor (QtWidgets.QWidget): the editor.
+            model (QtCore.QAbstractItemModel): the grid's model.
+            index (QtCore.QModelIndex): the cell.
+        """
         combo = isinstance(editor, QtWidgets.QComboBox)
         model.setData(index, editor.currentText() if combo else editor.text())
 
 
 class ProgramPanel(QtWidgets.QWidget):
     def __init__(self, window):
+        """Build the Program tab with SoFiMagic's default eclipse program in it.
+
+        Args:
+            window (DslrWindow): the DSLR window: camera thread, clock, folders, FITS header.
+        """
         super().__init__()
         self.win = window                    # the DSLR window: thread, clock, folder, FITS header
         self.prog = sc.load_sofimagic(sc.DEFAULT_SOFIMAGIC)
@@ -323,9 +405,20 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- the program into the widgets ----
     def local(self):
+        """Whether the times are typed and shown in local time.
+
+        Returns:
+            bool: True for the computer's time zone, False for UTC.
+        """
         return self.base_combo.currentIndex() == 1
 
     def set_program(self, prog, label=""):
+        """Show a program: name, times and date, files, phases and timeline.
+
+        Args:
+            prog (capture.schedule.Program): the program; its notes go to the message line.
+            label (str): the line under the name; '': the program's source.
+        """
         self.loading = True
         self.prog = prog
         self.name_edit.setText(prog.name)
@@ -348,7 +441,11 @@ class ProgramPanel(QtWidgets.QWidget):
         self.update_timeline()
 
     def set_times(self, items):
-        """The reference times as columns: name above, time below; C0 after them when known."""
+        """The reference times as columns: name above, time below; C0 after them when known.
+
+        Args:
+            items (list[tuple[str, str]]): (name, time as text) of each reference time.
+        """
         for name_edit, time_edit in self.time_cols:
             name_edit.deleteLater()
             time_edit.deleteLater()
@@ -358,6 +455,12 @@ class ProgramPanel(QtWidgets.QWidget):
         self.place_time_tools()
 
     def add_time_col(self, name, text):
+        """Add a reference time as the last column.
+
+        Args:
+            name (str): its name ('C1', 'T0' ...).
+            text (str): the time, HH:MM:SS[.fff] or ISO.
+        """
         name_edit, time_edit = QtWidgets.QLineEdit(name), QtWidgets.QLineEdit(text)
         name_edit.setAlignment(QtCore.Qt.AlignCenter)
         name_edit.setFrame(False)
@@ -375,6 +478,7 @@ class ProgramPanel(QtWidgets.QWidget):
         self.time_cols.append((name_edit, time_edit))
 
     def place_time_tools(self):
+        """Put C0 and the + / − buttons after the last reference time."""
         n = len(self.time_cols) + 1
         self.times_box.addWidget(self.c0_label, 1, n)
         self.times_box.addWidget(self.time_add, 0, n + 1)
@@ -382,13 +486,24 @@ class ProgramPanel(QtWidgets.QWidget):
         self.times_box.setColumnStretch(n + 2, 1)
 
     def references(self):
+        """Names a phase can refer to.
+
+        Returns:
+            list[str]: the reference times' names, C0 when C2 and C3 are there, and NOW.
+        """
         names = [n.text().strip() for n, _ in self.time_cols if n.text().strip()]
         if "C2" in names and "C3" in names and "C0" not in names:
             names.append("C0")
         return names + ["NOW"]
 
     def read_times(self):
-        """{name: UTC ns} of the columns (+ C0 from C2, C3); cells that do not read in red."""
+        """Read the reference times from their columns; cells that do not read turn red.
+
+        C0 is added from C2 and C3, NOW as 0.
+
+        Returns:
+            tuple[dict[str, int], list[str]]: UTC in Unix ns by name, and the names not read.
+        """
         day = qdate(self.date_edit.date())
         times, bad = {}, []
         for name_edit, time_edit in self.time_cols:
@@ -409,9 +524,19 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- one phase ----
     def phase(self):
+        """The phase shown.
+
+        Returns:
+            capture.schedule.Phase | None: the phase, None when there is none.
+        """
         return self.prog.phases[self.index] if 0 <= self.index < len(self.prog.phases) else None
 
     def show_phase(self, index):
+        """Show a phase: its line, its exposures, its row in the timeline.
+
+        Args:
+            index (int): the phase's index; outside the list: none shown.
+        """
         self.index = index if 0 <= index < len(self.prog.phases) else -1
         p = self.phase()
         self.phase_count.setText(f"{self.index + 1} / {len(self.prog.phases)}" if p else "0 / 0")
@@ -447,6 +572,11 @@ class ProgramPanel(QtWidgets.QWidget):
             self.tree.blockSignals(False)
 
     def phase_changed(self, *_):
+        """The phase's line was edited: put its name, start, end, shots and interval into the program.
+
+        Args:
+            *_ (object): the changed widget's signal value, unused.
+        """
         p = self.phase()
         if p is None or self.loading:
             return
@@ -461,7 +591,14 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- exposures ----
     def choices(self, meaning):
-        """The camera's choices when one is connected, else the SoFiMagic app's lists."""
+        """The camera's choices when one is connected, else the SoFiMagic app's lists.
+
+        Args:
+            meaning (str): 'iso', 'aperture' or 'shutter'.
+
+        Returns:
+            list[str]: the choices.
+        """
         t = self.win.thread
         cam = (t.settings.get("choices") or {}).get(meaning) if t is not None and t.dslr is not None else None
         if cam:
@@ -470,6 +607,12 @@ class ProgramPanel(QtWidgets.QWidget):
                 "shutter": list(sc.STD_SHUTTERS)}[meaning]
 
     def add_exposure_col(self, e, at=None):
+        """Add an exposure to the grid (the program is not changed).
+
+        Args:
+            e (capture.schedule.Exposure): the exposure.
+            at (int | None): its column; None: the last.
+        """
         g = self.grid
         c = g.columnCount() if at is None else at
         was = self.loading
@@ -482,7 +625,13 @@ class ProgramPanel(QtWidgets.QWidget):
         self.loading = was
 
     def read_exposures(self):
-        """[Exposure] of the grid; columns that do not read are marked red (and left out)."""
+        """Read the exposures from the grid.
+
+        Columns that do not read are marked red and left out, the reason goes to the message line.
+
+        Returns:
+            list[capture.schedule.Exposure]: the exposures, by column.
+        """
         out, g = [], self.grid
         self.loading = True
         for c in range(g.columnCount()):
@@ -511,6 +660,11 @@ class ProgramPanel(QtWidgets.QWidget):
         return out
 
     def exposures_changed(self, *_):
+        """A cell of the grid was edited: put the exposures into the phase.
+
+        Args:
+            *_ (object): the changed item, unused.
+        """
         p = self.phase()
         if p is None or self.loading:
             return
@@ -519,6 +673,7 @@ class ProgramPanel(QtWidgets.QWidget):
         self.changed()
 
     def on_add_exposure(self):
+        """The exposures' + button: a copy of the exposure selected, after it."""
         p = self.phase()
         if p is None:
             return
@@ -530,12 +685,18 @@ class ProgramPanel(QtWidgets.QWidget):
         self.exposures_changed()
 
     def on_remove_exposure(self):
+        """The exposures' − button: remove the exposure selected."""
         c = self.grid.currentColumn()
         if c >= 0:
             self.grid.removeColumn(c)
             self.exposures_changed()
 
     def on_move_exposure(self, d):
+        """The exposures' ◀ / ▶ buttons: move the exposure selected.
+
+        Args:
+            d (int): -1 earlier, 1 later.
+        """
         p, c = self.phase(), self.grid.currentColumn()
         if p is None or not (0 <= c < len(p.exposures)) or not (0 <= c + d < len(p.exposures)):
             return
@@ -546,6 +707,7 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- phases and times: add, remove, move ----
     def on_add_phase(self):
+        """The phases' + button: a new phase after this one, starting at its end."""
         base = self.phase()
         new = sc.Phase("new phase", base.end if base and base.end else ("NOW", 10.0), None, 1, None,
                        [sc.Exposure(1 / 1000, 100)])
@@ -557,6 +719,7 @@ class ProgramPanel(QtWidgets.QWidget):
         self.changed()
 
     def on_remove_phase(self):
+        """The phases' − button: remove the phase shown."""
         if self.phase() is not None:
             del self.prog.phases[self.index]
             self.slider.setRange(0, max(0, len(self.prog.phases) - 1))
@@ -564,6 +727,11 @@ class ProgramPanel(QtWidgets.QWidget):
             self.changed()
 
     def on_move_phase(self, d):
+        """The phases' ◀ / ▶ buttons: move the phase shown.
+
+        Args:
+            d (int): -1 earlier, 1 later.
+        """
         i, ph = self.index, self.prog.phases
         if 0 <= i < len(ph) and 0 <= i + d < len(ph):
             ph[i], ph[i + d] = ph[i + d], ph[i]
@@ -572,6 +740,10 @@ class ProgramPanel(QtWidgets.QWidget):
             self.changed()
 
     def on_add_time(self):
+        """The times' + button: another reference time.
+
+        Named T0, T1 ... (the first free one), at the present UTC time of day.
+        """
         names, n = set(self.references()), 0
         while f"T{n}" in names:
             n += 1
@@ -580,6 +752,7 @@ class ProgramPanel(QtWidgets.QWidget):
         self.changed()
 
     def on_remove_time(self):
+        """The times' − button: remove the reference time being edited, else the last."""
         if not self.time_cols:
             return
         focus = QtWidgets.QApplication.focusWidget()
@@ -605,11 +778,23 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- the whole program ----
     def changed(self, *_):
+        """Something was edited: work out the timeline again, 300 ms after the last change.
+
+        Args:
+            *_ (object): the changed widget's signal value, unused.
+        """
         if not self.loading:
             self.refresh.start()
 
     def collect(self, quiet=False):
-        """The program as edited (times re-read)."""
+        """The program as edited (times re-read).
+
+        Args:
+            quiet (bool): no message about times that do not read.
+
+        Returns:
+            capture.schedule.Program: the program, with the times that read.
+        """
         times, bad = self.read_times()
         if bad and not quiet:
             self.error = f"times not read: {', '.join(bad)}"
@@ -617,6 +802,10 @@ class ProgramPanel(QtWidgets.QWidget):
                           self.files_combo.currentData(), self.prog.source, list(self.prog.notes))
 
     def update_timeline(self):
+        """Work the program out from now and fill the timeline.
+
+        Per phase: start, end, blocks, photos, a block's time and the warnings; also the Start list.
+        """
         prog = self.collect()
         now = self.win.clock()
         local = self.local()
@@ -653,7 +842,15 @@ class ProgramPanel(QtWidgets.QWidget):
         self.start_combo.setCurrentIndex(max(0, self.start_combo.findData(keep)))
 
     def timed(self, prog, now):
-        """The program as Start says: (program, shift ns)."""
+        """The program moved as the Start list says.
+
+        Args:
+            prog (capture.schedule.Program): the program.
+            now (int): the present time, UTC in Unix ns.
+
+        Returns:
+            tuple[capture.schedule.Program, int]: the program and the shift in ns (0 as programmed).
+        """
         ref = self.start_combo.currentData()
         if ref is None:
             return prog, 0
@@ -661,22 +858,30 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- files ----
     def on_new_eclipse(self):
+        """Menu New, Eclipse: SoFiMagic's default eclipse program."""
         self.path = ""
         self.set_program(sc.load_sofimagic(sc.DEFAULT_SOFIMAGIC), "SoFiMagic's default eclipse program: "
                          "set the contact times and the date")
 
     def on_new_sequence(self):
+        """Menu New, Sequence from now: a simple sequence starting when Run is pressed."""
         self.path = ""
         self.set_program(sc.sequence(10, 30, [sc.Exposure(2.0, 800)], start_in_s=10, files="files"),
                          "a sequence from NOW (when Run is pressed)")
 
     def on_open(self):
+        """The Open… button: pick a program file (SoFiMagic XML or TOML) and load it."""
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open a photo program", self.path or "",
                                                         "Programs (*.xml *.XML *.toml);;All files (*)")
         if path:
             self.open(path)
 
     def open(self, path):
+        """Load a program file; an error goes to the status line and the present program stays.
+
+        Args:
+            path (str): SoFiMagic XML or TOML file (XML has no date: the one set here is taken).
+        """
         try:
             prog = sc.load(path, day=qdate(self.date_edit.date()), local=self.local())
         except Exception as e:
@@ -687,6 +892,11 @@ class ProgramPanel(QtWidgets.QWidget):
         self.set_program(prog, path)
 
     def on_save(self, ask=False):
+        """The Save and Save as… buttons: write the program, .xml as SoFiMagic's, else TOML.
+
+        Args:
+            ask (bool): ask for the file name (Save as…); also asked when there is none yet.
+        """
         prog = self.collect()
         path = self.path
         if ask or not path:
@@ -708,11 +918,21 @@ class ProgramPanel(QtWidgets.QWidget):
 
     # ---- running ----
     def running(self):
+        """Whether a program (or dry run) is going on.
+
+        Returns:
+            bool: True while it waits or shoots.
+        """
         return self.runner is not None and self.runner.state in ("waiting", "shooting")
 
     def on_dry_run(self, fast=True):
-        """The program without a camera (schedule.dry_run): fast-forward or on time, as Start says;
-        the list (Markdown) and CSV into the recording folder."""
+        """The Dry run menu: the program without a camera (schedule.dry_run), as Start says.
+
+        The list (Markdown) and CSV go into the recording folder.
+
+        Args:
+            fast (bool): Fast-forward (instant); False: On time (simulated camera), in a thread.
+        """
         if self.running():
             self.error = "a run is going on"
             return
@@ -740,6 +960,11 @@ class ProgramPanel(QtWidgets.QWidget):
             threading.Thread(target=work, daemon=True).start()
 
     def on_run(self, test=False):
+        """The Run button: run the program on the DSLR, in its thread; Stop while it runs.
+
+        Args:
+            test (bool): start the whole program in TEST_LEAD_S, whatever Start says.
+        """
         if self.running():
             self.runner.stop()
             return
@@ -774,6 +999,7 @@ class ProgramPanel(QtWidgets.QWidget):
         t.ask("program", make)
 
     def poll(self):
+        """Called by the DSLR window's timer: show the run's state, counts, errors and log."""
         r = self.runner
         busy = self.running()
         self.run_button.setText("Stop" if busy else "Run")
@@ -816,5 +1042,16 @@ class ProgramPanel(QtWidgets.QWidget):
 
 
 def sc_camera(dslr, out_dir, name, header):
+    """The DSLR as a photo program's camera (schedule.Runner).
+
+    Args:
+        dslr (capture.dslr.Dslr): the connected camera.
+        out_dir (str): folder the photos go to.
+        name (str): start of the file names.
+        header (Callable): shot -> FITS cards (DslrWindow.photo_header).
+
+    Returns:
+        capture.dslr.ProgramCamera: the camera.
+    """
     from .dslr import ProgramCamera
     return ProgramCamera(dslr, out_dir, name, header)

@@ -72,7 +72,11 @@ _lib = None
 
 
 def library():
-    """ZWO's libASICamera2 (loaded once), or None when it is not installed."""
+    """ZWO's libASICamera2 (loaded once), or None when it is not installed.
+
+    Returns:
+        ctypes.CDLL | None: the library.
+    """
     global _lib
     if _lib is None:
         names = [os.environ.get("ZWO_ASI_LIB"), ctypes.util.find_library("ASICamera2"), *LIB_NAMES]
@@ -88,12 +92,30 @@ def library():
 
 
 def check(code, what):
+    """Raise when an SDK call returned an error.
+
+    Args:
+        code (int): the call's return value (ASI_ERROR_CODE; 0: success).
+        what (str): what was tried, for the message.
+
+    Raises:
+        RuntimeError: code is not 0.
+    """
     if code:
         name = ERRORS[code] if 0 <= code < len(ERRORS) else str(code)
         raise RuntimeError(f"ASI {what}: {name}")
 
 
 def sdk_version(lib=None):
+    """Version of ZWO's library.
+
+    Args:
+        lib (ctypes.CDLL | None): the library; None: library().
+
+    Returns:
+        str: e.g. '1.27' (trailing zeros dropped); the SDK's own text when it is not a list of numbers,
+            '' when it can't be read.
+    """
     lib = lib or library()
     try:
         v = (lib.ASIGetSDKVersion() or b"").decode(errors="replace")
@@ -109,13 +131,32 @@ def sdk_version(lib=None):
 
 
 def camera_info(lib, index):
+    """The SDK's properties of a connected camera (need not be open).
+
+    Args:
+        lib (ctypes.CDLL): ZWO's library.
+        index (int): the camera's index, 0 .. number of connected cameras - 1.
+
+    Returns:
+        _CameraInfo: the ASI_CAMERA_INFO structure.
+
+    Raises:
+        RuntimeError: the SDK reports an error.
+    """
     info = _CameraInfo()
     check(lib.ASIGetCameraProperty(ctypes.pointer(info), index), "camera property")
     return info
 
 
 def find_cameras():
-    """The connected ASI cameras ([] without ZWO's library)."""
+    """The connected ASI cameras ([] without ZWO's library).
+
+    Returns:
+        list[dict]: id, vendor, model, serial (empty), backend 'asi' and the SDK index of each camera.
+
+    Raises:
+        RuntimeError: the SDK can't read a camera's properties.
+    """
     lib = library()
     if lib is None:
         return []
@@ -130,6 +171,16 @@ def find_cameras():
 
 
 def format_name(img_type, color, bayer):
+    """GenICam-style name of an SDK image type.
+
+    Args:
+        img_type (int): ASI_IMG_TYPE value.
+        color (bool): a colour camera.
+        bayer (int): its ASI_BAYER_PATTERN value.
+
+    Returns:
+        str | None: e.g. 'Mono16' or 'BayerRG8'; None for a type not used here (RGB24, Y8).
+    """
     base = BAYER.get(bayer, "BayerRG") if color else "Mono"
     return {IMG_RAW8: f"{base}8", IMG_RAW16: f"{base}16"}.get(img_type)
 
@@ -141,28 +192,67 @@ class Buffer:
     """A filled buffer; hand it back with Stream.push_buffer()."""
 
     def __init__(self, stream, index, status, frame_id, timestamp_ns, mono_ns=None):
+        """Describe a filled buffer.
+
+        Args:
+            stream (Stream): the stream it belongs to.
+            index (int): its index in the stream's ring.
+            status (str): SUCCESS for a complete frame.
+            frame_id (int): frame number, counting the frames the SDK dropped.
+            timestamp_ns (int): arrival time, UTC in ns (Pi clock).
+            mono_ns (int | None): the same moment on CLOCK_MONOTONIC, in ns.
+        """
         self.stream, self.index = stream, index
         self.status, self.frame_id = status, frame_id
         self.timestamp_ns = timestamp_ns
         self.mono_ns = mono_ns          # CLOCK_MONOTONIC on arrival (the GPS stamper's time)
 
     def get_system_timestamp(self):
-        """UTC (ns, Pi clock) when the frame had arrived over USB."""
+        """UTC (ns, Pi clock) when the frame had arrived over USB.
+
+        Returns:
+            int: UTC in ns since 1970.
+        """
         return self.timestamp_ns
 
     def get_status(self):
+        """Whether the frame is complete.
+
+        Returns:
+            str: 'success' for a complete frame (compare with the camera's success).
+        """
         return self.status
 
     def get_frame_id(self):
+        """The frame's number in the stream; gaps are lost frames.
+
+        Returns:
+            int: frame number.
+        """
         return self.frame_id
 
     def get_image_width(self):
+        """Width of the image.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.width
 
     def get_image_height(self):
+        """Height of the image.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.height
 
     def get_data(self):
+        """Copy of the frame's bytes.
+
+        Returns:
+            bytes: the image row by row, without padding.
+        """
         return self.stream.buffers[self.index].tobytes()
 
 
@@ -177,6 +267,12 @@ class Stream:
     RING_BYTES = 512e6
 
     def __init__(self, camera, n_buffers):
+        """Allocate the ring for the camera's current region and pixel format.
+
+        Args:
+            camera (Camera): the open camera.
+            n_buffers (int): buffers wanted at least.
+        """
         self.lib, self.cam_id = camera.lib, camera.cam_id
         self.width, self.height = camera.region[2:]
         self.payload = self.width * self.height * camera.bytes_per_pixel
@@ -192,11 +288,22 @@ class Stream:
         self.reader = None
 
     def dropped(self):
+        """The SDK's count of frames it dropped.
+
+        Returns:
+            int: number of frames (start() takes the count at that moment as zero for the frame
+                numbers).
+        """
         n = ctypes.c_int(0)
         self.lib.ASIGetDroppedFrames(self.cam_id, ctypes.pointer(n))
         return n.value
 
     def start(self):
+        """Start the video capture and the reader thread; no effect while streaming.
+
+        Raises:
+            RuntimeError: the SDK can't start the capture.
+        """
         if self.streaming:
             return
         check(self.lib.ASIStartVideoCapture(self.cam_id), "start video capture")
@@ -231,6 +338,7 @@ class Stream:
                 self.cond.notify()
 
     def stop(self):
+        """Stop the reader thread and the video capture; frames not taken are discarded."""
         if not self.streaming:
             return
         self.streaming = False
@@ -243,11 +351,24 @@ class Stream:
             self.ready.clear()
 
     def push_buffer(self, buf):
+        """Give a buffer back for a new frame (ignored once the stream is closed).
+
+        Args:
+            buf (Buffer): the buffer, from timeout_pop_buffer().
+        """
         with self.cond:
             if not self.closed and buf.index not in self.idle:
                 self.idle.append(buf.index)
 
     def timeout_pop_buffer(self, timeout_us):
+        """The oldest frame that is ready, waiting for one if necessary.
+
+        Args:
+            timeout_us (int): longest wait in us.
+
+        Returns:
+            Buffer | None: the frame; None when none came in time.
+        """
         with self.cond:
             if not self.ready:
                 self.cond.wait(timeout_us / 1e6)
@@ -257,9 +378,16 @@ class Stream:
         return Buffer(self, index, SUCCESS, frame_id, utc_ns, mono_ns)
 
     def get_statistics(self):
+        """Frame counters since the stream was made.
+
+        Returns:
+            tuple[int, int, int]: (completed, failed, underruns); underruns count the times no buffer
+                was free.
+        """
         return self.completed, self.failed, self.underruns
 
     def close(self):
+        """Stop for good; buffers handed back later are ignored."""
         self.stop()
         with self.cond:
             self.closed = True
@@ -275,6 +403,16 @@ class Camera:
     exposure_fixed = gain_fixed = False
 
     def __init__(self, info, lib=None):
+        """Open the camera and read its properties and controls.
+
+        Args:
+            info (dict): its entry from find_cameras() (the index is used).
+            lib (ctypes.CDLL | None): ZWO's library; None: library().
+
+        Raises:
+            RuntimeError: no library, the SDK can't open the camera, or it offers neither RAW8 nor
+                RAW16.
+        """
         self.info = info
         self.lib = lib or library()
         if self.lib is None:
@@ -311,6 +449,7 @@ class Camera:
 
     @property
     def bytes_per_pixel(self):
+        """Bytes per pixel of the current pixel format (1 or 2)."""
         return 2 if self.pixel_format.endswith("16") else 1
 
     def _get(self, ctrl):
@@ -327,22 +466,42 @@ class Camera:
               f"set control {ctrl}")
 
     def close(self):
+        """Close the stream, if any, and the camera."""
         if self.stream is not None:
             self.stream.close()
         self.lib.ASICloseCamera(self.cam_id)
 
     # ---- identity ----
     def get_model_name(self):
+        """The model without ZWO's name.
+
+        Returns:
+            str: e.g. 'ASI178MM'.
+        """
         return self.name.removeprefix("ZWO ").strip()
 
     def get_vendor_name(self):
+        """The vendor.
+
+        Returns:
+            str: 'ZWO'.
+        """
         return "ZWO"
 
     def is_uv_device(self):
+        """Whether this is an Aravis USB3 Vision device (with its USB settings).
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def describe(self):
-        """'ZWO ASI SDK 1.36, USB3, 12-bit ADC, 5.86 um pixels, sensor 21.5 C' (recording comment)."""
+        """'ZWO ASI SDK 1.36, USB3, 12-bit ADC, 5.86 um pixels, sensor 21.5 C' (recording comment).
+
+        Returns:
+            str: the description; parts that the camera doesn't report are left out.
+        """
         parts = [f"ZWO ASI SDK {sdk_version(self.lib)}".strip(), "USB3" if self.usb3 else "USB2",
                  f"{self.bit_depth}-bit ADC"]
         if self.pixel_um:
@@ -364,7 +523,14 @@ class Camera:
 
     # ---- USB bandwidth, high-speed mode (the camera keeps another program's settings) ----
     def usb_settings(self):
-        """{'bandwidth_pct', 'high_speed'} as the camera has them now (missing: no such control)."""
+        """{'bandwidth_pct', 'high_speed'} as the camera has them now (missing: no such control).
+
+        Returns:
+            dict: bandwidth_pct (int, %) and high_speed (bool).
+
+        Raises:
+            RuntimeError: the SDK can't read a control.
+        """
         out = {}
         if BANDWIDTH in self.caps:
             out["bandwidth_pct"] = self._get(BANDWIDTH)
@@ -373,35 +539,84 @@ class Camera:
         return out
 
     def set_usb_bandwidth(self, pct):
-        """USB bandwidth the camera may use, % (ZWO: 40 .. 100; more: faster, fewer margins)."""
+        """USB bandwidth the camera may use, % (ZWO: 40 .. 100; more: faster, fewer margins).
+
+        Args:
+            pct (int): bandwidth in %, clipped to the camera's range; ignored without such a control.
+
+        Raises:
+            RuntimeError: the SDK refuses it.
+        """
         if BANDWIDTH in self.caps:
             self._set(BANDWIDTH, pct)
 
     def set_high_speed(self, on):
-        """High-speed mode: faster readout (on some sensors a lower ADC depth)."""
+        """High-speed mode: faster readout (on some sensors a lower ADC depth).
+
+        Args:
+            on (bool): on or off; ignored without such a control.
+
+        Raises:
+            RuntimeError: the SDK refuses it.
+        """
         if HIGH_SPEED_MODE in self.caps:
             self._set(HIGH_SPEED_MODE, 1 if on else 0)
 
     # ---- format and region ----
     def get_pixel_format_as_string(self):
+        """The pixel format in use (for the next stream, when just set).
+
+        Returns:
+            str: format name.
+        """
         return self.pixel_format
 
     def dup_available_pixel_formats_as_strings(self):
+        """The pixel formats the camera offers here.
+
+        Returns:
+            list[str]: names, e.g. ['Mono8', 'Mono16'].
+        """
         return list(self.img_types)
 
     def set_pixel_format_from_string(self, name):
+        """Choose the pixel format; applied at the next stream.
+
+        Args:
+            name (str): one of the offered formats.
+
+        Raises:
+            ValueError: not offered.
+        """
         if name not in self.img_types:
             raise ValueError(f"{self.name}: no pixel format {name} (has {', '.join(self.img_types)})")
         self.pixel_format = name
 
     def get_sensor_size(self):
+        """Size of the sensor.
+
+        Returns:
+            tuple[int, int]: (width, height) in pixels.
+        """
         return self.sensor
 
     def is_binning_available(self):
+        """Whether the camera offers binning here.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_region(self, x, y, w, h):
-        """The SDK wants a width in steps of 8 and a height in steps of 2; applied at the next stream."""
+        """The SDK wants a width in steps of 8 and a height in steps of 2; applied at the next stream.
+
+        Args:
+            x (int): left column in sensor pixels; moved so that the region fits.
+            y (int): top row, likewise.
+            w (int): width in pixels (at least 64), rounded down to a multiple of 8.
+            h (int): height in pixels (at least 64), rounded down to a multiple of 2.
+        """
         fw, fh = self.sensor
         w = max(64, min(int(w), fw)) // 8 * 8
         h = max(64, min(int(h), fh)) // 2 * 2
@@ -409,81 +624,228 @@ class Camera:
         self.region = (x, y, w, h)
 
     def get_region(self):
+        """The region in use.
+
+        Returns:
+            tuple[int, int, int, int]: (x, y, w, h) in pixels.
+        """
         return self.region
 
     # ---- exposure, gain, frame rate ----
     def is_exposure_auto_available(self):
+        """Whether the app can switch an auto exposure.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_exposure_time_auto(self, mode):
+        """Ignored: no auto exposure is offered.
+
+        Args:
+            mode (int): auto mode (0: off).
+        """
         pass
 
     def is_gain_auto_available(self):
+        """Whether the app can switch an auto gain.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_gain_auto(self, mode):
+        """Ignored: no auto gain is offered.
+
+        Args:
+            mode (int): auto mode (0: off).
+        """
         pass
 
     def set_manual(self):
+        """Turn auto exposure and auto gain off, keeping the values they have now.
+
+        Raises:
+            RuntimeError: the SDK can't read or set a control.
+        """
         for ctrl in (EXPOSURE, GAIN):
             if ctrl in self.caps:
                 self._set(ctrl, self._get(ctrl), auto=False)
 
     def frame_period_ns(self):
+        """The current frame period: not known, frames come as fast as the exposure allows.
+
+        Returns:
+            None: always.
+        """
         return None                     # free-running: as fast as exposure and USB allow
 
     def set_frame_rate(self, fps):
+        """Refused: an ASI camera has no frame-rate setting.
+
+        Args:
+            fps (float): frames/s.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError("an ASI camera runs as fast as its exposure allows (no frame-rate setting)")
 
     def set_frame_rate_enable(self, enable):
+        """Ignored: there is no frame-rate limit to switch.
+
+        Args:
+            enable (bool): limit on or off.
+        """
         pass
 
     def set_boolean(self, feature, value):
+        """Set a boolean feature by its GenICam name; only the frame-rate limit is known, and ignored.
+
+        Args:
+            feature (str): 'AcquisitionFrameRateEnable'.
+            value (bool): the value.
+
+        Raises:
+            ValueError: another feature.
+        """
         if feature != "AcquisitionFrameRateEnable":
             raise ValueError(f"unknown feature {feature}")
 
     def get_exposure_time_bounds(self):
+        """Range of the exposure time.
+
+        Returns:
+            tuple[float, float]: (shortest, longest) in us.
+        """
         c = self.caps[EXPOSURE]
         return float(max(c.MinValue, 1)), float(c.MaxValue)        # microseconds
 
     def get_exposure_time(self):
+        """The exposure time the camera has now.
+
+        Returns:
+            float: us.
+
+        Raises:
+            RuntimeError: the SDK can't read it.
+        """
         return float(self._get(EXPOSURE))
 
     def set_exposure_time(self, us):
+        """Set the exposure time (manual).
+
+        Args:
+            us (float): exposure in us, clipped to the camera's range.
+
+        Raises:
+            RuntimeError: the SDK refuses it.
+        """
         self._set(EXPOSURE, us)
 
     def get_gain_bounds(self):
+        """Range of the gain.
+
+        Returns:
+            tuple[float, float]: (lowest, highest) in dB; (0, 0.001) without a gain control.
+        """
         c = self.caps.get(GAIN)
         return (0.0, 0.001) if c is None else (c.MinValue / 10.0, c.MaxValue / 10.0)
 
     def get_gain(self):
+        """The gain the camera has now.
+
+        Returns:
+            float: dB; 0 without a gain control.
+
+        Raises:
+            RuntimeError: the SDK can't read it.
+        """
         return self._get(GAIN) / 10.0 if GAIN in self.caps else 0.0
 
     def set_gain(self, db):
+        """Set the gain (manual); ignored without a gain control.
+
+        Args:
+            db (float): gain in dB, clipped to the camera's range.
+
+        Raises:
+            RuntimeError: the SDK refuses it.
+        """
         if GAIN in self.caps:
             self._set(GAIN, db * 10.0)
 
     # ---- no trigger (free run only) ----
     def set_trigger(self, source):
+        """Refused: free run only.
+
+        Args:
+            source (str): trigger source, 'Line0' or 'Software'.
+
+        Raises:
+            RuntimeError: always.
+        """
         raise RuntimeError(f"{self.name}: free run only (the ASI trigger modes are not used)")
 
     def clear_triggers(self):
+        """Nothing to clear: the camera always runs free."""
         pass
 
     def software_trigger(self):
+        """Refused: no software trigger.
+
+        Raises:
+            RuntimeError: always.
+        """
         raise RuntimeError(f"{self.name}: no software trigger")
 
     def get_trigger_count(self):
+        """Trigger counters, as the VEYE backend has them.
+
+        Returns:
+            tuple[int, int]: (received, lost), always (0, 0).
+        """
         return 0, 0
 
     def set_string(self, feature, value):
+        """No text feature is offered.
+
+        Args:
+            feature (str): GenICam feature name.
+            value (str): the value.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError(f"unknown feature {feature}")
 
     def set_float(self, feature, value):
+        """No float feature is offered.
+
+        Args:
+            feature (str): GenICam feature name.
+            value (float): the value.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError(f"unknown feature {feature}")
 
     # ---- streaming ----
     def create_stream(self, n_buffers):
+        """Apply the region and pixel format, and make a stream for them.
+
+        Args:
+            n_buffers (int): buffers wanted at least.
+
+        Returns:
+            Stream: the stream, not yet started.
+
+        Raises:
+            RuntimeError: the SDK refuses the region or format.
+        """
         x, y, w, h = self.region
         check(self.lib.ASISetROIFormat(self.cam_id, w, h, 1, self.img_types[self.pixel_format]),
               f"region {w}x{h} {self.pixel_format}")
@@ -492,13 +854,25 @@ class Camera:
         return self.stream
 
     def close_stream(self, stream):
+        """Stop and release a stream before a new one is made.
+
+        Args:
+            stream (Stream): the stream, from create_stream().
+        """
         stream.close()
 
     def get_payload(self):
+        """Size of one frame of the current stream.
+
+        Returns:
+            int: bytes.
+        """
         return self.stream.payload
 
     def start_acquisition(self):
+        """Start the current stream."""
         self.stream.start()
 
     def stop_acquisition(self):
+        """Stop the current stream; it can be started again."""
         self.stream.stop()

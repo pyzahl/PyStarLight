@@ -55,7 +55,16 @@ DISPLAY_STEPS = 4095                       # black..white in this many steps bef
 # Time stamps and per-frame status of a whole file (playdata.py: load_timing)
 # ---------------------------------------------------------------------------
 def problems(times, info):
-    """{frame: text} of the timing problems: check_timing on the stamps, RAVF sequence gaps."""
+    """Timing problems of a recording: check_timing on the stamps, RAVF sequence gaps.
+
+    Args:
+        times (numpy.ndarray): time stamp of each frame, s (nan: none).
+        info (list[dict]): per-frame status (playdata.load_timing); [] without.
+
+    Returns:
+        tuple[dict[int, str], object]: text by frame index, in order, and check_timing's report (None
+            with fewer than two time stamps).
+    """
     from ..timestamps.timing import check_timing
     out = {}
     rep = check_timing(times) if np.isfinite(times).sum() >= 2 else None
@@ -81,6 +90,14 @@ def problems(times, info):
 
 
 def utc_text(t):
+    """A frame's time as text.
+
+    Args:
+        t (float): Unix time or seconds of the day, s (nan: none).
+
+    Returns:
+        str: date and time to the µs; only the time of day when t has no date; '-' without a time.
+    """
     if not np.isfinite(t):
         return "-"
     if t < 86400 * 2:                                       # seconds of the day only
@@ -99,6 +116,7 @@ class StepPlot(QtWidgets.QWidget):
     clicked = Signal(int)
 
     def __init__(self):
+        """An empty plot ("time steps: loading...")."""
         super().__init__()
         self.setMinimumHeight(90)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
@@ -116,17 +134,34 @@ class StepPlot(QtWidgets.QWidget):
             "ensemble), the step fit's levels (green) and D / R times (magenta).")
 
     def set_curve(self, curve):
+        """Show an analysis' light curve as a second track.
+
+        Args:
+            curve (dict | None): playdata.load_analysis' result; None: the time steps only.
+        """
         self.curve = curve
         self.setMinimumHeight(180 if curve else 90)
         self.update()
 
     def set_data(self, times, flags, step_s):
+        """Show the time steps of a recording.
+
+        Args:
+            times (numpy.ndarray): time stamp of each frame, s (nan: none).
+            flags (Iterable[int]): frames with a timing problem (red ticks).
+            step_s (float | None): the typical step, s; None or nan: not drawn.
+        """
         self.dt = np.concatenate([[np.nan], np.diff(times) * 1000.0]) if len(times) else None
         self.flags = list(flags)
         self.step = step_s * 1000 if step_s and np.isfinite(step_s) else None
         self.update()
 
     def set_current(self, i):
+        """Move the line of the current frame.
+
+        Args:
+            i (int): the frame's index.
+        """
         self.current = i
         self.update()
 
@@ -134,6 +169,11 @@ class StepPlot(QtWidgets.QWidget):
         return 4 + (self.width() - 8) * i / max(1, n - 1)
 
     def paintEvent(self, event):
+        """Paint the time steps, the problem ticks, the light curve (if any) and the current frame's line.
+
+        Args:
+            event (QtGui.QPaintEvent): the paint event.
+        """
         p = QtGui.QPainter(self)
         p.fillRect(self.rect(), QtGui.QColor("#1e1e1e"))
         dt = self.dt
@@ -227,6 +267,11 @@ class StepPlot(QtWidgets.QWidget):
                 p.drawText(QtCore.QRectF(0, y(v) - 13, w - 8, 12), QtCore.Qt.AlignRight, f"{v:g}")
 
     def mousePressEvent(self, e):
+        """A click (or drag): emit clicked with the frame at that place.
+
+        Args:
+            e (QtGui.QMouseEvent): the mouse event.
+        """
         if self.dt is not None and len(self.dt):
             n = len(self.dt)
             i = round((event_pos(e).x() - 4) / max(1, self.width() - 8) * (n - 1))
@@ -239,6 +284,16 @@ class StepPlot(QtWidgets.QWidget):
 # Window
 # ---------------------------------------------------------------------------
 def label_grid(grid, rows, start=0):
+    """Fill two columns of a grid: a name and a value label per row.
+
+    Args:
+        grid (QtWidgets.QGridLayout): the grid.
+        rows (Iterable[tuple[str, str]]): (key, name) of each row.
+        start (int): the first row's number in the grid.
+
+    Returns:
+        dict[str, QtWidgets.QLabel]: the value labels by key.
+    """
     labels = {}
     mono = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
     for r, (key, name) in enumerate(rows, start):
@@ -256,9 +311,17 @@ FITS_EXT = (".fits", ".fit", ".fts")
 
 
 def dropped_path(mime):
-    """The recording in a drag's data (a file manager: Thunar, Nautilus, Dolphin ... send file
-    URLs): the first local file with a recording's extension (a FITS frame: its folder), or a
-    folder (of FITS frames); None when there is none."""
+    """The recording in a drag's data (Thunar, Nautilus, Dolphin ... send file URLs).
+
+    The first local file with a recording's extension (a FITS frame: its folder), or a folder (of FITS
+    frames).
+
+    Args:
+        mime (QtCore.QMimeData | None): the drag's data.
+
+    Returns:
+        str | None: the path, None when there is none.
+    """
     if mime is None or not mime.hasUrls():
         return None
     for url in mime.urls():
@@ -277,6 +340,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
     clock_ready = Signal()
 
     def __init__(self, path=None, focal_mm=None, pixel_um_=None):
+        """Build the player window, its keys and timers, and open a recording if given.
+
+        Args:
+            path (str | None): the recording to open.
+            focal_mm (float | None): focal length for the plate-scale hint, mm; None: the recording's.
+            pixel_um_ (float | None): pixel size for the hint, um; None: the recording's.
+        """
         super().__init__()
         self.settings = QtCore.QSettings("PyStarLight", "review")   # its name before: keeps the layout
         self.setAcceptDrops(True)           # a recording dropped from a file manager opens
@@ -393,6 +463,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
     # ---- panels ----
     def make_frame_box(self):
+        """Build the Frame panel: number, UTC, step, problem and status of the frame shown.
+
+        Returns:
+            QtWidgets.QGroupBox: the panel.
+        """
         box, g = grid_box("Frame")
         self.F = label_grid(g, [("frame", "Frame"), ("utc", "UTC"), ("step", "Step"),
                                 ("problem", "Problem"), ("status", "Status")])
@@ -400,12 +475,21 @@ class PlayerWindow(QtWidgets.QMainWindow):
         return box
 
     def make_display_box(self):
-        """Levels as in pystarlight-view (and the camera app); see gui.LevelsBox."""
+        """Build the Display panel: levels as in pystarlight-view (and the camera app), widgets.LevelsBox.
+
+        Returns:
+            LevelsBox: the panel.
+        """
         self.levels = LevelsBox(self.shown_image)
         self.levels.changed.connect(self.redraw)
         return self.levels
 
     def make_stack_box(self):
+        """Build the Stack & plate solve panel: frame range, optics, star names, buttons.
+
+        Returns:
+            CollapsibleBox: the panel.
+        """
         box = CollapsibleBox("Stack & plate solve")
         g = box.grid
         self.from_spin = QtWidgets.QSpinBox(prefix="from ", keyboardTracking=False)
@@ -461,7 +545,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         return box
 
     def make_clock_box(self):
-        """The LED test clock (camera-test-clock/): its time on each frame against the stamp."""
+        """The LED test clock (camera-test-clock/): its time on each frame against the stamp.
+
+        Returns:
+            CollapsibleBox: the panel.
+        """
         box = CollapsibleBox("Test clock", False)
         g = box.grid
         self.clock_check = QtWidgets.QCheckBox("Decode the LED test clock  (t)")
@@ -490,6 +578,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         return box
 
     def make_file_box(self):
+        """Build the File panel: file, image, timing summary and the recording's header.
+
+        Returns:
+            CollapsibleBox: the panel.
+        """
         box = CollapsibleBox("File", True)
         g = box.grid
         self.D = label_grid(g, [("file", "File"), ("image", "Image"), ("frames", "Frames"),
@@ -503,7 +596,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
     # ---- opening ----
     def open_dialog(self):
-        """Pick a recording (a FITS frame stands for its folder); starts in the last folder used."""
+        """The Open… button: pick a recording (a FITS frame stands for its folder).
+
+        Starts in the last folder used.
+
+        Returns:
+            bool: True when one was opened, False on Cancel.
+        """
         start = (os.path.dirname(self.path) if self.path else
                  self.settings.value("last_dir", "", type=str) or os.path.expanduser("~/data"))
         p, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -518,15 +617,30 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
     # ---- drag and drop from a file manager ----
     def dragEnterEvent(self, e):
+        """Something is dragged onto the window: accept it when it holds a recording.
+
+        Args:
+            e (QtGui.QDragEnterEvent): the drag event.
+        """
         if dropped_path(e.mimeData()) is not None:
             e.acceptProposedAction()
         else:
             e.ignore()
 
     def dragMoveEvent(self, e):
+        """The drag moves over the window: accept as on entering.
+
+        Args:
+            e (QtGui.QDragMoveEvent): the drag event.
+        """
         self.dragEnterEvent(e)
 
     def dropEvent(self, e):
+        """A recording was dropped: open it; if it does not open, say so and keep the old one.
+
+        Args:
+            e (QtGui.QDropEvent): the drop event.
+        """
         path = dropped_path(e.mimeData())
         if path is None:
             e.ignore()
@@ -538,6 +652,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(f"cannot open {os.path.basename(path)}: {ex}", 10000)
 
     def open(self, path):
+        """Open a recording and show its first frame; the time stamps are read in a thread.
+
+        A file that does not open raises and changes nothing.
+
+        Args:
+            path (str | os.PathLike): RAVF, SER, ADV / AAV, AVI / MOV file or a folder of FITS frames.
+        """
         from ..movie import open_movie
         new = open_movie(str(path))             # first: a file that does not open changes nothing
         self.stop_play()
@@ -590,6 +711,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.timing_ready.emit()
 
     def on_timing_ready(self):
+        """The time stamps were read: find the problems, fill plots and panels, look for an analysis."""
         if len(self.times):
             self.flags, self.report = problems(self.times, self.info)
             step = self.report.step if self.report else float("nan")
@@ -605,6 +727,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.show_frame_info()
 
     def fill_file_info(self):
+        """Fill the File panel from the recording and what is known of its timing."""
         mv, D = self.mv, self.D
         meta = dict(getattr(mv, "metadata", {}) or {})
         h, w = mv.shape
@@ -629,6 +752,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.meta_text.setPlainText("\n".join(f"{k}: {v}" for k, v in meta.items()))
 
     def depth(self):
+        """Bit depth of the recording, from its header.
+
+        Returns:
+            int: bits per pixel, 16 when the header does not say.
+        """
         meta = getattr(self.mv, "metadata", {}) or {}
         for k in ("IMAGE-BIT-DEPTH", "PixelDepthPerPlane", "BITPIX"):
             if meta.get(k):
@@ -666,12 +794,18 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.show_scale()
 
     def show_scale(self):
+        """Focal length or pixel size changed: show the plate scale they give, the solver's hint."""
         f, p = self.focal_spin.value(), self.pixel_spin.value()
         self.scale_label.setText(f"plate scale {206.265 * p / f:.2f}\"/px" if f and p
                                  else "no plate-scale hint (blind solve)")
 
     # ---- navigation ----
     def goto(self, i):
+        """Show a frame.
+
+        Args:
+            i (int): its index (kept within the recording).
+        """
         if self.mv is None:
             return
         i = int(min(max(i, 0), len(self.mv) - 1))
@@ -690,6 +824,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
                 self.redraw()
 
     def step(self, k, wrap=True):
+        """Go some frames on or back.
+
+        Args:
+            k (int): number of frames, negative: back.
+            wrap (bool): False (playing): at the end stop the playback instead of staying at the last
+                frame.
+        """
         if self.mv is None:
             return
         if not wrap and self.index + k >= len(self.mv):
@@ -698,6 +839,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.goto(self.index + k)
 
     def toggle_play(self):
+        """The Play / Pause button and the Space key."""
         if self.play_timer.isActive():
             self.stop_play()
         else:
@@ -706,10 +848,16 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.play_button.setText("⏸ Pause")
 
     def stop_play(self):
+        """Stop playing."""
         self.play_timer.stop()
         self.play_button.setText("▶ Play")
 
     def next_problem(self, direction):
+        """The problem buttons (keys n, b): go to the next or previous frame with a timing problem.
+
+        Args:
+            direction (int): 1 next, -1 previous.
+        """
         rows = list(self.flags)
         if direction > 0:
             nxt = next((r for r in rows if r > self.index), None)
@@ -719,6 +867,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.goto(nxt)
 
     def show_frame_info(self):
+        """Fill the Frame panel (and the test clock's) for the frame shown."""
         i, F = self.index, self.F
         n = len(self.mv) if self.mv else 0
         F["frame"].setText(f"{i} / {n - 1}")
@@ -748,7 +897,14 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
     # ---- LED test clock ----
     def clock_exposure(self, i=None):
-        """Exposure (s) of frame i: the RAVF frame header's, else the recording's."""
+        """Exposure of a frame: the RAVF frame header's, else the recording's.
+
+        Args:
+            i (int | None): the frame's index; None: the recording's.
+
+        Returns:
+            float | None: exposure, s; None when not known.
+        """
         d = self.info[i] if i is not None and i < len(self.info) else {}
         if d.get("exposure_ms"):
             return d["exposure_ms"] * 1e-3
@@ -759,19 +915,39 @@ class PlayerWindow(QtWidgets.QMainWindow):
             return None
 
     def clock_stamp(self, i, frame=None):
-        """Frame i's time stamp as seconds of the day (as recorded: RAVF start of exposure)."""
+        """Frame i's time stamp as seconds of the day (as recorded: RAVF start of exposure).
+
+        Args:
+            i (int): the frame's index.
+            frame (pystarlight.movie.Frame | None): the frame as read, for its own stamp while the
+                file's are not read yet.
+
+        Returns:
+            float | None: seconds of the day, None without a time stamp.
+        """
         t = self.times[i] if i < len(self.times) else np.nan
         if not np.isfinite(t) and frame is not None and frame.time:
             t = frame_time_s(frame.date, frame.time)
         return float(t % 86400.0) if np.isfinite(t) else None
 
     def on_clock_check(self, on):
+        """The check box Decode the LED test clock (key t): on finds the LEDs if not done yet.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         if on and self.clock_layout is None and self.mv is not None:
             self.start_clock_job("locate")
         self.show_clock()
         self.redraw()
 
     def start_clock_job(self, job):
+        """The Find LEDs and All frames buttons: start the work in a thread (one at a time).
+
+        Args:
+            job (str): 'locate' finds the strips and the LEDs' levels, 'all' reads every frame (after
+                finding the strips if needed).
+        """
         if self.mv is None or self.clock_thread is not None:
             return
         if not self.clock_check.isChecked():
@@ -833,6 +1009,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.clock_ready.emit()
 
     def on_clock_ready(self):
+        """The test clock's thread is done: show its result."""
         self.show_clock()
         self.redraw()
 
@@ -895,8 +1072,13 @@ class PlayerWindow(QtWidgets.QMainWindow):
         C["note"].setText("; ".join(r.notes) or "-")
 
     def clock_circles(self):
-        """[(x, y, r, text, colour)] of the clock's LEDs on the frame shown: green on, yellow
-        partly lit, grey off; LED 0 and 21 of each strip labelled (S slow, F fast)."""
+        """Marks of the test clock's LEDs on the frame shown: green on, yellow partly lit, grey off.
+
+        LED 0 and 21 of each strip are labelled (S slow, F fast).
+
+        Returns:
+            list[tuple]: (x, y, radius, text, QColor), px; [] when the clock is not read.
+        """
         r, lay = self.clock_reading, self.clock_layout
         if r is None or lay is None or not self.clock_check.isChecked():
             return []
@@ -918,12 +1100,21 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
     # ---- display ----
     def shown_image(self):
+        """The image to show: the stack while Show stack is ticked and there is one, else the frame.
+
+        Returns:
+            numpy.ndarray | None: raw values, None without a recording.
+        """
         return self.stack_view if self.show_check.isChecked() and self.stack_view is not None \
             else self.img
 
     def target_marker(self):
-        """[(x, y, radius, label, colour)] of the analysis' target on the frame shown; [] when
-        there is none, it is switched off, or the stack is shown (its frames are aligned)."""
+        """The analysis' target on the frame shown, for ImageView.markers.
+
+        Returns:
+            list[tuple]: one (x, y, radius, label, QColor), px; [] when there is none, it is switched
+                off, or the stack is shown (its frames are aligned).
+        """
         c = self.plot.curve
         check = getattr(self, "target_check", None)          # not built yet: nothing to mark
         if (not c or not c.get("xy") or check is None or not check.isChecked()
@@ -939,6 +1130,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         return [(float(x), float(y), 6.0, c["label"], QtGui.QColor("#ff3d7f"))]
 
     def redraw(self, *_):
+        """Draw the image shown with the present levels, gamma and marks.
+
+        Args:
+            *_ (object): a signal's value, unused.
+        """
         img = self.shown_image()
         if img is None:
             return
@@ -956,6 +1152,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
     # ---- stack & solve ----
     def on_stack_button(self):
+        """The Stack & solve button (key s): stack and plate-solve the frame range; Cancel while it runs."""
         if self.stack_thread is not None:
             self.cancel.set()
             if self.stacker is not None:
@@ -972,6 +1169,12 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.show_check.setChecked(True)
 
     def stack_meta(self):
+        """Header values for the stack's FITS file, from the recording and the panel.
+
+        Returns:
+            dict: instrument, depth (bit), pixel_um, focal_mm (None: unknown) and, when the recording
+                has them, latitude, longitude (deg) and altitude (m).
+        """
         meta = getattr(self.mv, "metadata", {}) or {}
         out = {"instrument": str(meta.get("INSTRUMENT") or meta.get("Instrument") or ""),
                "depth": self.depth(), "pixel_um": self.pixel_spin.value() or None,
@@ -1028,8 +1231,19 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.stack_thread = None
 
     def save_solution(self, sol, start, count):
-        """The stack's solution as the movie's (as pystarlight-view caches it). The stack is
-        aligned to its first frame, so the WCS belongs to frame `start`."""
+        """Save the stack's solution as the movie's (as pystarlight-view caches it).
+
+        The stack is aligned to its first frame, so the WCS belongs to frame `start`. Writes
+        <movie>.wcs.fit, .wcs.json and .stars.json.
+
+        Args:
+            sol (dict): the plate solution (wcs.solve_stack.solve_fits).
+            start (int): first frame of the stack.
+            count (int): number of frames in it.
+
+        Returns:
+            str: a line for the panel, what was saved.
+        """
         from ..wcs.identify import FieldStar, save_stars
         from ..wcs.solve import solution_path
         dest = solution_path(self.path)
@@ -1047,6 +1261,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         return f"saved as the movie's plate solution: {dest.name}"
 
     def on_show_stack(self, on):
+        """The Show stack check box: the stack with its stars, or back to the frames.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         self.back_button.setVisible(on)
         self.stack_seen = -1
         if on:
@@ -1061,9 +1280,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.redraw()
 
     def show_frames(self):
+        """The Back to the frames button (keys c, Esc): hide the stack."""
         self.show_check.setChecked(False)
 
     def show_marks(self):
+        """Mark the solved stars on the stack shown."""
         sol = self.solution
         if sol and self.show_check.isChecked():
             color = QtGui.QColor("#00e676")
@@ -1073,6 +1294,7 @@ class PlayerWindow(QtWidgets.QMainWindow):
             self.view.update()
 
     def on_ui_timer(self):
+        """Timer (every 250 ms): show the stack as it grows, the jobs' progress, notes and status line."""
         st = self.stacker
         running = self.stack_thread is not None
         self.stack_button.setText("Cancel  (s)" if running else "Stack && solve  (s)")
@@ -1114,6 +1336,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         self.status.setText(os.path.basename(self.path or "") + self.cursor_text())
 
     def cursor_text(self):
+        """Pixel under the mouse and its value in the frame, for the status line.
+
+        Returns:
+            str: '   (x, y) = value', '' outside the image.
+        """
         p, img = self.view.cursor_img, self.img
         if p is None or img is None:
             return ""
@@ -1123,6 +1350,11 @@ class PlayerWindow(QtWidgets.QMainWindow):
         return f"   ({ix}, {iy}) = {img[iy, ix]}"
 
     def closeEvent(self, event):
+        """The window is closed: stop playing and stacking, close the recording.
+
+        Args:
+            event (QtGui.QCloseEvent): the close event.
+        """
         self.stop_play()
         if self.cancel is not None:
             self.cancel.set()
@@ -1132,6 +1364,16 @@ class PlayerWindow(QtWidgets.QMainWindow):
 
 
 def main(argv=None):
+    """pystarlight player [FILE]: run the player window.
+
+    Without a file it asks for one.
+
+    Args:
+        argv (list[str] | None): arguments; None: sys.argv.
+
+    Returns:
+        int: exit status.
+    """
     ap = argparse.ArgumentParser(prog="pystarlight player",
                                  description="PyStarLight player: frames, GPS / time stamps, "
                                              "stack & plate solve")

@@ -10,7 +10,14 @@ FORMATS_BY_BITS = {12: ["{b}12p", "{b}12Packed", "{b}16", "Y12", "Y12P"],
 
 
 def format_bits(pixel_format):
-    """Bit depth of a pixel format name (12 / 10 / 8; 16 counts as 12, the cameras' ADC)."""
+    """Bit depth of a pixel format name (12 / 10 / 8; 16 counts as 12, the cameras' ADC).
+
+    Args:
+        pixel_format (str): GenICam or V4L2 format name, e.g. 'Mono12p', 'Y10P'.
+
+    Returns:
+        int: 12, 10 or 8; 16 for a 16-bit format that is not in FORMATS_BY_BITS (e.g. 'Y16').
+    """
     for bits in (12, 10, 8):
         if any(pixel_format == f.format(b=b) for f in FORMATS_BY_BITS[bits]
                for b in ("Mono", "BayerRG", "BayerBG", "BayerGR", "BayerGB")):
@@ -19,7 +26,16 @@ def format_bits(pixel_format):
 
 
 def format_for_bits(bits, available, current):
-    """The preferred pixel format of a bit depth that the camera offers (None: none)."""
+    """The preferred pixel format of a bit depth that the camera offers (None: none).
+
+    Args:
+        bits (int): bit depth, 12, 10 or 8.
+        available (list[str]): the formats the camera offers.
+        current (str): its current format (a colour camera keeps its Bayer pattern).
+
+    Returns:
+        str | None: the format name.
+    """
     base = "Bayer" + current[5:7] if current.startswith("Bayer") else "Mono"
     return next((f.format(b=base) for f in FORMATS_BY_BITS[bits]
                  if f.format(b=base) in available), None)
@@ -30,6 +46,18 @@ def unpack_12bit(raw, w, h, lsb_first):
 
     lsb_first=True  -> GenICam 'Mono12p' / 'Bayer*12p' layout
     lsb_first=False -> legacy 'Mono12Packed' / 'Bayer*12Packed' layout
+
+    Args:
+        raw (bytes | np.ndarray): packed data, at least w * h * 1.5 bytes.
+        w (int): width in pixels.
+        h (int): height in pixels (w * h even).
+        lsb_first (bool): the packing, see above.
+
+    Returns:
+        np.ndarray: the image, uint16 (h, w), values 0 .. 4095.
+
+    Raises:
+        ValueError: raw is too short.
     """
     b = np.frombuffer(raw, np.uint8, count=w * h * 3 // 2).reshape(-1, 3)
     out = np.empty((h, w), np.uint16)
@@ -55,6 +83,18 @@ def unpack_mipi(raw, w, h, bits):
 
     Each group starts with the high 8 bits of every pixel, followed by one byte holding
     the low bits of all of them (pixel 0 in the least significant bits).
+
+    Args:
+        raw (bytes | np.ndarray): packed data, at least w * h * bits / 8 bytes.
+        w (int): width in pixels.
+        h (int): height in pixels (w * h a multiple of the group: 4 pixels for RAW10, 2 for RAW12).
+        bits (int): bit depth, 10 or 12.
+
+    Returns:
+        np.ndarray: the image, uint16 (h, w), values 0 .. 2^bits - 1.
+
+    Raises:
+        ValueError: raw is too short.
     """
     n = 4 if bits == 10 else 2              # pixels per group
     b = np.frombuffer(raw, np.uint8, count=w * h * bits // 8).reshape(-1, n + 1)
@@ -79,6 +119,11 @@ BAYER_CODES = {
 
 class Decoder:
     def __init__(self, pixel_format):
+        """Work out how a pixel format is packed, its depth and full scale.
+
+        Args:
+            pixel_format (str): GenICam or V4L2 format name, e.g. 'Mono12p', 'Y12P', 'BayerRG8'.
+        """
         pf = pixel_format
         self.pixel_format = pf
         self.mipi_bits = {"Y10P": 10, "Y12P": 12}.get(pf)     # V4L2 MIPI-packed (VEYE)
@@ -99,10 +144,32 @@ class Decoder:
         self.bayer_code = BAYER_CODES.get(pf[:7]) if pf.startswith("Bayer") else None
 
     def __call__(self, buf):
+        """Decode a stream buffer.
+
+        Args:
+            buf (Buffer): an Aravis buffer or a backend's Buffer, which can be recycled afterwards.
+
+        Returns:
+            np.ndarray: the image, see raw().
+        """
         # PyGObject returns a copy, so the Aravis buffer can be recycled
         return self.raw(buf.get_data(), buf.get_image_width(), buf.get_image_height())
 
     def raw(self, raw, w, h):
+        """Decode the bytes of one frame.
+
+        Args:
+            raw (bytes | np.ndarray): the frame as the camera delivered it, without row padding.
+            w (int): width in pixels.
+            h (int): height in pixels.
+
+        Returns:
+            np.ndarray: the image (h, w), uint8 or uint16, values 0 .. max_value (a Bayer mosaic stays
+                one); unpacked formats may share raw's memory (read-only for bytes).
+
+        Raises:
+            ValueError: raw is too short.
+        """
         if self.msb_shift:
             return np.frombuffer(raw, np.uint16, count=w * h).reshape(h, w) >> self.msb_shift
         if self.mipi_bits:

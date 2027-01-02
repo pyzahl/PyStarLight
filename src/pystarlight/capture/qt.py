@@ -45,11 +45,26 @@ __all__ = ["API", "QShortcut", "QtCore", "QtGui", "QtWidgets", "Signal", "Slot",
 
 def event_pos(e):
     """Mouse / wheel event position in the widget (QPointF) - Qt6: position(); Qt5 mouse
-    events: localPos() (QWheelEvent has position() in Qt 5.14+)."""
+    events: localPos() (QWheelEvent has position() in Qt 5.14+).
+
+    Args:
+        e (QMouseEvent | QWheelEvent): the event.
+
+    Returns:
+        QPointF: position in widget pixels.
+    """
     return e.position() if hasattr(e, "position") else e.localPos()
 
 
 def exec_app(app):
+    """Run the Qt event loop until the application quits (PySide6: exec, PyQt5: exec_).
+
+    Args:
+        app (QApplication): the application.
+
+    Returns:
+        int: its exit code.
+    """
     return app.exec() if hasattr(app, "exec") else app.exec_()
 
 

@@ -37,10 +37,19 @@ GRID = (24, 16)                 # points per axis for the homography fit
 
 
 def clip_limits(kappa, n):
-    """Thresholds (in the others' sample sigma) by the number of other frames m = 0 .. n: the
-    value of one frame against the mean of m others follows Student's t with m - 1 degrees of
-    freedom, widened by sqrt(1 + 1 / m); the threshold leaves out the share of the noise that
-    kappa sigma leaves of a normal distribution (kappa 3: 0.27 %). m < 2: no limit."""
+    """Clipping thresholds by the number of other frames.
+
+    The value of one frame against the mean of m others follows Student's t with m - 1 degrees of
+    freedom, widened by sqrt(1 + 1 / m); the threshold leaves out the share of the noise that kappa sigma
+    leaves of a normal distribution (kappa 3: 0.27 %).
+
+    Args:
+        kappa (float): clipping level, sigma of a normal distribution.
+        n (int): largest number of other frames.
+
+    Returns:
+        numpy.ndarray: threshold for m = 0 .. n, in the others' sample sigma; inf (no limit) for m < 2.
+    """
     from scipy.stats import norm, t
     tail = 2 * norm.sf(kappa)
     out = np.full(n + 1, np.inf, np.float32)
@@ -50,8 +59,15 @@ def clip_limits(kappa, n):
 
 
 def frame_rgb(img, bin_=1):
-    """(h, w, 3) float32 RGB of a photo: debayered, black level off, the camera's white balance;
-    bin_ 2: 2 x 2 pixels averaged."""
+    """A photo as linear RGB: debayered, black level off, the camera's white balance.
+
+    Args:
+        img (dslr.Image): the photo.
+        bin_ (int): bin_ x bin_ pixels averaged to one.
+
+    Returns:
+        numpy.ndarray: (h, w, 3), float32.
+    """
     if img.kind == "rgb":
         rgb = img.data.transpose(1, 2, 0).astype(np.float32)
     else:
@@ -65,8 +81,18 @@ def frame_rgb(img, bin_=1):
 
 
 def homography(ref_wcs, wcs, shape, bin_=1):
-    """3 x 3 matrix taking a pixel of the reference (binned) to the same sky in the frame
-    (binned): fitted through both plate solutions on a GRID of points."""
+    """The matrix from the reference's pixels to the frame's, fitted through both plate solutions.
+
+    Args:
+        ref_wcs (astropy.wcs.WCS): solution of the reference (full-size pixels).
+        wcs (astropy.wcs.WCS): solution of the frame (full-size pixels).
+        shape (tuple[int, int]): (height, width) of the binned images, px.
+        bin_ (int): binning of both images.
+
+    Returns:
+        numpy.ndarray: 3 x 3, taking a (binned) pixel of the reference to the same sky in the (binned)
+        frame; a fit on a GRID of points.
+    """
     h, w = shape
     xs, ys = np.meshgrid(np.linspace(0, w * bin_ - 1, GRID[0]), np.linspace(0, h * bin_ - 1, GRID[1]))
     ref = np.column_stack([xs.ravel(), ys.ravel()])
@@ -79,7 +105,16 @@ def homography(ref_wcs, wcs, shape, bin_=1):
 
 
 def warp(rgb, H, shape):
-    """The frame on the reference's pixels (H: reference -> frame) and where it has data."""
+    """The frame on the reference's pixels.
+
+    Args:
+        rgb (numpy.ndarray): the frame, (h, w, 3), float32.
+        H (numpy.ndarray): 3 x 3, reference -> frame, from homography().
+        shape (tuple[int, int]): (height, width) of the reference, px.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: (the warped frame, where it has data (h, w) bool).
+    """
     h, w = shape
     flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
     out = cv2.warpPerspective(rgb, H, (w, h), flags=flags, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
@@ -89,7 +124,16 @@ def warp(rgb, H, shape):
 
 
 def solved(path, log=print, **solve):
-    """(Image, WCS, header) of a photo FITS, plate-solved first when it has no WCS."""
+    """A photo with its plate solution, solved first when it has none.
+
+    Args:
+        path (str): the photo FITS.
+        log (Callable[[str], None]): progress messages.
+        **solve (object): options of photo_solve.solve_photo().
+
+    Returns:
+        tuple[dslr.Image, astropy.wcs.WCS, dict]: (the photo, its WCS, its header as key -> value).
+    """
     from astropy.io import fits
     from astropy.wcs import WCS
     hdr = fits.getheader(path)
@@ -101,7 +145,19 @@ def solved(path, log=print, **solve):
 
 
 def stack(paths, out_dir, bin_=1, kappa=3.0, log=print, **solve):
-    """Stack the photos (module doc); returns the stack's FITS path and its solution."""
+    """Stack the photos (module doc).
+
+    Args:
+        paths (list[str]): photo FITS; the first is the reference.
+        out_dir (str): folder of the stack (must exist).
+        bin_ (int): bin_ x bin_ pixels averaged to one.
+        kappa (float): sigma clipping from KAPPA_MIN_FRAMES frames on (0: plain mean).
+        log (Callable[[str], None]): progress messages.
+        **solve (object): options of photo_solve.solve_photo(), for the photos and the stack.
+
+    Returns:
+        tuple[str, dict]: (the stack's FITS path, its solution).
+    """
     frames = []
     for p in paths:
         log(f"frame {os.path.basename(p)}")
@@ -180,6 +236,11 @@ def stack(paths, out_dir, bin_=1, kappa=3.0, log=print, **solve):
 
 
 def main(argv=None):
+    """python -m pystarlight.capture.photo_stack PHOTOS... -o DIR [--focal MM] [--camera NAME] ...
+
+    Args:
+        argv (list[str] | None): the arguments (None: the command line's).
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("photos", nargs="+", help="photo FITS or camera files (ARW, CR2, NEF, DNG, JPG)")
     ap.add_argument("-o", "--out-dir", default=".", help="the camera files' FITS and the stack (never "

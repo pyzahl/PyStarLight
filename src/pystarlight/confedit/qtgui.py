@@ -61,7 +61,14 @@ HELP_TEXT_SHARE = 0.72     # help text: this much of the text colour, the rest t
 
 def help_color(share: float = HELP_TEXT_SHARE) -> str:
     """A secondary text colour with enough contrast in light and dark themes: the theme's text
-    colour mixed with its background (palette(dark) / (mid) are far too faint in some themes)."""
+    colour mixed with its background (palette(dark) / (mid) are far too faint in some themes).
+
+    Args:
+        share (float): share of the text colour, 0-1; the rest is the background's.
+
+    Returns:
+        str: the colour as '#rrggbb'.
+    """
     pal = QtWidgets.QApplication.palette()
     role = getattr(QtGui.QPalette, 'ColorRole', QtGui.QPalette)
     fg, bg = pal.color(role.WindowText), pal.color(role.Window)
@@ -79,6 +86,12 @@ class RowWidget(QtWidgets.QFrame):
     """One setting: name, editor, reset; help and default below."""
 
     def __init__(self, win: 'SettingsWindow', row):
+        """Build the widgets of one setting and show its value.
+
+        Args:
+            win (SettingsWindow): the window the row belongs to (its settings take the changes).
+            row (Row): the setting.
+        """
         super().__init__()
         self.win, self.row = win, row
         self.setObjectName('row')
@@ -188,6 +201,11 @@ class RowWidget(QtWidgets.QFrame):
         return ok
 
     def show_value(self, v):
+        """Put a value into the editor without triggering a commit.
+
+        Args:
+            v (Any): the value.
+        """
         w, k = self.editor, self.kind
         blocker = QtCore.QSignalBlocker(w)
         if not self.row.editable:
@@ -210,6 +228,9 @@ class RowWidget(QtWidgets.QFrame):
 
     # -- actions
     def commit(self):
+        """Hand the editor's value to the window if it changed; one that does not parse is marked red and
+        named in the status bar.
+        """
         r = self.row
         if not r.editable:
             return
@@ -244,7 +265,11 @@ class RowWidget(QtWidgets.QFrame):
             self.commit()
 
     def refresh(self, row):
-        """Show the row as the model has it now."""
+        """Show the row as the model has it now.
+
+        Args:
+            row (Row): the setting, read from the model again.
+        """
         self.row = row
         self.show_value(row.value)
         name = html.escape(row.label or row.key)
@@ -277,6 +302,12 @@ class RowWidget(QtWidgets.QFrame):
 
 class SettingsWindow(QtWidgets.QMainWindow):
     def __init__(self, settings: Settings, app_name: str = ''):
+        """Build the window: toolbar, section tree, Form and Text tabs.
+
+        Args:
+            settings (Settings): the settings file to edit.
+            app_name (str): the program's name for the window title ('' for none).
+        """
         super().__init__()
         self.settings = settings
         self.app_name = app_name
@@ -339,6 +370,9 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
     # -- building
     def rebuild(self):
+        """Read the rows from the model and fill the section tree, the form and the title, the section
+        chosen kept.
+        """
         s = self.settings
         self.rows = s.rows()
         self.computed.setVisible(any(not r.editable for r in self.rows))
@@ -454,6 +488,13 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
     # -- editing
     def apply(self, w: RowWidget, value):
+        """Set a row's value in the model (not saved yet); if the model refuses it, the old value is shown
+        again and the reason in the status bar.
+
+        Args:
+            w (RowWidget): the row edited.
+            value (Any): its new value.
+        """
         try:
             self.settings.set(w.row.path, value)
         except (ValueError, KeyError, TypeError) as e:
@@ -466,6 +507,11 @@ class SettingsWindow(QtWidgets.QMainWindow):
                     '   (not saved yet)')
 
     def reset(self, w: RowWidget):
+        """Take a row's key out of the file, back to the template's default (not saved yet).
+
+        Args:
+            w (RowWidget): the row.
+        """
         try:
             self.settings.reset(w.row.path)
         except ValueError as e:
@@ -487,6 +533,12 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self._update_title()
 
     def status(self, msg: str, ms: int = 8000):
+        """Show a message in the status bar.
+
+        Args:
+            msg (str): the message.
+            ms (int): how long it stays, in ms (0: until the next one).
+        """
         self.statusBar().showMessage(msg, ms)
 
     def _update_title(self):
@@ -534,6 +586,12 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
     # -- file
     def save(self) -> bool:
+        """Save the file, the Text tab's edits included; asks when another program changed it, and shows
+        errors in a box.
+
+        Returns:
+            bool: True when the file was written.
+        """
         if self._tab == 1 and not self._take_text():
             return False
         try:
@@ -564,6 +622,11 @@ class SettingsWindow(QtWidgets.QMainWindow):
         return True
 
     def reload(self, ask: bool = True):
+        """Read the file again and show its Form tab.
+
+        Args:
+            ask (bool): ask first when there are changes not saved.
+        """
         if ask and self.settings.dirty and not self._confirm_discard('Reload'):
             return
         try:
@@ -577,6 +640,7 @@ class SettingsWindow(QtWidgets.QMainWindow):
         self.status('reloaded')
 
     def open_other(self):
+        """Choose another settings file in a dialog and edit it in this window (no template, no hints)."""
         if self.settings.dirty and not self._confirm_discard('Open'):
             return
         p, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Settings file', str(self.settings.path.parent),
@@ -597,6 +661,11 @@ class SettingsWindow(QtWidgets.QMainWindow):
         return r == _enum(QtWidgets.QMessageBox, 'StandardButton', 'Yes')
 
     def closeEvent(self, ev):
+        """Qt's close event: offers to save changes first, Cancel keeps the window open.
+
+        Args:
+            ev (QtGui.QCloseEvent): the event, accepted or ignored here.
+        """
         dirty = self.settings.dirty or (self._text_loaded is not None and
                                         self.text.toPlainText() != self._text_loaded)
         if dirty:
@@ -610,7 +679,19 @@ class SettingsWindow(QtWidgets.QMainWindow):
 
 
 def run(path, template=None, hints=None, app_name: str = '', fmt=None, argv=None) -> int:
-    """Open the editor window on a settings file and run Qt until it closes."""
+    """Open the editor window on a settings file and run Qt until it closes.
+
+    Args:
+        path (str | Path): the settings file (need not exist yet).
+        template (str | Path | None): the defaults in the same format.
+        hints (Hints | dict | None): choices, paths, secrets, labels ... by key pattern.
+        app_name (str): the program's name for the window title.
+        fmt (str | None): 'toml' or 'py'; None: from the suffix.
+        argv (list[str] | None): arguments for a new QApplication (default: the program's name).
+
+    Returns:
+        int: exit code: Qt's, or 1 when the settings cannot be read (shown in a box).
+    """
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(list(argv or sys.argv[:1]))
     if app_name:
         app.setApplicationName(f'{app_name} settings')

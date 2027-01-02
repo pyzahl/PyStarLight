@@ -61,7 +61,12 @@ SYNC_LAG_S = 3.0                             # INDI reports the old coordinates 
 def set_pointing(ra, dec):
     """Where the mount reports it points (J2000 deg); None: no mount. The Mount panel calls this.
     Right after a sync INDI still reports the old coordinates for a poll or two: those are
-    ignored (else the image would jump by the sync's correction and back)."""
+    ignored (else the image would jump by the sync's correction and back).
+
+    Args:
+        ra (float | None): right ascension, J2000, degrees.
+        dec (float | None): declination, J2000, degrees.
+    """
     global _pointing, _after_sync
     with _pointing_lock:
         if ra is None or dec is None:
@@ -87,18 +92,32 @@ def _synced_pointing(ra, dec):
 
 
 def pointing():
+    """Where the mount reports it points, as last told by set_pointing() or a sync.
+
+    Returns:
+        tuple[float, float] | None: (RA, Dec) J2000 in degrees; None: no mount.
+    """
     with _pointing_lock:
         return _pointing
 
 
 def note_sync(ra, dec):
-    """mount.SYNC_HOOKS: the mount is about to be told it points at (ra, dec) J2000."""
+    """mount.SYNC_HOOKS: the mount is about to be told it points at (ra, dec) J2000.
+
+    Args:
+        ra (float): right ascension synced to, J2000, degrees.
+        dec (float): declination synced to, J2000, degrees.
+    """
     if _camera is not None:
         _camera.synced(float(ra), float(dec))
 
 
 def settings():
-    """[sim_camera] of the config over DEFAULTS."""
+    """[sim_camera] of the config over DEFAULTS.
+
+    Returns:
+        dict: every key of DEFAULTS, with the config's values where it has them.
+    """
     out = dict(DEFAULTS)
     try:
         from . import localconfig
@@ -109,6 +128,11 @@ def settings():
 
 
 def find_cameras():
+    """The simulated cameras: sim:mount and one per entry of FIELDS.
+
+    Returns:
+        list[dict]: id, vendor, model, serial (empty), backend 'sim' and field of each.
+    """
     cams = [{"id": "sim:mount", "vendor": "PyStarLight", "model": "Simulator (follows mount)",
              "serial": "", "backend": "sim", "field": "mount"}]
     cams += [{"id": f"sim:{name}", "vendor": "PyStarLight", "model": f"Simulator {name}",
@@ -123,6 +147,15 @@ class Sky:
     """Gaia stars around a centre (re-read when the centre moves), projected into pixels."""
 
     def __init__(self, mag_limit, radius_deg):
+        """Open the local Gaia catalogue.
+
+        Args:
+            mag_limit (float): faintest G magnitude to show.
+            radius_deg (float): radius of the cone read around a centre, degrees.
+
+        Raises:
+            RuntimeError: no local Gaia catalogue.
+        """
         from ..wcs import localcat
         self.cat = localcat.local_catalog()
         if self.cat is None:
@@ -132,6 +165,17 @@ class Sky:
         self.ra = self.dec = self.g = np.zeros(0)
 
     def stars(self, ra, dec):
+        """The stars around a centre; read again once it is more than a third of the radius off the
+        last.
+
+        Args:
+            ra (float): right ascension of the centre, J2000, degrees.
+            dec (float): declination of the centre, J2000, degrees.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray, np.ndarray]: (RA, Dec, G) of the stars, degrees and
+                magnitudes.
+        """
         if self.centre is None or _sep_deg(self.centre, (ra, dec)) > self.radius / 3:
             rows = [s for s in self.cat.cone(ra, dec, self.radius * 3600.0)
                     if s["g"] is not None and s["g"] <= self.mag_limit]
@@ -149,7 +193,18 @@ def _sep_deg(a, b):
 
 
 def project(ra, dec, ra0, dec0):
-    """Gnomonic (TAN) standard coordinates xi (east), eta (north) in degrees."""
+    """Gnomonic (TAN) standard coordinates xi (east), eta (north) in degrees.
+
+    Args:
+        ra (np.ndarray): right ascensions, degrees.
+        dec (np.ndarray): declinations, degrees.
+        ra0 (float): right ascension of the tangent point, degrees.
+        dec0 (float): declination of the tangent point, degrees.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, np.ndarray]: (xi, eta, front); front is False for stars on the far
+            side of the sky, whose coordinates are meaningless.
+    """
     a, d = np.radians(ra - ra0), np.radians(dec)
     d0 = math.radians(dec0)
     cosc = math.sin(d0) * np.sin(d) + math.cos(d0) * np.cos(d) * np.cos(a)
@@ -159,7 +214,21 @@ def project(ra, dec, ra0, dec0):
 
 
 def render(xy, flux, w, h, fwhm, sky, read_noise, rng):
-    """Image (float ADU) of Gaussian stars at pixel positions xy with total fluxes, plus sky and noise."""
+    """Image (float ADU) of Gaussian stars at pixel positions xy with total fluxes, plus sky and noise.
+
+    Args:
+        xy (np.ndarray): star positions (n, 2) in pixels, (0, 0) the outer corner of the first pixel.
+        flux (np.ndarray): total flux of each star, ADU.
+        w (int): image width in pixels.
+        h (int): image height in pixels.
+        fwhm (float): full width at half maximum of the stars, pixels.
+        sky (float): sky background, ADU per pixel.
+        read_noise (float): read noise, ADU rms.
+        rng (np.random.Generator): source of the noise (shot noise as for 1 electron per ADU).
+
+    Returns:
+        np.ndarray: float32 image (h, w), not clipped.
+    """
     img = np.full((h, w), sky, np.float32)
     if len(flux):
         sigma = fwhm / 2.3548
@@ -183,25 +252,63 @@ def render(xy, flux, w, h, fwhm, sky, read_noise, rng):
 # ---------------------------------------------------------------------------
 class Buffer:
     def __init__(self, stream, index, frame_id, timestamp_ns):
+        """Describe a filled buffer.
+
+        Args:
+            stream (Stream): the stream it belongs to.
+            index (int): its index in the stream's ring.
+            frame_id (int): frame number.
+            timestamp_ns (int): when the frame was rendered, UTC in ns (computer clock).
+        """
         self.stream, self.index = stream, index
         self.frame_id, self.timestamp_ns = frame_id, timestamp_ns
 
     def get_system_timestamp(self):
+        """When the frame was rendered (computer clock).
+
+        Returns:
+            int: UTC in ns since 1970.
+        """
         return self.timestamp_ns
 
     def get_status(self):
+        """Whether the frame is complete.
+
+        Returns:
+            str: 'success' for a complete frame (compare with the camera's success).
+        """
         return SUCCESS
 
     def get_frame_id(self):
+        """The frame's number in the stream; gaps are lost frames.
+
+        Returns:
+            int: frame number.
+        """
         return self.frame_id
 
     def get_image_width(self):
+        """Width of the image.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.width
 
     def get_image_height(self):
+        """Height of the image.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.height
 
     def get_data(self):
+        """Copy of the frame's bytes.
+
+        Returns:
+            bytes: the image row by row, without padding.
+        """
         return self.stream.buffers[self.index].tobytes()
 
 
@@ -209,6 +316,12 @@ class Stream:
     ts_soe = False
 
     def __init__(self, camera, n_buffers):
+        """Allocate the ring for the camera's current region and pixel format.
+
+        Args:
+            camera (Camera): the simulated camera.
+            n_buffers (int): buffers wanted (at least 4 are made).
+        """
         self.camera = camera
         self.width, self.height = camera.region[2:]
         self.payload = self.width * self.height * camera.bytes_per_pixel
@@ -223,6 +336,7 @@ class Stream:
         self.thread = None
 
     def start(self):
+        """Start the thread that renders the frames; no effect while streaming."""
         if self.streaming:
             return
         self.streaming = True
@@ -263,6 +377,7 @@ class Stream:
                 self.cond.notify()
 
     def stop(self):
+        """Stop the rendering thread; frames not taken are discarded."""
         if not self.streaming:
             return
         self.streaming = False
@@ -275,11 +390,24 @@ class Stream:
             self.ready.clear()
 
     def push_buffer(self, buf):
+        """Give a buffer back for a new frame (ignored once the stream is closed).
+
+        Args:
+            buf (Buffer): the buffer, from timeout_pop_buffer().
+        """
         with self.cond:
             if not self.closed and buf.index not in self.idle:
                 self.idle.append(buf.index)
 
     def timeout_pop_buffer(self, timeout_us):
+        """The oldest frame that is ready, waiting for one if necessary.
+
+        Args:
+            timeout_us (int): longest wait in us.
+
+        Returns:
+            Buffer | None: the frame; None when none came in time.
+        """
         with self.cond:
             if not self.ready:
                 self.cond.wait(timeout_us / 1e6)
@@ -289,9 +417,16 @@ class Stream:
         return Buffer(self, index, frame_id, utc_ns)
 
     def get_statistics(self):
+        """Frame counters since the stream was made.
+
+        Returns:
+            tuple[int, int, int]: (completed, failed, underruns); underruns count the times no buffer
+                was free.
+        """
         return self.completed, self.failed, self.underruns
 
     def close(self):
+        """Stop for good; buffers handed back later are ignored."""
         self.stop()
         with self.cond:
             self.closed = True
@@ -307,6 +442,14 @@ class Camera:
     exposure_fixed = gain_fixed = False
 
     def __init__(self, info):
+        """Set up the optics, the sky and the sync hook of a simulated camera.
+
+        Args:
+            info (dict): its entry from find_cameras(); field: 'mount' or a name of FIELDS.
+
+        Raises:
+            RuntimeError: no local Gaia catalogue.
+        """
         self.info = info
         self.field = info.get("field", "mount")
         self.cfg = settings()
@@ -340,10 +483,15 @@ class Camera:
 
     @property
     def bytes_per_pixel(self):
+        """Bytes per pixel of the current pixel format (1 or 2)."""
         return 2 if self.pixel_format == "Mono16" else 1
 
     def start_field(self):
-        """Where the sky starts: the named field, or (sim:mount) Vega plus the configured error."""
+        """Where the sky starts: the named field, or (sim:mount) Vega plus the configured error.
+
+        Returns:
+            tuple[float, float]: (RA, Dec) J2000 in degrees.
+        """
         if self.field != "mount":
             return FIELDS[self.field]
         ra, dec = FIELDS[DEFAULT_FIELD]
@@ -364,7 +512,11 @@ class Camera:
 
     def centre(self):
         """True field centre (J2000 deg): the mount's coordinates plus the error once following
-        (sim:mount always, a named field after its first sync); else / no mount: where it is."""
+        (sim:mount always, a named field after its first sync); else / no mount: where it is.
+
+        Returns:
+            tuple[float, float]: (RA, Dec) J2000 in degrees.
+        """
         p = pointing()
         with self.lock:
             if not self.following:
@@ -376,7 +528,12 @@ class Camera:
             return self._shift(p[0], p[1], *self.error)
 
     def synced(self, ra, dec):
-        """A sync to (ra, dec) J2000: the mount's coordinates jump there, the sky stays where it is."""
+        """A sync to (ra, dec) J2000: the mount's coordinates jump there, the sky stays where it is.
+
+        Args:
+            ra (float): right ascension synced to, J2000, degrees.
+            dec (float): declination synced to, J2000, degrees.
+        """
         sky = self.centre()
         with self.lock:
             self.error = (((sky[0] - ra + 180.0) % 360.0) - 180.0, sky[1] - dec)
@@ -384,7 +541,11 @@ class Camera:
         _synced_pointing(ra, dec)            # what the mount reports from now on
 
     def frame(self):
-        """One frame of the current region as uint16 (Mono16) or uint8 (Mono8)."""
+        """One frame of the current region as uint16 (Mono16) or uint8 (Mono8).
+
+        Returns:
+            np.ndarray: the image (height, width); Mono16: 12 bits left-aligned in 16.
+        """
         ra0, dec0 = self.last_centre = self.centre()
         ra, dec, g = self.sky.stars(ra0, dec0)
         w, h = self.sensor
@@ -406,6 +567,7 @@ class Camera:
         return (img.astype(np.uint16) >> 4).astype(np.uint8)
 
     def close(self):
+        """Close the stream, if any; syncs no longer reach this camera."""
         global _camera
         if self.stream is not None:
             self.stream.close()
@@ -414,15 +576,35 @@ class Camera:
 
     # ---- identity ----
     def get_model_name(self):
+        """The model.
+
+        Returns:
+            str: e.g. 'Simulator (follows mount)'.
+        """
         return self.info.get("model", "Simulator")
 
     def get_vendor_name(self):
+        """The vendor.
+
+        Returns:
+            str: 'PyStarLight'.
+        """
         return "PyStarLight"
 
     def is_uv_device(self):
+        """Whether this is an Aravis USB3 Vision device (with its USB settings).
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def describe(self):
+        """Description for the recording's comment: SIMULATED, catalogue, pointing and optics.
+
+        Returns:
+            str: the description.
+        """
         what = ("follows the mount, pointing error "
                 f"{float(self.cfg['error_ra_arcmin']):+g}' RA / {float(self.cfg['error_dec_arcmin']):+g}' Dec"
                 if self.field == "mount" else f"follows the mount, starting at {self.field}")
@@ -431,110 +613,286 @@ class Camera:
 
     # ---- format and region ----
     def get_pixel_format_as_string(self):
+        """The pixel format in use (for the next stream, when just set).
+
+        Returns:
+            str: format name.
+        """
         return self.pixel_format
 
     def dup_available_pixel_formats_as_strings(self):
+        """The pixel formats offered.
+
+        Returns:
+            list[str]: ['Mono16', 'Mono8'].
+        """
         return ["Mono16", "Mono8"]
 
     def set_pixel_format_from_string(self, name):
+        """Choose the pixel format, before the stream is made.
+
+        Args:
+            name (str): 'Mono16' or 'Mono8'.
+
+        Raises:
+            ValueError: another format.
+        """
         if name not in ("Mono16", "Mono8"):
             raise ValueError(f"simulated camera: no pixel format {name} (has Mono16, Mono8)")
         self.pixel_format = name
 
     def get_sensor_size(self):
+        """Size of the simulated sensor ([sim_camera] sensor).
+
+        Returns:
+            tuple[int, int]: (width, height) in pixels.
+        """
         return self.sensor
 
     def is_binning_available(self):
+        """Whether the camera offers binning here.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_region(self, x, y, w, h):
+        """Set the region, before the stream is made; clipped and moved to fit on the sensor.
+
+        Args:
+            x (int): left column in sensor pixels.
+            y (int): top row in sensor pixels.
+            w (int): width in pixels (at least 16).
+            h (int): height in pixels (at least 16).
+        """
         fw, fh = self.sensor
         w, h = max(16, min(int(w), fw)), max(16, min(int(h), fh))
         x, y = min(max(0, int(x)), fw - w), min(max(0, int(y)), fh - h)
         self.region = (x, y, w, h)
 
     def get_region(self):
+        """The region in use.
+
+        Returns:
+            tuple[int, int, int, int]: (x, y, w, h) in pixels.
+        """
         return self.region
 
     # ---- exposure, gain, frame rate ----
     def is_exposure_auto_available(self):
+        """Whether the app can switch an auto exposure.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_exposure_time_auto(self, mode):
+        """Ignored: no auto exposure is offered.
+
+        Args:
+            mode (int): auto mode (0: off).
+        """
         pass
 
     def is_gain_auto_available(self):
+        """Whether the app can switch an auto gain.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_gain_auto(self, mode):
+        """Ignored: no auto gain is offered.
+
+        Args:
+            mode (int): auto mode (0: off).
+        """
         pass
 
     def set_manual(self):
+        """Nothing to do: exposure and gain are always manual."""
         pass
 
     def frame_period_ns(self):
+        """The current frame period: not known, frames come as fast as the exposure allows.
+
+        Returns:
+            None: always.
+        """
         return None
 
     def set_frame_rate(self, fps):
+        """Refused: the rate follows the exposure, up to [sim_camera] max_fps.
+
+        Args:
+            fps (float): frames/s.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError("the simulated camera runs as fast as its exposure allows (max_fps)")
 
     def set_frame_rate_enable(self, enable):
+        """Ignored: there is no frame-rate limit to switch.
+
+        Args:
+            enable (bool): limit on or off.
+        """
         pass
 
     def set_boolean(self, feature, value):
+        """Set a boolean feature by its GenICam name; only the frame-rate limit is known, and ignored.
+
+        Args:
+            feature (str): 'AcquisitionFrameRateEnable'.
+            value (bool): the value.
+
+        Raises:
+            ValueError: another feature.
+        """
         if feature != "AcquisitionFrameRateEnable":
             raise ValueError(f"unknown feature {feature}")
 
     def get_exposure_time_bounds(self):
+        """Range of the exposure time.
+
+        Returns:
+            tuple[float, float]: (shortest, longest) in us.
+        """
         return 100.0, 60e6
 
     def get_exposure_time(self):
+        """The exposure time.
+
+        Returns:
+            float: us.
+        """
         return self.exposure_us
 
     def set_exposure_time(self, us):
+        """Set the exposure time.
+
+        Args:
+            us (float): exposure in us, clipped to 100 us .. 60 s.
+        """
         self.exposure_us = float(min(max(us, 100.0), 60e6))
 
     def get_gain_bounds(self):
+        """Range of the gain.
+
+        Returns:
+            tuple[float, float]: (lowest, highest) in dB.
+        """
         return 0.0, 30.0
 
     def get_gain(self):
+        """The gain.
+
+        Returns:
+            float: dB.
+        """
         return self.gain_db
 
     def set_gain(self, db):
+        """Set the gain.
+
+        Args:
+            db (float): gain in dB, clipped to 0 .. 30.
+        """
         self.gain_db = float(min(max(db, 0.0), 30.0))
 
     # ---- no trigger ----
     def set_trigger(self, source):
+        """Refused: free run only.
+
+        Args:
+            source (str): trigger source, 'Line0' or 'Software'.
+
+        Raises:
+            RuntimeError: always.
+        """
         raise RuntimeError("simulated camera: free run only")
 
     def clear_triggers(self):
+        """Nothing to clear: the camera always runs free."""
         pass
 
     def software_trigger(self):
+        """Refused: no software trigger.
+
+        Raises:
+            RuntimeError: always.
+        """
         raise RuntimeError("simulated camera: no software trigger")
 
     def get_trigger_count(self):
+        """Trigger counters, as the VEYE backend has them.
+
+        Returns:
+            tuple[int, int]: (received, lost), always (0, 0).
+        """
         return 0, 0
 
     def set_string(self, feature, value):
+        """No text feature is offered.
+
+        Args:
+            feature (str): GenICam feature name.
+            value (str): the value.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError(f"unknown feature {feature}")
 
     def set_float(self, feature, value):
+        """No float feature is offered.
+
+        Args:
+            feature (str): GenICam feature name.
+            value (float): the value.
+
+        Raises:
+            ValueError: always.
+        """
         raise ValueError(f"unknown feature {feature}")
 
     # ---- streaming ----
     def create_stream(self, n_buffers):
+        """Make a stream for the current region and pixel format.
+
+        Args:
+            n_buffers (int): buffers wanted.
+
+        Returns:
+            Stream: the stream, not yet started.
+        """
         self.stream = Stream(self, n_buffers)
         return self.stream
 
     def close_stream(self, stream):
+        """Stop and release a stream before a new one is made.
+
+        Args:
+            stream (Stream): the stream, from create_stream().
+        """
         stream.close()
 
     def get_payload(self):
+        """Size of one frame of the current stream.
+
+        Returns:
+            int: bytes.
+        """
         return self.stream.payload
 
     def start_acquisition(self):
+        """Start the current stream."""
         self.stream.start()
 
     def stop_acquisition(self):
+        """Stop the current stream; it can be started again."""
         self.stream.stop()

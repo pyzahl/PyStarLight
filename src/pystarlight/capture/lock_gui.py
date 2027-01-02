@@ -29,6 +29,7 @@ class FluxPlot(QtWidgets.QWidget):
     """Points (t, value) of the last `window` seconds: value / median, a 1 s running median."""
 
     def __init__(self):
+        """An empty plot over the last 120 s."""
         super().__init__()
         self.setMinimumHeight(140)
         self.window = 120
@@ -36,10 +37,21 @@ class FluxPlot(QtWidgets.QWidget):
         self.label = ""
 
     def set_data(self, data, label):
+        """Show new points.
+
+        Args:
+            data (numpy.ndarray): (n, 2) array of time (Unix, s) and flux value, in time order.
+            label (str): what the values are, written below the plot.
+        """
         self.data, self.label = data, label
         self.update()
 
     def paintEvent(self, event):
+        """Paint the points of the window, their 1 s running median, guide lines and the end time (UTC).
+
+        Args:
+            event (QtGui.QPaintEvent): the paint event.
+        """
         p = QtGui.QPainter(self)
         p.fillRect(self.rect(), QtGui.QColor("#111"))
         w, h = self.width(), self.height()
@@ -91,6 +103,11 @@ class FluxPlot(QtWidgets.QWidget):
 
 class LockDock(QtWidgets.QDockWidget):
     def __init__(self, main):
+        """Build the Star lock dock on the controller's lock thread and start its 250 ms status timer.
+
+        Args:
+            main (MainWindow): the camera window.
+        """
         super().__init__("Star lock", main)
         self.setObjectName("dock_lock")
         self.main = main
@@ -143,7 +160,11 @@ class LockDock(QtWidgets.QDockWidget):
 
     # ---- mount ----
     def mount(self):
-        """The Mount panel's mount when it can take a pulse now (connected, not slewing, no job)."""
+        """The Mount panel's mount when it can be used now (connected, no job running).
+
+        Returns:
+            capture.mount.Mount | None: the mount, None when it cannot take pulses.
+        """
         dock = getattr(self.main, "mount_dock", None)
         m = getattr(dock, "mount", None)
         if m is None or dock.client is None or not dock.client.connected or dock.job is not None:
@@ -151,7 +172,12 @@ class LockDock(QtWidgets.QDockWidget):
         return m
 
     def send_pulse(self, direction, ms):
-        """The lock's pulse callback (lock thread). Nothing when the mount cannot take one now."""
+        """The lock's pulse callback (lock thread). Nothing when the mount cannot take one now.
+
+        Args:
+            direction (str): direction of the guide pulse, as Mount.pulse takes it.
+            ms (float): length of the pulse, ms.
+        """
         m = self.mount()
         if m is None:
             return
@@ -162,6 +188,11 @@ class LockDock(QtWidgets.QDockWidget):
             self.lock.event(f"guide pulse failed: {e}")
 
     def why_no_guiding(self):
+        """Why Guide the mount cannot be switched on now.
+
+        Returns:
+            str: the reason, for the note line.
+        """
         dock = getattr(self.main, "mount_dock", None)
         if dock is None or dock.mount is None or dock.client is None or not dock.client.connected:
             return "guiding needs the Mount panel connected to the mount"
@@ -171,6 +202,11 @@ class LockDock(QtWidgets.QDockWidget):
         return f"{dock.mount.device} takes no guide pulses (no TELESCOPE_TIMED_GUIDE_NS / _WE)"
 
     def can_guide(self):
+        """Whether the mount can take guide pulses now.
+
+        Returns:
+            bool: True with a connected, free mount that has timed guide pulses.
+        """
         m = self.mount()
         try:
             return m is not None and m.can_guide()
@@ -179,7 +215,11 @@ class LockDock(QtWidgets.QDockWidget):
 
     # ---- actions ----
     def target_xy(self):
-        """The target marker in the live frame's pixels (as the camera window places it), or None."""
+        """The target marker in the live frame's pixels, as the camera window places it.
+
+        Returns:
+            tuple[float, float] | None: (x, y), px; None without a target marker shown.
+        """
         main = self.main
         if not main.marks or not main.marks_check.isChecked():
             return None
@@ -190,7 +230,11 @@ class LockDock(QtWidgets.QDockWidget):
         return None
 
     def set_lock(self, on):
-        """The Lock check box: on locks (on the next frame), off releases."""
+        """The Lock check box: on locks (on the next frame), off releases.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         if on:
             if self.lock.state == gd.IDLE:
                 self.lock.full_scale = self.main.c.decode.max_value
@@ -201,19 +245,35 @@ class LockDock(QtWidgets.QDockWidget):
             self.release()
 
     def release(self, note="released"):
+        """Release the lock: Lock and Guide the mount are unticked, the lock thread closes the log.
+
+        Args:
+            note (str): the reason, shown in the note line.
+        """
         self.show_lock(False)
         self.logging = False
         self.guide_check.setChecked(False)
         self.thread.ask("release", note)            # the lock thread also closes the log
 
     def show_lock(self, on):
-        """Tick or untick Lock without acting on it."""
+        """Tick or untick Lock without acting on it.
+
+        Args:
+            on (bool): tick it.
+        """
         self.lock_check.blockSignals(True)
         self.lock_check.setChecked(on)
         self.lock_check.blockSignals(False)
 
     def on_guide(self, on):
-        """Guiding on: calibrates first when needed (the lock corrects only once calibrated)."""
+        """The Guide the mount check box: on calibrates first when needed.
+
+        The lock corrects only once calibrated. When the mount cannot guide, the box unticks itself and
+        the note says why.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         if on and not self.can_guide():
             self.guide_check.setChecked(False)
             self.lock.note = self.why_no_guiding()
@@ -223,6 +283,10 @@ class LockDock(QtWidgets.QDockWidget):
             self.thread.ask("calibrate")
 
     def open_csv(self):
+        """Open this lock's log, <name>_<UTC>Z_lock.csv in the night's folder, and write its header.
+
+        When the file cannot be written, the note says so and the lock goes on without a log.
+        """
         st = self.main.c.stacker
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         try:
@@ -238,6 +302,11 @@ class LockDock(QtWidgets.QDockWidget):
 
     # ---- status ----
     def poll(self):
+        """Status timer (every 250 ms): bring the dock, the boxes on the image and the plot up to date.
+
+        Also releases the lock when the camera region changed, unticks Lock when no lock star was found,
+        opens the log once locked and unticks Guide the mount when guiding stopped.
+        """
         lock, main = self.lock, self.main
         if lock.state != gd.IDLE and self.region is not None and tuple(main.c.region) != self.region:
             self.release("released: the camera region changed")
@@ -281,11 +350,16 @@ class LockDock(QtWidgets.QDockWidget):
             self.plot.set_data(np.array(lock.history), label)
 
     def summary(self):
-        """One line for the status bar ('' when idle)."""
+        """One line for the status bar.
+
+        Returns:
+            str: the lock's state and whether it guides, '' when idle.
+        """
         if self.lock.state == gd.IDLE:
             return ""
         return f"lock: {self.lock.state}" + (" · guiding" if self.lock.guide else "")
 
     def shutdown(self):
+        """The camera window closes: stop the timer and release the lock."""
         self.timer.stop()
         self.thread.ask("release")

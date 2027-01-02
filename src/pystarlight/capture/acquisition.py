@@ -22,7 +22,15 @@ def host_stamp(ts_ns, mono_ns=None):
     Aravis stamps buffers on the real-time clock up to 0.8.36, on CLOCK_MONOTONIC from 0.8.37 and
     0.9.3 ("all: use monotonic time"): a monotonic stamp is years before any UTC start time, so an
     armed recording never started (seen with 0.8.37 on Debian). A stamp near neither clock is
-    passed through."""
+    passed through.
+
+    Args:
+        ts_ns (int): the buffer's time stamp, ns on either clock.
+        mono_ns (int | None): its CLOCK_MONOTONIC stamp where the backend has it, ns.
+
+    Returns:
+        tuple[int, int | None]: (Pi clock, CLOCK_MONOTONIC) in ns.
+    """
     real = time.time_ns()
     if abs(ts_ns - real) < DAY_NS:
         return ts_ns, mono_ns
@@ -39,6 +47,13 @@ class Grabber(threading.Thread):
     """
 
     def __init__(self, stream, success, recorder=None):
+        """Prepare the thread; start() begins taking frames.
+
+        Args:
+            stream (Stream | None): the camera's stream; None: set before start().
+            success (object): the backend's buffer status of a complete frame.
+            recorder (Recorder | None): gets the frames while recording.
+        """
         super().__init__(daemon=True)
         self.stream = stream
         self.recorder = recorder    # gets a raw copy of every frame while recording
@@ -87,11 +102,17 @@ class Grabber(threading.Thread):
             time.sleep(0.005)
 
     def resume(self, stream):
+        """Go on with a new stream after pause().
+
+        Args:
+            stream (Stream): the new stream.
+        """
         self.stream = stream
         self.generation += 1
         self.paused = False
 
     def run(self):
+        """Thread: take, stamp and hand on frames until running is False."""
         last_id = None
         last_ns, last_starts = None, None
         last_stamper, last_pulse = None, None
@@ -190,7 +211,12 @@ class Grabber(threading.Thread):
             n += 1
 
     def take(self):
-        """Hand the newest buffer to the caller, who must push it back to the stream."""
+        """Hand the newest buffer to the caller, who must push it back to the stream.
+
+        Returns:
+            tuple[Buffer, int, int] | None: (buffer, frame number, exposure start as UTC in ns); None
+                when there is no new one.
+        """
         with self.lock:
             item, self.latest = self.latest, None
         return item
@@ -200,6 +226,17 @@ class Controller(threading.Thread):
     """Applies camera settings off the GUI thread; only the newest request per key is sent."""
 
     def __init__(self, camera, apply_trigger, reconfigure, recover=None):
+        """Prepare the thread and read the camera's exposure and gain.
+
+        Args:
+            camera (AravisCamera | Camera): the open camera.
+            apply_trigger (callable): mode -> None, configures the trigger
+                (CameraSession.apply_trigger).
+            reconfigure (callable): (region, pixel_format) -> None, rebuilds the stream
+                (CameraSession.reconfigure).
+            recover (callable | None): () -> bool, reboots a hung camera (CameraSession.recover); None:
+                not possible.
+        """
         super().__init__(daemon=True)
         self.camera = camera
         self.apply_trigger = apply_trigger  # mode -> configures the camera (not acquiring)
@@ -217,6 +254,14 @@ class Controller(threading.Thread):
         self.gain_db = camera.get_gain()
 
     def request(self, key, value):
+        """Ask for a setting; it replaces a request for the same key that still waits.
+
+        Args:
+            key (str): 'exposure', 'gain', 'delay', 'trigger', 'reconfigure', 'recover' or 'restart'.
+            value (object): exposure in us, gain in dB, trigger delay in us, trigger mode, dict of
+                region and / or pixel_format (merged with a waiting one); recover and restart: any
+                value.
+        """
         with self.cond:
             if key == "reconfigure" and key in self.pending:    # region and format both
                 value = {**self.pending[key], **value}
@@ -224,6 +269,7 @@ class Controller(threading.Thread):
             self.cond.notify()
 
     def run(self):
+        """Thread: apply the requests as they come, until stop(); errors are printed."""
         while self.running:
             with self.cond:
                 while not self.pending and self.running:
@@ -265,6 +311,7 @@ class Controller(threading.Thread):
             self.busy = False
 
     def stop(self):
+        """End the thread (after the change it is working on)."""
         self.running = False
         with self.cond:
             self.cond.notify()

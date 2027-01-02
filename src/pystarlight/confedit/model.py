@@ -155,9 +155,25 @@ class TomlFile:
     flat = False
 
     def __init__(self, text: str = ''):
+        """Parse a TOML text.
+
+        Args:
+            text (str): the file's content ('' for a new file).
+
+        Raises:
+            ValueError: the text is not valid TOML.
+        """
         self.load(text)
 
     def load(self, text: str):
+        """Parse a text and put it in place of the one held.
+
+        Args:
+            text (str): the file's content.
+
+        Raises:
+            ValueError: the text is not valid TOML.
+        """
         import tomlkit
         self._tk = tomlkit
         self.doc = tomlkit.parse(text)
@@ -165,10 +181,20 @@ class TomlFile:
         self._docs = self._scan_docs(text)
 
     def text(self) -> str:
+        """The file's content with the changes made so far.
+
+        Returns:
+            str: TOML text, comments and layout kept.
+        """
         return self.doc.as_string()
 
     # -- reading
     def sections(self) -> list:
+        """The tables of the file, parents before their children.
+
+        Returns:
+            list[SectionInfo]: the root (path ()) first, then each table in the file's order.
+        """
         out = [SectionInfo((), '', self._docs.get(((), None), ''))]
 
         def walk(cont, path):
@@ -181,6 +207,11 @@ class TomlFile:
         return out
 
     def items(self) -> list:
+        """The keys of every table.
+
+        Returns:
+            list[Item]: one per key, plain Python values; arrays of tables are not editable.
+        """
         out = []
         tk = self._tk
 
@@ -252,6 +283,17 @@ class TomlFile:
         return cont
 
     def set(self, section: tuple, key: str, value: Any):
+        """Set a key, in place when the file has it, else after the table's last key (missing tables are
+        made).
+
+        Args:
+            section (tuple): the table's path, () for the root.
+            key (str): the key's name.
+            value (Any): the new value.
+
+        Raises:
+            TypeError: the value has no TOML form.
+        """
         t = self._table(section, create=True)
         if key in t:
             t[key] = value                      # tomlkit keeps the line's trailing comment
@@ -269,6 +311,12 @@ class TomlFile:
             t.add(key, value)
 
     def remove(self, section: tuple, key: str):
+        """Take a key out of the file; nothing happens when it is not there.
+
+        Args:
+            section (tuple): the table's path, () for the root.
+            key (str): the key's name.
+        """
         t = self._table(section, create=False)
         if t is not None and key in t:
             del t[key]
@@ -276,6 +324,17 @@ class TomlFile:
     # -- values as text (the editor's raw fields)
     @staticmethod
     def format_value(v: Any) -> str:
+        """A value as TOML text, as it would stand after the '='.
+
+        Args:
+            v (Any): the value.
+
+        Returns:
+            str: the TOML text (strings in double quotes).
+
+        Raises:
+            TypeError: the value has no TOML form.
+        """
         if isinstance(v, str):
             return json.dumps(v, ensure_ascii=False)
         if isinstance(v, bool):
@@ -290,6 +349,17 @@ class TomlFile:
 
     @staticmethod
     def parse_value(text: str) -> Any:
+        """The value of a TOML text (the inverse of `format_value`).
+
+        Args:
+            text (str): TOML text of one value.
+
+        Returns:
+            Any: the value as a Python object.
+
+        Raises:
+            ValueError: the text is not a TOML value.
+        """
         try:
             return tomllib.loads(f'v = {text}')['v']
         except tomllib.TOMLDecodeError as e:
@@ -297,7 +367,14 @@ class TomlFile:
 
     @staticmethod
     def check(text: str):
-        """Raise ValueError if the text is not valid TOML."""
+        """Raise ValueError if the text is not valid TOML.
+
+        Args:
+            text (str): the whole file's text.
+
+        Raises:
+            ValueError: the text is not valid TOML.
+        """
         try:
             tomllib.loads(text)
         except tomllib.TOMLDecodeError as e:
@@ -380,14 +457,35 @@ class PyFile:
     flat = True         # one namespace: the '### ' sections are headings, a key is its name alone
 
     def __init__(self, text: str = ''):
+        """Parse a Python settings module (never run).
+
+        Args:
+            text (str): the file's content ('' for a new file).
+
+        Raises:
+            SyntaxError: the text is not valid Python.
+        """
         self.load(text)
 
     def load(self, text: str):
+        """Parse a text and put it in place of the one held.
+
+        Args:
+            text (str): the file's content.
+
+        Raises:
+            SyntaxError: the text is not valid Python.
+        """
         self._t = text
         tree = ast.parse(text)                  # SyntaxError for a broken file: the caller shows it
         self._index(tree)
 
     def text(self) -> str:
+        """The file's content with the changes made so far.
+
+        Returns:
+            str: Python source text.
+        """
         return self._t
 
     def _offsets(self):
@@ -484,12 +582,32 @@ class PyFile:
         return not before.strip() and (not after.strip() or after.strip().startswith('#'))
 
     def sections(self) -> list:
+        """The sections started by the '### TITLE' lines.
+
+        Returns:
+            list[SectionInfo]: the part above the first title (path ()) first, then in the file's order.
+        """
         return list(self._sections)
 
     def items(self) -> list:
+        """The names assigned at the top level, those with a leading '_' left out.
+
+        Returns:
+            list[Item]: one per name; a computed value is its source text and not editable.
+        """
         return list(self._items)
 
     def set(self, section: tuple, key: str, value: Any):
+        """Set a name: its first literal is replaced in place, a new name goes to the end of the file.
+
+        Args:
+            section (tuple): not used (one namespace); there for the backends' common interface.
+            key (str): the name assigned.
+            value (Any): the new value.
+
+        Raises:
+            ValueError: the file computes the value.
+        """
         if key in self._where:
             span, _ = self._where[key]
             self._t = self._t[:span.start] + self.format_value(value) + self._t[span.end:]
@@ -501,6 +619,15 @@ class PyFile:
         self.load(self._t)
 
     def remove(self, section: tuple, key: str):
+        """Delete the lines of an assignment; nothing happens when the name has no literal value.
+
+        Args:
+            section (tuple): not used (one namespace); there for the backends' common interface.
+            key (str): the name assigned.
+
+        Raises:
+            ValueError: the assignment shares its lines with other names or statements.
+        """
         if key not in self._where:
             return
         lines_span = self._where[key][1]
@@ -513,7 +640,14 @@ class PyFile:
 
     @classmethod
     def format_value(cls, v: Any) -> str:
-        """Python literal text, strings in double quotes (as these files are written)."""
+        """Python literal text, strings in double quotes (as these files are written).
+
+        Args:
+            v (Any): the value.
+
+        Returns:
+            str: the source text (`repr` for types without a literal).
+        """
         if isinstance(v, str):
             return json.dumps(v, ensure_ascii=False)
         if isinstance(v, (bool, type(None))):
@@ -538,6 +672,17 @@ class PyFile:
 
     @staticmethod
     def parse_value(text: str) -> Any:
+        """The value of a Python literal (never run).
+
+        Args:
+            text (str): source text of one literal.
+
+        Returns:
+            Any: the value.
+
+        Raises:
+            ValueError: the text is not a literal.
+        """
         try:
             return ast.literal_eval(text.strip())
         except (ValueError, SyntaxError, TypeError) as e:
@@ -545,6 +690,14 @@ class PyFile:
 
     @staticmethod
     def check(text: str):
+        """Raise ValueError if the text is not valid Python.
+
+        Args:
+            text (str): the whole file's text.
+
+        Raises:
+            ValueError: a syntax error, with its line number.
+        """
         try:
             ast.parse(text)
         except SyntaxError as e:
@@ -555,6 +708,19 @@ BACKENDS = {'toml': TomlFile, 'py': PyFile}
 
 
 def backend_for(path, fmt: Optional[str] = None):
+    """The backend class for a settings file.
+
+    Args:
+        path (str | Path): the file (only its suffix is used).
+        fmt (str | None): 'toml' or 'py'; None: from the suffix.
+
+    Returns:
+        type: `TomlFile` or `PyFile`.
+
+    Raises:
+        ValueError: the suffix is unknown and no format is given.
+        KeyError: fmt is not a known format.
+    """
     if fmt:
         return BACKENDS[fmt]
     suffix = Path(path).suffix.lower()
@@ -590,6 +756,14 @@ class Hints:
 
     @classmethod
     def from_dict(cls, d: Optional[dict]) -> 'Hints':
+        """Hints from a dictionary; names that are no hint are ignored.
+
+        Args:
+            d (dict | Hints | None): the hints by field name; a `Hints` is returned as it is.
+
+        Returns:
+            Hints: the hints (the defaults for None).
+        """
         if isinstance(d, Hints):
             return d
         d = dict(d or {})
@@ -597,6 +771,18 @@ class Hints:
 
     @classmethod
     def from_file(cls, path) -> 'Hints':
+        """Hints from a TOML file whose top-level keys are the field names.
+
+        Args:
+            path (str | Path): the TOML file.
+
+        Returns:
+            Hints: the hints.
+
+        Raises:
+            OSError: the file cannot be read.
+            ValueError: the file is not valid TOML.
+        """
         with open(path, 'rb') as f:
             return cls.from_dict(tomllib.load(f))
 
@@ -633,10 +819,12 @@ class Row:
 
     @property
     def path(self) -> tuple:
+        """The section's path with the key at its end."""
         return self.section + (self.key,)
 
     @property
     def dotted(self) -> str:
+        """The path joined with dots, as the hints' patterns match it ('astrometry.solver')."""
         return '.'.join(self.path)
 
     @property
@@ -657,6 +845,18 @@ class Settings:
     """A settings file (and its template) as rows for a form."""
 
     def __init__(self, path, template=None, hints=None, fmt: Optional[str] = None):
+        """Read a settings file and its template.
+
+        Args:
+            path (str | Path): the settings file ('~' expanded); it need not exist yet.
+            template (str | Path | None): the defaults in the same format; a missing file is ignored.
+            hints (Hints | dict | None): what the file cannot say (choices, paths, secrets, ...).
+            fmt (str | None): 'toml' or 'py'; None: from the suffix.
+
+        Raises:
+            ValueError: unknown format, or a file that is not valid TOML.
+            SyntaxError: a file that is not valid Python.
+        """
         self.path = Path(path).expanduser()
         self.template = Path(template).expanduser() if template else None
         self.backend = backend_for(self.path, fmt)
@@ -668,6 +868,12 @@ class Settings:
 
     # -- file
     def reload(self):
+        """Read the file again; changes not saved are lost.
+
+        Raises:
+            ValueError: the file is not valid TOML.
+            SyntaxError: the file is not valid Python.
+        """
         self.exists = self.path.is_file()
         text = self.path.read_text(encoding='utf-8') if self.exists else ''
         self._mtime = self.path.stat().st_mtime_ns if self.exists else None
@@ -676,17 +882,35 @@ class Settings:
 
     @property
     def dirty(self) -> bool:
+        """True when there are changes not saved yet."""
         return self.file.text() != self._saved
 
     def text(self) -> str:
+        """The whole file's text with the changes made so far.
+
+        Returns:
+            str: the text `save` would write.
+        """
         return self.file.text()
 
     def set_text(self, text: str):
-        """The whole file's text (the editor's Text tab); ValueError if it does not parse."""
+        """The whole file's text (the editor's Text tab); ValueError if it does not parse.
+
+        Args:
+            text (str): the new text.
+
+        Raises:
+            ValueError: the text does not parse.
+        """
         self.backend.check(text)
         self.file = self.backend(text)
 
     def changed_on_disk(self) -> bool:
+        """Whether another program changed, made or deleted the file since it was read or saved here.
+
+        Returns:
+            bool: True when its modification time differs from the one remembered.
+        """
         now = self.path.stat().st_mtime_ns if self.path.is_file() else None
         return now != self._mtime
 
@@ -694,7 +918,20 @@ class Settings:
         """Write the file: checked to parse first, atomically, its permissions kept (a new file:
         readable by its owner only). backup: the file as it was before this editor's first save
         goes to <file>.bak (same permissions). ConflictError if the file changed on disk since it
-        was read, unless force."""
+        was read, unless force.
+
+        Args:
+            force (bool): overwrite the file even if it changed on disk.
+            backup (bool): keep the old file as <file>.bak at the first save.
+
+        Returns:
+            Path: the file written.
+
+        Raises:
+            ConflictError: the file changed on disk since it was read, and not force.
+            ValueError: the text does not parse.
+            OSError: the file cannot be written.
+        """
         text = self.file.text()
         self.backend.check(text)
         if not force and self.changed_on_disk():
@@ -719,7 +956,11 @@ class Settings:
 
     # -- structure
     def sections(self) -> list:
-        """Sections in the template's order, then those only in the file."""
+        """Sections in the template's order, then those only in the file.
+
+        Returns:
+            list[SectionInfo]: the sections that hold rows, themselves or in a subsection.
+        """
         out, seen = [], set()
         for src in (self.tmpl, self.file):
             if src is None:
@@ -736,6 +977,11 @@ class Settings:
                 and (s.path or () in used)]
 
     def rows(self) -> list:
+        """Every setting of the template and the file, hidden ones left out.
+
+        Returns:
+            list[Row]: sections and keys in the template's order, then those only in the file.
+        """
         flat = self.backend.flat
         ident = (lambda i: i.key) if flat else (lambda i: (i.section, i.key))
         fitems = {ident(i): i for i in self.file.items()}
@@ -762,6 +1008,14 @@ class Settings:
         return rows
 
     def row(self, path: tuple) -> Optional[Row]:
+        """One setting by its path.
+
+        Args:
+            path (tuple): section path + key.
+
+        Returns:
+            Row | None: the row, None when there is no such setting (or it is hidden).
+        """
         return next((r for r in self.rows() if r.path == tuple(path)), None)
 
     def _classify(self, r: Row):
@@ -804,24 +1058,70 @@ class Settings:
 
     # -- editing
     def set(self, path: tuple, value: Any):
+        """Set a value in the file's text (in memory until `save`).
+
+        Args:
+            path (tuple): section path + key.
+            value (Any): the new value.
+
+        Raises:
+            ValueError: a Python file computes the value.
+            TypeError: the value has no TOML form.
+        """
         path = tuple(path)
         self.file.set(path[:-1], path[-1], value)
 
     def reset(self, path: tuple):
-        """Back to the template's value: the key leaves the file."""
+        """Back to the template's value: the key leaves the file.
+
+        Args:
+            path (tuple): section path + key.
+
+        Raises:
+            ValueError: in a Python file the key shares its lines with others.
+        """
         path = tuple(path)
         self.file.remove(path[:-1], path[-1])
 
     def format_value(self, v) -> str:
+        """A value as text in the file's language.
+
+        Args:
+            v (Any): the value.
+
+        Returns:
+            str: the TOML or Python literal.
+        """
         return self.backend.format_value(v)
 
     def parse_value(self, text: str):
+        """The value of a literal in the file's language.
+
+        Args:
+            text (str): a TOML or Python literal.
+
+        Returns:
+            Any: the value.
+
+        Raises:
+            ValueError: the text is not a value.
+        """
         return self.backend.parse_value(text)
 
 
 def guess_choices(doc: str, value, default) -> Optional[list]:
     """The quoted words of a key's help when they include its value (and default): the help of
-    `method = "mean"  # "mean" (as PyMovie) or "median"` offers mean / median."""
+    `method = "mean"  # "mean" (as PyMovie) or "median"` offers mean / median.
+
+    Args:
+        doc (str): the key's help text.
+        value (Any): the key's value.
+        default (Any): the template's value (`MISSING` if none).
+
+    Returns:
+        list[str] | None: the words in their order; None with fewer than two, or when the value (the
+            default, if the value is no string) is not among them.
+    """
     if not doc:
         return None
     words = []

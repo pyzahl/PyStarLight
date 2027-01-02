@@ -36,8 +36,16 @@ ANNOTATED_W = 1800
 
 
 def luminance(img):
-    """The photo as one 2-D float32 image at full size, black level off: a Bayer mosaic
-    debayered and summed, RGB planes summed (the solve and the target check run on it)."""
+    """The photo as one 2-D image at full size, black level off.
+
+    A Bayer mosaic debayered and summed, RGB planes summed (the solve and the target check run on it).
+
+    Args:
+        img (dslr.Image): the photo.
+
+    Returns:
+        numpy.ndarray: (h, w), float32.
+    """
     if img.kind == "rgb":
         return img.data.astype(np.float32).sum(axis=0)
     m = img.data
@@ -49,7 +57,15 @@ def luminance(img):
 
 
 def read_photo(path):
-    """(Image, header dict) of a photo FITS written by dslr.save (BAYERPAT, BLKLEVEL, ...)."""
+    """A photo FITS written by dslr.save (BAYERPAT, BLKLEVEL, ...) or photo_stack.
+
+    Args:
+        path (str): the FITS.
+
+    Returns:
+        tuple[dslr.Image, dict, list[tuple]]: (the photo, its header as key -> value, the header's cards
+        (key, value, comment)).
+    """
     from astropy.io import fits
     with fits.open(path) as hdul:
         data, hdr = np.asarray(hdul[0].data), hdul[0].header
@@ -72,8 +88,28 @@ def solve_photo(path, n_stars=5, n_marks=5, target="", verify="", use_simbad=Tru
                 radius_deg=3.0, scale_arcsec=None, log=print, cancel=None, img=None,
                 timeout=SOLVE_TIMEOUT_S):
     """Solve a photo FITS, name its stars, find the target; write all of it (module doc).
-    img: the decoded photo when at hand (else read from the FITS). Returns the solution dict
-    with 'marks', 'notes', 'annotated'."""
+
+    Network look-ups, up to minutes: call from a worker thread.
+
+    Args:
+        path (str): the photo FITS; its header is rewritten with the solution.
+        n_stars (int): brightest stars to identify.
+        n_marks (int): stars to mark, with catalogue names.
+        target (str | dict): the target to mark: a name to look up, or {'name', 'ra', 'dec'} ('' none).
+        verify (str | dict): a second star to check the target against ('' none).
+        use_simbad (bool): SIMBAD look-ups for names.
+        center (tuple[float, float] | None): (ra, dec) deg where the field is expected.
+        radius_deg (float): search radius around it, deg.
+        scale_arcsec (float | None): plate scale hint, arcsec/px (None: FOCALLEN / XPIXSZ of the header).
+        log (Callable[[str], None]): progress messages.
+        cancel (threading.Event | None): set to give up.
+        img (dslr.Image | None): the decoded photo when at hand (None: read from the FITS).
+        timeout (float): limit of the whole-sky solve, s.
+
+    Returns:
+        dict: the solution (wcs.solve_stack.solve_stack) with 'stack' (path), 'marks', 'notes' and
+        'annotated' (path of the PNG).
+    """
     from pystarlight.wcs.solve_stack import solve_stack
 
     from . import localconfig
@@ -99,7 +135,14 @@ def solve_photo(path, n_stars=5, n_marks=5, target="", verify="", use_simbad=Tru
 
 
 def solution_cards(sol):
-    """The FITS cards a solution adds: WCS, centre, scale, orientation, named stars, target."""
+    """The FITS cards a solution adds: WCS, centre, scale, orientation, named stars, target.
+
+    Args:
+        sol (dict): the solution, with its 'marks' if any.
+
+    Returns:
+        list[tuple]: (key, value[, comment]).
+    """
     from .photo import hms_dms, wcs_cards
     c = sol["center"]
     ra_s, dec_s = hms_dms(c["ra"], c["dec"])
@@ -123,7 +166,14 @@ def solution_cards(sol):
 
 
 def write_solution(path, img, cards, sol):
-    """The FITS again, the same data, its header with the solution (old solution cards out)."""
+    """Write the FITS again: the same data, its header with the solution (old solution cards out).
+
+    Args:
+        path (str): the FITS, overwritten.
+        img (dslr.Image): the photo.
+        cards (list[tuple]): its cards from read_photo().
+        sol (dict): the solution.
+    """
     from .photo import WCS_PREFIXES
     keep = [c for c in cards if c[0] not in STRUCTURAL and not c[0].startswith(WCS_PREFIXES)
             and c[0] not in SOLVED_KEYS and not (c[0].startswith("STAR") and c[0][4:].isdigit())]
@@ -133,8 +183,19 @@ def write_solution(path, img, cards, sol):
 
 
 def annotate(img, sol, out_path, width=ANNOTATED_W):
-    """The photo in colour (dslr.preview_rgb) with the camera window's markers (four ticks around
-    each star, the label on a dark box up and to the right), N / E and the centre; a PNG."""
+    """Write the photo in colour (dslr.preview_rgb) with the camera window's markers as a PNG.
+
+    Four ticks around each star, the label on a dark box up and to the right, N / E and the centre.
+
+    Args:
+        img (dslr.Image): the photo.
+        sol (dict): the solution with its 'marks'.
+        out_path (str): the PNG.
+        width (int): at most this wide, px.
+
+    Returns:
+        str: out_path.
+    """
     rgb = np.ascontiguousarray(ds.preview_rgb(img, width))
     H, W = img.data.shape[-2:]
     s = rgb.shape[1] / W
@@ -161,7 +222,16 @@ def annotate(img, sol, out_path, width=ANNOTATED_W):
 
 
 def label_box(rgb, text, x, y, color, scale=0.55):
-    """Text with its bottom-left at (x, y) on a dark, half transparent box."""
+    """Draw text with its bottom-left at (x, y) on a dark, half transparent box, kept inside the image.
+
+    Args:
+        rgb (numpy.ndarray): RGB image (h, w, 3), uint8, drawn on.
+        text (str): the text.
+        x (int): column, px.
+        y (int): row, px.
+        color (tuple[int, int, int]): RGB.
+        scale (float): OpenCV font scale.
+    """
     (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
     x = int(min(max(x, 0), rgb.shape[1] - tw - 6))
     y = int(min(max(y, th + 6), rgb.shape[0] - base - 2))
@@ -171,8 +241,15 @@ def label_box(rgb, text, x, y, color, scale=0.55):
 
 
 def compass(sol):
-    """[('N', ux, uy), ('E', ux, uy)] on the image (y down) from the WCS at the centre (as the
-    camera window's compass_of)."""
+    """North and east on the image from the WCS at the centre (as the camera window's compass_of).
+
+    Args:
+        sol (dict): the solution ('wcs' file, 'center').
+
+    Returns:
+        list[tuple[str, float, float]] | None: [('N', ux, uy), ('E', ux, uy)], unit vectors with y down;
+        None when the WCS does not read.
+    """
     try:
         from astropy.io import fits
         from astropy.wcs import WCS
@@ -200,9 +277,24 @@ def _json(v):
 
 def fits_of_camera_file(path, out_dir, camera="", pixel_um=None, focal_mm=None, utc=None,
                         exposure_s=0.0, target=""):
-    """A camera's file (ARW, CR2, NEF, DNG, JPG: e.g. from an archive) as the DSLR window's photo:
-    the file copied and its FITS (dslr.save) in out_dir, named <file stem>_<UTC>Z_photo. Its
-    time: utc, else the file's modification time (the camera's clock is not to be trusted)."""
+    """A camera's file (e.g. from an archive) as the DSLR window's photo.
+
+    The file copied and its FITS (dslr.save) in out_dir, named <file stem>_<UTC>Z_photo.
+
+    Args:
+        path (str): the file (ARW, CR2, NEF, DNG, JPG).
+        out_dir (str): folder, made when missing.
+        camera (str): camera name for the FITS ('': 'DSLR').
+        pixel_um (float | None): pixel pitch, um.
+        focal_mm (float | None): focal length, mm.
+        utc (str | None): exposure start, ISO text, UTC without a zone (None: the file's modification
+            time; the camera's clock is not to be trusted).
+        exposure_s (float): exposure, s.
+        target (str): target name for the FITS.
+
+    Returns:
+        str: path of the FITS.
+    """
     from datetime import datetime, timezone
 
     from . import photo
@@ -221,6 +313,11 @@ def fits_of_camera_file(path, out_dir, camera="", pixel_um=None, focal_mm=None, 
 
 
 def main(argv=None):
+    """python -m pystarlight.capture.photo_solve PHOTO.fits [...] [--target NAME] [--stars 5]
+
+    Args:
+        argv (list[str] | None): the arguments (None: the command line's).
+    """
     ap = argparse.ArgumentParser(description="Plate-solve DSLR photos (their FITS): WCS, named stars and "
                                  "the target into the FITS, an annotated PNG beside it.")
     ap.add_argument("photos", nargs="+", help="photo FITS (as the DSLR window writes them), or the camera's "

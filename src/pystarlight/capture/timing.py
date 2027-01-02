@@ -44,7 +44,17 @@ VEYE_DELAY_SCALE = 0.9967
 def parse_rate(text):
     """'30', '30 fps', '1.5 Hz', '250 ms', '2 s' -> pulses per second (Fraction). The GPS takes
     a frequency only in whole Hz, anything else as a period in whole us, so such a rate becomes
-    10^6 / period_us (1.5 fps: 666667 us)."""
+    10^6 / period_us (1.5 fps: 666667 us).
+
+    Args:
+        text (str): the rate or pulse period; a number alone is a rate in fps.
+
+    Returns:
+        Fraction: pulses per second.
+
+    Raises:
+        ValueError: not a rate, or the period is not within 2 ms .. 60 s.
+    """
     t = str(text).strip().lower().replace(",", ".")
     m = re.fullmatch(r"(\d*\.?\d+)\s*(fps|hz|ms|s)?", t)
     if not m or Fraction(m.group(1)) == 0:
@@ -59,7 +69,14 @@ def parse_rate(text):
 
 
 def rate_str(rate):
-    """30 -> '30 fps'; 10^6/666667 -> '1.5 fps (666.667 ms)'."""
+    """30 -> '30 fps'; 10^6/666667 -> '1.5 fps (666.667 ms)'.
+
+    Args:
+        rate (Fraction | int | float): pulses per second.
+
+    Returns:
+        str: the rate, with the period in ms unless it is whole fps.
+    """
     rate = Fraction(rate)
     if rate.denominator == 1:
         return f"{rate} fps"
@@ -89,22 +106,54 @@ class SensorTiming:
     lag_extra_ns: int           # frame start after the trigger, beyond the model
 
     def line(self, bits):
-        """Rolling-shutter line time at this depth (0: global shutter)."""
+        """Rolling-shutter line time at this depth (0: global shutter).
+
+        Args:
+            bits (int): bit depth, 12, 10 or 8 (others: as 12).
+
+        Returns:
+            int: time from one row's exposure start to the next row's, ns.
+        """
         if self.global_shutter:
             return 0
         return self.line_ns.get(bits, self.line_ns[12])
 
     def calibrated(self, bits):
+        """Whether the timing was measured at this depth (else it is an estimate).
+
+        Args:
+            bits (int): bit depth.
+
+        Returns:
+            bool: True when it was measured.
+        """
         return bits in self.calibrated_bits
 
     def frame_lag_ns(self, period_ns, exp_ns, delay_ns):
-        """CSI-2 frame start after the trigger pulse (delay_ns: real trigger delay)."""
+        """CSI-2 frame start after the trigger pulse (delay_ns: real trigger delay).
+
+        Args:
+            period_ns (float): the camera's frame period, ns.
+            exp_ns (float): exposure time, ns.
+            delay_ns (float): real trigger delay, ns (trigger_delay_ns()).
+
+        Returns:
+            float: lag in ns.
+        """
         if self.holds_to_period:
             return period_ns + self.lag_extra_ns + delay_ns
         return delay_ns + self.trigger_offset_ns + exp_ns + self.lag_extra_ns
 
     def busy_ns(self, period_ns, delay_ns):
-        """After a trigger the camera ignores triggers for this long."""
+        """After a trigger the camera ignores triggers for this long.
+
+        Args:
+            period_ns (float): the camera's frame period, ns.
+            delay_ns (float): real trigger delay, ns.
+
+        Returns:
+            float: busy time in ns.
+        """
         return delay_ns + self.busy_periods * period_ns + self.busy_extra_ns
 
 
@@ -123,7 +172,14 @@ SONY_GLOBAL_SENSORS = ("IMX265", "IMX264", "IMX296", "IMX287", "IMX273", "IMX250
 
 
 def sensor_timing(model):
-    """Timing profile of a VEYE camera from its model name (e.g. 'MV-MIPI-IMX265M')."""
+    """Timing profile of a VEYE camera from its model name (e.g. 'MV-MIPI-IMX265M').
+
+    Args:
+        model (str): the model name.
+
+    Returns:
+        SensorTiming: IMX178, SONY_GLOBAL, or for other sensors the IMX178 model marked as not measured.
+    """
     m = model.upper()
     if "IMX178" in m:
         return IMX178
@@ -135,12 +191,30 @@ def sensor_timing(model):
 
 
 def veye_line_ns(bits, sensor=IMX178):
-    """Rolling-shutter line time at this bit depth (0: global shutter)."""
+    """Rolling-shutter line time at this bit depth (0: global shutter).
+
+    Args:
+        bits (int): bit depth, 12, 10 or 8.
+        sensor (SensorTiming): the camera's timing profile.
+
+    Returns:
+        int: line time in ns.
+    """
     return sensor.line(bits)
 
 
 def parse_utc(text):
-    """'HH:MM[:SS[.f]]' -> next such UTC time; 'YYYY-MM-DDTHH:MM:SS[.f]' -> that UTC time."""
+    """'HH:MM[:SS[.f]]' -> next such UTC time; 'YYYY-MM-DDTHH:MM:SS[.f]' -> that UTC time.
+
+    Args:
+        text (str): the time; a 'Z' at the end of a date and time is accepted.
+
+    Returns:
+        datetime: the time, timezone UTC.
+
+    Raises:
+        ValueError: not a time.
+    """
     now = datetime.now(timezone.utc)
     if "T" in text or "-" in text:
         t = datetime.fromisoformat(text.rstrip("Z")).replace(tzinfo=timezone.utc)
@@ -155,12 +229,30 @@ def parse_utc(text):
 
 
 def utc_str(ns, digits=3):
+    """Time of day of a UTC time.
+
+    Args:
+        ns (int): UTC in ns since 1970.
+        digits (int): decimals of the seconds, 0 .. 6 (cut off, not rounded).
+
+    Returns:
+        str: 'HH:MM:SS.fff'.
+    """
     t = datetime.fromtimestamp(ns / 1e9, timezone.utc)
     return t.strftime("%H:%M:%S.%f")[:9 + digits] if digits else t.strftime("%H:%M:%S")
 
 
 def trigger_delay_ns(delay_us, is_veye, sensor=IMX178):
-    """The real delay from trigger pulse to exposure; the setting is in camera µs."""
+    """The real delay from trigger pulse to exposure; the setting is in camera µs.
+
+    Args:
+        delay_us (float | None): the trigger delay as set, camera us; None: 0.
+        is_veye (bool): a VEYE camera, whose delay clock is off by the sensor's delay_scale.
+        sensor (SensorTiming): its timing profile.
+
+    Returns:
+        float: delay in ns.
+    """
     d = (delay_us or 0) * 1000
     return d * sensor.delay_scale if is_veye else d
 
@@ -168,7 +260,19 @@ def trigger_delay_ns(delay_us, is_veye, sensor=IMX178):
 def onset_delay_us(row, rate, period_ns, exp_ns, line_ns, sensor=IMX178):
     """VEYE trigger delay (camera µs) that centres image row `row`'s exposure on the next
     timepulse, i.e. on the GPS LED switching on. IMX178: row y starts exposing at pulse +
-    delay + (frame period - exposure) + VEYE_TRIGGER_OFFSET_NS + y * line."""
+    delay + (frame period - exposure) + VEYE_TRIGGER_OFFSET_NS + y * line.
+
+    Args:
+        row (int): image row, 0 at the top of the region.
+        rate (Fraction | float): timepulse rate, pulses per second.
+        period_ns (float): the camera's frame period, ns.
+        exp_ns (float): exposure time, ns.
+        line_ns (float): line time, ns (0: global shutter).
+        sensor (SensorTiming): the camera's timing profile.
+
+    Returns:
+        float: the delay to set, camera us, from 0 to one pulse period.
+    """
     lead = sensor.trigger_offset_ns + row * line_ns + exp_ns / 2
     if sensor.holds_to_period:
         lead += period_ns - exp_ns
@@ -177,7 +281,17 @@ def onset_delay_us(row, rate, period_ns, exp_ns, line_ns, sensor=IMX178):
 
 def pulses_per_frame(rate, period_ns, delay_ns, sensor=IMX178):
     """VEYE: a trigger that comes while the camera is busy (IMX178: its delay + about two frame
-    periods + 3 ms after the last trigger) is lost, so the camera takes every n-th pulse."""
+    periods + 3 ms after the last trigger) is lost, so the camera takes every n-th pulse.
+
+    Args:
+        rate (Fraction | float): timepulse rate, pulses per second.
+        period_ns (float): the camera's frame period, ns.
+        delay_ns (float): real trigger delay, ns.
+        sensor (SensorTiming): the camera's timing profile.
+
+    Returns:
+        int: n, pulses per frame (1: every pulse gives a frame).
+    """
     return int(sensor.busy_ns(period_ns, delay_ns) * rate / 1e9) + 1
 
 
@@ -192,7 +306,18 @@ def max_exposure_us(rate, delay_ns=0, sensor=None, readout_ns=0):
     VEYE (sensor: its timing profile): after a trigger the camera is busy for the delay plus
     busy_periods frame periods (+ busy_extra), and its frame period must hold the exposure, so
     exposure <= (pulse period - delay - extra - margin) / busy_periods - overhead. Other cameras
-    (sensor None): the exposure must end before the next pulse."""
+    (sensor None): the exposure must end before the next pulse.
+
+    Args:
+        rate (Fraction | float): trigger rate, pulses per second.
+        delay_ns (float): real trigger delay, ns.
+        sensor (SensorTiming | None): a VEYE camera's timing profile; None: another camera.
+        readout_ns (float | None): shortest frame period of the region, ns (VEYE only; 0 or None: no
+            limit).
+
+    Returns:
+        float | None: exposure time in us.
+    """
     period = 1e9 / float(rate)
     margin = max(1e6, EXPOSURE_MARGIN * period)
     if sensor is None:
@@ -210,7 +335,21 @@ def exposure_start(frame_ns, pulse_ns, exposure_us, delay_us, is_veye, period_ns
     """Row-0 exposure start (UTC ns): from the trigger pulse when GPS-triggered (exact, no Pi
     clock), else from the frame-start time (Pi clock). period_ns: the VEYE frame period;
     sensor: its timing profile. Cameras other than VEYE: not measured; assumes frame start -
-    exposure, or the pulse (+ delay)."""
+    exposure, or the pulse (+ delay).
+
+    Args:
+        frame_ns (int): the frame's time stamp, UTC in ns (Pi clock).
+        pulse_ns (int | None): its trigger pulse, UTC in ns; None: not GPS-triggered.
+        exposure_us (float): exposure time, us.
+        delay_us (float | None): trigger delay as set, camera us.
+        is_veye (bool): a VEYE camera.
+        period_ns (float | None): VEYE frame period, ns; needed with a pulse when the sensor holds its
+            exposure to the period.
+        sensor (SensorTiming): the VEYE camera's timing profile.
+
+    Returns:
+        int: exposure start, UTC in ns since 1970.
+    """
     exp_ns = exposure_us * 1000
     if pulse_ns is None:
         return int(frame_ns - exp_ns - (sensor.free_lead_ns if is_veye else 0))
@@ -228,13 +367,24 @@ TIMING_DEBUG = bool(os.environ.get("PYSTARLIGHT_TIMING_DEBUG"))
 
 
 def pi_minus_mono_ns():
-    """Pi clock (CLOCK_REALTIME, NTP) minus CLOCK_MONOTONIC, now."""
+    """Pi clock (CLOCK_REALTIME, NTP) minus CLOCK_MONOTONIC, now.
+
+    Returns:
+        int: difference in ns.
+    """
     return time.clock_gettime_ns(time.CLOCK_REALTIME) - time.monotonic_ns()
 
 
 def utc_now_ns(clock=None):
     """UTC now (ns): the GPS clock while it is anchored and fresh (GpsClock.stale), else the
-    Pi clock (NTP, the RTC, or whatever it was set to; in the field possibly far off)."""
+    Pi clock (NTP, the RTC, or whatever it was set to; in the field possibly far off).
+
+    Args:
+        clock (GpsClock | None): the GPS clock; None: no GPS.
+
+    Returns:
+        int: UTC in ns since 1970.
+    """
     if clock is not None and not clock.stale():
         t = clock.utc(time.monotonic_ns())
         if t is not None:
@@ -244,7 +394,14 @@ def utc_now_ns(clock=None):
 
 def pi_clock_error_ns(clock):
     """Pi clock (CLOCK_REALTIME) minus GPS UTC, now (ns); None unless the GPS clock is anchored
-    and fresh."""
+    and fresh.
+
+    Args:
+        clock (GpsClock | None): the GPS clock; None: no GPS.
+
+    Returns:
+        int | None: error in ns, positive when the Pi clock is ahead.
+    """
     if clock is None or clock.stale():
         return None
     m0 = time.monotonic_ns()
@@ -283,10 +440,12 @@ class GpsClock:
     HOLDOVER_NS = 600_000_000_000   # older than this without samples: anchor again
 
     def __init__(self):
+        """Make a clock that is not anchored yet."""
         self.lock = threading.Lock()
         self.reset()
 
     def reset(self):
+        """Forget everything: the clock has to be anchored again."""
         with self.lock:
             self.labels = collections.deque(maxlen=10)  # (burst start mono ns, UTC second ns)
             self.pulses = collections.deque(maxlen=10)  # 1 Hz trigger pulses (mono ns)
@@ -306,18 +465,33 @@ class GpsClock:
 
     @property
     def anchored(self):
+        """Whether the clock knows UTC (it may be stale())."""
         return self.base is not None
 
     def stale(self, now_ns=None):
         """True if the clock needs anchoring again: never anchored, inconsistent, or no
-        samples for HOLDOVER_NS."""
+        samples for HOLDOVER_NS.
+
+        Args:
+            now_ns (int | None): the time to judge at, CLOCK_MONOTONIC in ns; None: now.
+
+        Returns:
+            bool: True when it needs anchoring.
+        """
         if not self.anchored or self.suspect:
             return True
         now_ns = time.monotonic_ns() if now_ns is None else now_ns
         return now_ns - self.samples[-1][0] > self.HOLDOVER_NS
 
     def utc(self, mono_ns):
-        """UTC (ns) of a CLOCK_MONOTONIC time; None until anchored."""
+        """UTC (ns) of a CLOCK_MONOTONIC time; None until anchored.
+
+        Args:
+            mono_ns (int): CLOCK_MONOTONIC time in ns.
+
+        Returns:
+            int | None: UTC in ns since 1970.
+        """
         with self.lock:
             if self.base is None:
                 return None
@@ -325,7 +499,12 @@ class GpsClock:
 
     def label(self, burst_ns, utc_ns):
         """GPS thread: a burst of messages started at burst_ns (mono) and names the UTC epoch
-        utc_ns (rounded here to the second)."""
+        utc_ns (rounded here to the second).
+
+        Args:
+            burst_ns (int): start of the burst, CLOCK_MONOTONIC in ns.
+            utc_ns (int): the epoch it names, UTC in ns since 1970.
+        """
         second = round(utc_ns / 1e9) * 1_000_000_000
         with self.lock:
             if self.base is None:
@@ -347,7 +526,12 @@ class GpsClock:
     def timepulse(self, utc_ns, rx_ns):
         """GPS thread: UBX TIM-TP named the UTC of the next pulse (received at rx_ns, mono).
         Kept once anchored and if within 2 s of the clock (TIM-TP in GPS time would be 18 s
-        off)."""
+        off).
+
+        Args:
+            utc_ns (int): the next pulse, UTC in ns since 1970.
+            rx_ns (int): when the message came, CLOCK_MONOTONIC in ns.
+        """
         with self.lock:
             if self.base is None:
                 return
@@ -356,7 +540,11 @@ class GpsClock:
                 self.tp = (utc_ns, rx_ns)
 
     def pulse(self, mono_ns):
-        """Grabber: a trigger pulse (frame start minus lag, mono) of the 1 Hz anchoring train."""
+        """Grabber: a trigger pulse (frame start minus lag, mono) of the 1 Hz anchoring train.
+
+        Args:
+            mono_ns (float): time of the pulse, CLOCK_MONOTONIC in ns.
+        """
         with self.lock:
             if self.base is None:
                 self.pulses.append(mono_ns)
@@ -394,7 +582,12 @@ class GpsClock:
         self.message = ""
 
     def observe(self, mono_ns, utc_ns):
-        """A frame whose trigger pulse is known: its start was at utc_ns (pulse + lag)."""
+        """A frame whose trigger pulse is known: its start was at utc_ns (pulse + lag).
+
+        Args:
+            mono_ns (int): frame start, CLOCK_MONOTONIC in ns.
+            utc_ns (float): the same moment from its pulse, UTC in ns since 1970.
+        """
         with self.lock:
             if self.base is None:
                 return
@@ -430,7 +623,12 @@ class GpsClock:
         self.c0 = ym - self.drift * xm
 
     def status(self):
-        """One line for the GUI."""
+        """One line for the GUI.
+
+        Returns:
+            str: how far the anchoring is, or since when the clock runs, the Pi clock's drift in ppm and
+                any warning.
+        """
         if self.base is None:
             return "anchoring: " + self.message
         lag = f", burst +{self.burst_lag_ns / 1e6:.0f} ms" if self.burst_lag_ns is not None else ""
@@ -462,6 +660,13 @@ class PulseStamper:
     """
 
     def __init__(self, rate, lag_ns, clock=None):
+        """Start with a pulse train at one rate.
+
+        Args:
+            rate (Fraction | int | str): pulses per second.
+            lag_ns (float): expected frame start after the pulse, ns (SensorTiming.frame_lag_ns()).
+            clock (GpsClock | None): the GPS clock; None: the Pi clock (NTP) is used.
+        """
         self.rates = [Fraction(rate)]       # pulses per second, exact (e.g. '0.5'); old, new
         self.lag_ns = float(lag_ns)
         self.clock = clock
@@ -477,18 +682,22 @@ class PulseStamper:
 
     @property
     def rate(self):
+        """The newest pulse rate, pulses per second (Fraction)."""
         return self.rates[-1]
 
     @property
     def period_ns(self):
+        """Pulse period at the newest rate, ns."""
         return 1e9 / float(self.rate)
 
     @property
     def settled(self):
+        """Whether no rate change is under way."""
         return not self.pending
 
     @property
     def anchored(self):
+        """Whether UTC is known: the GPS clock is anchored, or there is none and the Pi clock is used."""
         return self.clock is None or self.clock.anchored
 
     @property
@@ -498,16 +707,25 @@ class PulseStamper:
                 and all(self._origin(r) is not None for r in self.rates))
 
     def change_rate(self, rate):
-        """Before the GPS is told to switch."""
+        """Before the GPS is told to switch.
+
+        Args:
+            rate (Fraction | int | str): the new rate, pulses per second.
+        """
         self.rates = [self.rates[0]] + ([Fraction(rate)] if Fraction(rate) != self.rates[0] else [])
         self.cut_ns, self.pending = None, True
 
     def rate_confirmed(self, mono_ns=None):
-        """The GPS ACKed the change (at mono_ns): pulses after that are at the new rate."""
+        """The GPS ACKed the change (at mono_ns): pulses after that are at the new rate.
+
+        Args:
+            mono_ns (int | None): CLOCK_MONOTONIC in ns; None: now.
+        """
         self.cut_ns = time.monotonic_ns() if mono_ns is None else mono_ns
         self.since_ns = self.cut_ns
 
     def cancel_change(self):
+        """The GPS did not take the new rate: stay at the old one."""
         self.rates, self.cut_ns, self.pending = self.rates[:1], None, False
 
     def _origin(self, rate):
@@ -545,7 +763,15 @@ class PulseStamper:
         """frame_ns: frame start, Pi clock (as the camera backends give it); mono_ns: the same
         moment on CLOCK_MONOTONIC when the backend has it (the driver's stamp): taken as it is,
         so a step of the Pi clock cannot misplace the frame. Returns the UTC (ns) of its pulse,
-        or None (GPS clock not anchored yet, or grid not known yet)."""
+        or None (GPS clock not anchored yet, or grid not known yet).
+
+        Args:
+            frame_ns (int): see above, UTC in ns.
+            mono_ns (int | None): see above, in ns.
+
+        Returns:
+            int | None: the pulse, UTC in ns since 1970.
+        """
         mono = mono_ns if mono_ns is not None else frame_ns - pi_minus_mono_ns()
         if self.pending and self.cut_ns is not None and mono - self.lag_ns > self.cut_ns:
             self.rates, self.cut_ns, self.pending = self.rates[-1:], None, False

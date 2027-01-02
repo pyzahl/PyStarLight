@@ -103,6 +103,15 @@ class _I2cRdwr(ctypes.Structure):
 
 class Registers:
     def __init__(self, bus, addr):
+        """Open the camera's I2C bus.
+
+        Args:
+            bus (int): bus number (/dev/i2c-<bus>).
+            addr (int): the camera's 7-bit I2C address.
+
+        Raises:
+            OSError: the bus can't be opened.
+        """
         self.fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
         self.addr = addr
         self.lock = threading.Lock()
@@ -117,10 +126,30 @@ class Registers:
         return bufs
 
     def read(self, reg):
+        """Read a register.
+
+        Args:
+            reg (int): 16-bit register address (REG_*).
+
+        Returns:
+            int: the 32-bit value, unsigned.
+
+        Raises:
+            OSError: the camera doesn't answer.
+        """
         bufs = self._transfer((0, struct.pack(">H", reg)), (I2C_M_RD, bytes(4)))
         return struct.unpack(">I", bufs[1].raw)[0]
 
     def write(self, reg, value):
+        """Write a register, then wait 1 ms.
+
+        Args:
+            reg (int): 16-bit register address (REG_*).
+            value (int): the value; its low 32 bits are written.
+
+        Raises:
+            OSError: the camera doesn't answer.
+        """
         self._transfer((0, struct.pack(">HI", reg, int(value) & 0xFFFFFFFF)))
         time.sleep(0.001)   # the vendor tools pace consecutive writes too
 
@@ -204,29 +233,67 @@ class Buffer:
     """A dequeued V4L2 buffer; hand it back with Stream.push_buffer()."""
 
     def __init__(self, stream, index, status, frame_id, timestamp_ns, mono_ns=None):
+        """Describe a dequeued buffer.
+
+        Args:
+            stream (Stream): the stream it belongs to.
+            index (int): the V4L2 buffer index.
+            status (str): SUCCESS for a complete frame, else 'error'.
+            frame_id (int): frame number, counting on across restarts of the stream.
+            timestamp_ns (int): the driver's time stamp, UTC in ns (Pi clock).
+            mono_ns (int | None): the time stamp on CLOCK_MONOTONIC, in ns.
+        """
         self.stream, self.index = stream, index
         self.status, self.frame_id = status, frame_id
         self.timestamp_ns = timestamp_ns
         self.mono_ns = mono_ns          # the driver's CLOCK_MONOTONIC stamp (None: not known)
 
     def get_system_timestamp(self):
-        """UTC (ns) of the frame start on the CSI-2 link, i.e. about the end of exposure."""
+        """UTC (ns) of the frame start on the CSI-2 link, i.e. about the end of exposure.
+
+        Returns:
+            int: UTC in ns since 1970 (Pi clock).
+        """
         return self.timestamp_ns
 
     def get_status(self):
+        """Whether the frame is complete.
+
+        Returns:
+            str: 'success' for a complete frame (compare with the camera's success).
+        """
         return self.status
 
     def get_frame_id(self):
+        """The frame's number in the stream; gaps are lost frames.
+
+        Returns:
+            int: frame number.
+        """
         return self.frame_id
 
     def get_image_width(self):
+        """Width of the image.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.width
 
     def get_image_height(self):
+        """Height of the image.
+
+        Returns:
+            int: pixels.
+        """
         return self.stream.height
 
     def get_data(self):
-        """Copy of the image with the row padding removed (h * row_bytes contiguous bytes)."""
+        """Copy of the image with the row padding removed (h * row_bytes contiguous bytes).
+
+        Returns:
+            np.ndarray: uint8 (height, row bytes), still packed as the pixel format says.
+        """
         s = self.stream
         rows = np.frombuffer(s.maps[self.index], np.uint8,
                              count=s.height * s.bytesperline).reshape(s.height, s.bytesperline)
@@ -235,7 +302,22 @@ class Buffer:
 
 class Stream:
     def __init__(self, device, width, height, pixel_format, bits, n_buffers, crop_x=0, crop_w=None):
-        """Captures width x height; buffers hand out columns crop_x .. crop_x + crop_w."""
+        """Captures width x height; buffers hand out columns crop_x .. crop_x + crop_w.
+
+        Args:
+            device (str): device path of the capture node, e.g. '/dev/video0'.
+            width (int): width of the captured lines, pixels.
+            height (int): height in rows.
+            pixel_format (str): V4L2 pixel format (fourcc name).
+            bits (int): bits per pixel in memory (for the crop).
+            n_buffers (int): buffers to ask the driver for.
+            crop_x (int): first column handed out (multiple of 8).
+            crop_w (int | None): number of columns handed out; None: the full width.
+
+        Raises:
+            RuntimeError: the driver gives another pixel format.
+            OSError: the device can't be opened or refuses a setting.
+        """
         self.fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
         self.lock = threading.Lock()
 
@@ -280,6 +362,11 @@ class Stream:
         self.queued.add(index)
 
     def start(self):
+        """Queue the idle buffers and start streaming (STREAMON).
+
+        Raises:
+            OSError: the driver can't start.
+        """
         with self.lock:
             for i in sorted(self.idle):
                 self._qbuf(i)
@@ -290,6 +377,7 @@ class Stream:
             self.starts += 1
 
     def stop(self):
+        """Stop streaming (STREAMOFF); no effect when stopped."""
         with self.lock:
             if not self.streaming:
                 return
@@ -300,6 +388,11 @@ class Stream:
             self.queued.clear()
 
     def push_buffer(self, buf):
+        """Give a buffer back to the driver (ignored once the stream is closed).
+
+        Args:
+            buf (Buffer): the buffer, from timeout_pop_buffer().
+        """
         with self.lock:
             if self.closed:                 # a buffer of a stream already replaced
                 return
@@ -309,6 +402,14 @@ class Stream:
                 self.idle.add(buf.index)
 
     def timeout_pop_buffer(self, timeout_us):
+        """The next frame, waiting for one if necessary.
+
+        Args:
+            timeout_us (int): longest wait in us.
+
+        Returns:
+            Buffer | None: the frame, also a damaged one (status 'error'); None when none came in time.
+        """
         if not self.streaming:
             time.sleep(timeout_us / 1e6)
             return None
@@ -347,9 +448,16 @@ class Stream:
         return Buffer(self, b.index, status, frame_id, utc_ns, mono_ns)
 
     def get_statistics(self):
+        """Frame counters since the stream was made.
+
+        Returns:
+            tuple[int, int, int]: (completed, failed, underruns); underruns count the times no buffer
+                was queued.
+        """
         return self.completed, self.failed, self.underruns
 
     def close(self):
+        """Stop and release the buffers and the device."""
         self.stop()
         with self.lock:
             self.closed = True
@@ -366,7 +474,12 @@ def _run(*cmd):
 
 
 def find_cameras():
-    """VEYE cameras bound to the veye_mvcam driver, in cameras.find_cameras' list format."""
+    """VEYE cameras bound to the veye_mvcam driver, in cameras.find_cameras' list format.
+
+    Returns:
+        list[dict]: id, vendor, model, serial, backend 'veye', media entity, I2C bus and address of
+            each.
+    """
     cams = []
     for name_file in sorted(glob.glob("/sys/class/video4linux/v4l-subdev*/name")):
         with open(name_file) as f:
@@ -403,7 +516,19 @@ LINE_WIDTH_64 = ("IMX265",)
 
 def line_width(model, sensor_w, override=None):
     """Width of the lines the camera sends (from column 0; the ROI is cropped in software).
-    override: PYSTARLIGHT_VEYE_WIDTH, a width in px (multiple of 8), or None / ''."""
+    override: PYSTARLIGHT_VEYE_WIDTH, a width in px (multiple of 8), or None / ''.
+
+    Args:
+        model (str): the camera's model name.
+        sensor_w (int): sensor width in pixels.
+        override (str | int | None): see above.
+
+    Returns:
+        int: line width in pixels, a multiple of 8, at most sensor_w.
+
+    Raises:
+        ValueError: override is not a number.
+    """
     if override:
         w = int(override)
     elif any(m in model.upper() for m in LINE_WIDTH_64):
@@ -418,6 +543,16 @@ class Camera:
     success = SUCCESS
 
     def __init__(self, info):
+        """Find the camera's media pipeline and read its registers.
+
+        Args:
+            info (dict): its entry from find_cameras().
+
+        Raises:
+            RuntimeError: no media device has the camera.
+            OSError: the camera doesn't answer on I2C.
+            subprocess.CalledProcessError: media-ctl failed.
+        """
         self.info = info
         self.entity = info["entity"]
         self.regs = Registers(info["bus"], info["addr"])
@@ -446,34 +581,88 @@ class Camera:
 
     # ---- identity ----
     def get_model_name(self):
+        """The model.
+
+        Returns:
+            str: e.g. 'MV-MIPI-IMX178M'.
+        """
         return self.info["model"]
 
     def get_vendor_name(self):
+        """The vendor.
+
+        Returns:
+            str: 'VEYE'.
+        """
         return self.info["vendor"]
 
     def is_uv_device(self):
+        """Whether this is an Aravis USB3 Vision device (with its USB settings).
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     # ---- format and region (applied to the media pipeline in create_stream) ----
     def get_pixel_format_as_string(self):
+        """The pixel format in use (for the next stream, when just set).
+
+        Returns:
+            str: format name.
+        """
         return self.pixel_format
 
     def dup_available_pixel_formats_as_strings(self):
+        """The pixel formats that the camera's driver offers and this backend knows.
+
+        Returns:
+            list[str]: names, e.g. 'GREY', 'Y10', 'Y12P'.
+
+        Raises:
+            subprocess.CalledProcessError: v4l2-ctl failed.
+        """
         codes = _run("v4l2-ctl", "-d", self.subdev, "--list-subdev-mbus-codes", "pad=0")
         return [n for n, (_, mbus, *_) in FORMATS.items() if f"MEDIA_BUS_FMT_{mbus}" in codes]
 
     def set_pixel_format_from_string(self, name):
+        """Choose the pixel format; applied at the next stream.
+
+        Args:
+            name (str): a name of FORMATS.
+
+        Raises:
+            ValueError: an unknown format.
+        """
         if name not in FORMATS:
             raise ValueError(f"unsupported pixel format {name}")
         self.pixel_format = name
 
     def get_sensor_size(self):
+        """Size of the sensor as used.
+
+        Returns:
+            tuple[int, int]: (line width, height) in pixels.
+        """
         return self.line_w, self.sensor_h       # the usable width (line_width)
 
     def is_binning_available(self):
+        """Whether the camera offers binning here.
+
+        Returns:
+            bool: always False.
+        """
         return False
 
     def set_region(self, x, y, w, h):
+        """Set the region for the next stream; clipped and moved to fit on the sensor.
+
+        Args:
+            x (int): left column in pixels, rounded down to a multiple of 8.
+            y (int): top row in pixels, rounded down to a multiple of 4.
+            w (int): width in pixels, rounded down to a multiple of 8.
+            h (int): height in pixels, rounded down to a multiple of 4.
+        """
         # the driver needs x and width on multiples of 8, y and height on multiples of 4
         # shift a region that runs off the sensor back onto it (rows are cropped in software)
         w, h = min(w, self.line_w) // 8 * 8, min(h, self.sensor_h) // 4 * 4
@@ -481,6 +670,11 @@ class Camera:
         self.region = (x, y, w, h)
 
     def get_region(self):
+        """The region in use.
+
+        Returns:
+            tuple[int, int, int, int]: (x, y, w, h) in pixels.
+        """
         return self.region
 
     def _configure_pipeline(self):
@@ -503,18 +697,49 @@ class Camera:
 
     # ---- exposure, gain, frame rate ----
     def is_exposure_auto_available(self):
+        """Whether the camera has an auto exposure.
+
+        Returns:
+            bool: always True.
+        """
         return True
 
     def set_exposure_time_auto(self, mode):
+        """Switch the auto exposure.
+
+        Args:
+            mode (int): 0: off (manual), 1: once, 2: continuous (as Aravis.Auto).
+
+        Raises:
+            OSError: the camera doesn't answer.
+        """
         self.regs.write(REG_EXP_MODE, int(mode))
 
     def is_gain_auto_available(self):
+        """Whether the camera has an auto gain.
+
+        Returns:
+            bool: always True.
+        """
         return True
 
     def set_gain_auto(self, mode):
+        """Switch the auto gain.
+
+        Args:
+            mode (int): 0: off (manual), 1: once, 2: continuous (as Aravis.Auto).
+
+        Raises:
+            OSError: the camera doesn't answer.
+        """
         self.regs.write(REG_GAIN_MODE, int(mode))
 
     def set_manual(self):
+        """Turn auto exposure and auto gain off.
+
+        Raises:
+            OSError: the camera doesn't answer.
+        """
         self.set_exposure_time_auto(0)
         self.set_gain_auto(0)
 
@@ -567,27 +792,55 @@ class Camera:
     def frame_period_ns(self):
         """Expected time between frames when free-running (from the frame-rate register; it
         is re-read after every new stream, since the camera clamps it to the format's and
-        region's maximum by itself)."""
+        region's maximum by itself).
+
+        Returns:
+            float: frame period in ns.
+        """
         if self.fps_reg is None:
             self.fps_reg = self.regs.read(REG_FPS)
         floor = self._readout_period_ns()
         return max(1e11 / self.fps_reg, floor or 0)
 
     def set_frame_rate(self, fps):
+        """Fix the frame rate (it no longer follows the exposure); stops the stream around the change.
+
+        Args:
+            fps (float): frames/s, clipped to what the format and region allow.
+        """
         self.fixed_fps = fps
         self._write_fps(fps)
 
     def set_frame_rate_enable(self, enable):
+        """Switch a fixed frame rate off; on is ignored (set_frame_rate() does that).
+
+        Args:
+            enable (bool): False: the frame rate follows the exposure again.
+        """
         if not enable:
             self.fixed_fps = None
             self.set_exposure_time(self.exposure_us or self.get_exposure_time())
 
     def set_boolean(self, feature, value):
+        """Set a boolean feature by its GenICam name; only the frame-rate limit is known.
+
+        Args:
+            feature (str): 'AcquisitionFrameRateEnable'.
+            value (bool): see set_frame_rate_enable().
+
+        Raises:
+            ValueError: another feature.
+        """
         if feature != "AcquisitionFrameRateEnable":
             raise ValueError(f"unknown feature {feature}")
         self.set_frame_rate_enable(value)
 
     def get_exposure_time_bounds(self):
+        """Range of the exposure time.
+
+        Returns:
+            tuple[float, float]: (shortest, longest) in us.
+        """
         lo, hi = self.regs.read(REG_MIN_EXP), self.regs.read(REG_MAX_EXP)
         lo = 10.0 if lo == UNSUPPORTED else lo / 10.0
         hi = self._probe_max_exposure() if hi == UNSUPPORTED else float(hi)
@@ -608,9 +861,19 @@ class Camera:
         return self.max_exposure_us
 
     def get_exposure_time(self):
+        """The exposure time the camera has now.
+
+        Returns:
+            float: us.
+        """
         return float(self.regs.read(REG_ME_TIME))
 
     def set_exposure_time(self, us):
+        """Set the exposure time; without a fixed frame rate, the frame rate follows it.
+
+        Args:
+            us (float): exposure in us, rounded to whole us (at least 1); the camera may clip it.
+        """
         us = max(1, int(round(us)))
         self.exposure_us = us
         if self.fixed_fps is not None:
@@ -639,6 +902,12 @@ class Camera:
 
         The frame-rate register still caps the exposure in trigger mode (and so limits
         the trigger rate to about 1/exposure), so it keeps following the exposure.
+
+        Args:
+            source (str): 'Line0' or 'Software'.
+
+        Raises:
+            KeyError: another source.
         """
         self.regs.write(REG_TRIGGER_SOURCE, {"Software": 0, "Line0": 1}[source])
         self.regs.write(REG_TRIGGER_MODE, 1)
@@ -661,7 +930,14 @@ class Camera:
     def reboot(self, timeout=10.0):
         """Restart the camera (its own reboot command, as the vendor's mv_mipi_i2c.sh -w reboot):
         clears a firmware hang the way a power cut does. It comes back with its saved settings;
-        the caller sets format, region, exposure, gain and trigger again. True once it answers."""
+        the caller sets format, region, exposure, gain and trigger again. True once it answers.
+
+        Args:
+            timeout (float): longest wait for an answer, seconds.
+
+        Returns:
+            bool: True when the camera answered in time.
+        """
         try:
             self.regs.write(REG_SYSTEM_REBOOT, 1)
         except OSError:
@@ -679,34 +955,87 @@ class Camera:
         return False
 
     def software_trigger(self):
+        """Trigger one frame (trigger source 'Software')."""
         self.regs.write(REG_TRIGGER_SOFTWARE, 1)
 
     def get_trigger_count(self):
-        """(triggers received, triggers lost) since set_trigger(); 16-bit counters."""
+        """(triggers received, triggers lost) since set_trigger(); 16-bit counters.
+
+        Returns:
+            tuple[int, int]: (received, lost).
+        """
         v = self.regs.read(REG_TRIGGER_COUNT)
         return v & 0xFFFF, v >> 16
 
     def set_string(self, feature, value):
+        """Set a text feature by its GenICam name; only the trigger edge is known.
+
+        Args:
+            feature (str): 'TriggerActivation'.
+            value (str): 'RisingEdge' or 'FallingEdge'.
+
+        Raises:
+            ValueError: another feature.
+            KeyError: another value.
+        """
         if feature != "TriggerActivation":
             raise ValueError(f"unknown feature {feature}")
         self.regs.write(REG_TRIGGER_EDGE, {"RisingEdge": 0, "FallingEdge": 1}[value])
 
     def set_float(self, feature, value):
+        """Set a float feature by its GenICam name; only the trigger delay is known.
+
+        Args:
+            feature (str): 'TriggerDelay'.
+            value (float): delay in us of the camera's clock, rounded to whole us (ignored while
+                acquiring).
+
+        Raises:
+            ValueError: another feature.
+        """
         if feature != "TriggerDelay":
             raise ValueError(f"unknown feature {feature}")
         self.regs.write(REG_TRIGGER_DELAY, round(value))
 
     def get_gain_bounds(self):
+        """Range of the gain.
+
+        Returns:
+            tuple[float, float]: (lowest, highest) in dB.
+        """
         return 0.0, GAIN_MAX_DB
 
     def get_gain(self):
+        """The manual gain the camera has now.
+
+        Returns:
+            float: dB.
+        """
         return self.regs.read(REG_MANUAL_GAIN) / 10.0
 
     def set_gain(self, db):
+        """Set the manual gain.
+
+        Args:
+            db (float): gain in dB, rounded to 0.1 dB.
+        """
         self.regs.write(REG_MANUAL_GAIN, round(db * 10))
 
     # ---- streaming ----
     def create_stream(self, n_buffers):
+        """Set up the media pipeline for the region and format, make a stream, then set the frame rate
+        and exposure again.
+
+        Args:
+            n_buffers (int): buffers to ask the driver for.
+
+        Returns:
+            Stream: the stream, not yet started.
+
+        Raises:
+            RuntimeError: the driver gives another pixel format.
+            subprocess.CalledProcessError: media-ctl or v4l2-ctl failed.
+        """
         self._configure_pipeline()
         _, _, bits, fourcc, _ = FORMATS[self.pixel_format]
         x, y, w, h = self.region
@@ -720,13 +1049,25 @@ class Camera:
         return self.stream
 
     def close_stream(self, stream):
+        """Stop and release a stream before a new one is made.
+
+        Args:
+            stream (Stream): the stream, from create_stream().
+        """
         stream.close()
 
     def get_payload(self):
+        """Size of one frame of the current stream.
+
+        Returns:
+            int: bytes.
+        """
         return self.stream.payload
 
     def start_acquisition(self):
+        """Start the current stream."""
         self.stream.start()
 
     def stop_acquisition(self):
+        """Stop the current stream; it can be started again."""
         self.stream.stop()

@@ -211,6 +211,11 @@ class Exposure:
     burst: float = 0.0                    # C/M/L: seconds of the burst; B: the bracket code
 
     def label(self):
+        """The exposure as text, as parse_exposure() reads it, e.g. '1/100 ISO800 f/4 C4'.
+
+        Returns:
+            str: the text ('(shutter as set)' without a shutter speed).
+        """
         parts = [shutter_text(self.shutter) if self.shutter else "(shutter as set)"]
         if self.iso:
             parts.append(f"ISO{self.iso}")
@@ -223,7 +228,11 @@ class Exposure:
         return " ".join(parts)
 
     def bracket(self):
-        """The shutter speeds of a bracket (B), around this one; [shutter] otherwise."""
+        """The shutter speeds of a bracket (B), around this one.
+
+        Returns:
+            list[float | None]: shutter times, s, shortest first; [shutter] when it is no bracket.
+        """
         if self.mode != "B" or not self.shutter:
             return [self.shutter]
         ev, n = BRACKETS.get(int(self.burst), (1.0, 3))
@@ -231,7 +240,14 @@ class Exposure:
         return [self.shutter * 2.0 ** (ev * k) for k in range(-half, half + 1)]
 
     def photos(self, overhead_s):
-        """(photos, seconds) this exposure takes (a burst: as many as fit)."""
+        """What this exposure takes (a burst: as many photos as fit).
+
+        Args:
+            overhead_s (float): time per photo beyond the shutter, s.
+
+        Returns:
+            tuple[int, float]: (photos, seconds).
+        """
         each = (self.shutter or 0.0) + overhead_s
         if self.mode in ("C", "M", "L") and self.burst > 0:
             return max(1, int(self.burst / max(each, 0.05))), max(self.burst, each)
@@ -259,14 +275,34 @@ class Program:
     notes: list = field(default_factory=list)   # what loading it found odd
 
     def resolve(self, ref):
-        """UTC ns of (reference, offset)."""
+        """The time of a reference with its offset.
+
+        Args:
+            ref (tuple[str, float]): (reference name, offset in s).
+
+        Returns:
+            int: UTC ns.
+
+        Raises:
+            ValueError: the program has no such reference time.
+        """
         name, offset = ref
         if name not in self.times:
             raise ValueError(f"no reference time {name!r} (have {', '.join(self.times) or 'none'})")
         return self.times[name] + int(round(offset * NS))
 
     def window(self, phase):
-        """(start_ns, end_ns or None) of a phase."""
+        """Start and end of a phase.
+
+        Args:
+            phase (Phase): the phase.
+
+        Returns:
+            tuple[int, int | None]: (start, end), UTC ns; the end None when it is open.
+
+        Raises:
+            ValueError: a reference time is missing.
+        """
         start = self.resolve(phase.start)
         if phase.end is not None:
             return start, self.resolve(phase.end)
@@ -275,7 +311,17 @@ class Program:
         return start, start if phase.shots == 1 else None
 
     def slots(self, phase):
-        """Block start times (UTC ns) of a phase; None for a back-to-back phase (-1)."""
+        """Block start times of a phase.
+
+        Args:
+            phase (Phase): the phase.
+
+        Returns:
+            list[int] | None: UTC ns; None for a back-to-back phase (shots -1).
+
+        Raises:
+            ValueError: a reference time is missing.
+        """
         start, end = self.window(phase)
         if phase.shots == -1:
             return None
@@ -289,21 +335,51 @@ class Program:
         return [start + int(round(i * step)) for i in range(phase.shots)]
 
     def at(self, now_ns):
-        """The program with NOW at now_ns (the moment Run is pressed)."""
+        """The program with NOW at now_ns (the moment Run is pressed).
+
+        Args:
+            now_ns (int): UTC ns.
+
+        Returns:
+            Program: a copy.
+        """
         return replace(self, times={**self.times, "NOW": int(now_ns)})
 
     def start_now(self, now_ns, ref=None, lead_s=15.0):
-        """(program, shift ns): moved so that `ref` (a reference time; None: the first phase's
-        start) comes lead_s after now_ns. Phases before it are then over and skipped."""
+        """The program moved so that a reference comes soon; phases before it are then over and skipped.
+
+        Args:
+            now_ns (int): UTC ns.
+            ref (str | None): the reference time (None: the first phase's start).
+            lead_s (float): it comes this long after now_ns, s.
+
+        Returns:
+            tuple[Program, int]: (the moved copy, the shift in ns).
+
+        Raises:
+            ValueError: the program has no such reference time.
+        """
         at = self.first_start() if ref is None else self.resolve((ref, 0.0))
         shift = int(now_ns + lead_s * NS) - at
         return self.shifted(shift), shift
 
     def shifted(self, delta_ns):
-        """The program with every reference time moved by delta_ns (a test run)."""
+        """The program with every reference time moved (a test run).
+
+        Args:
+            delta_ns (int): the shift, ns.
+
+        Returns:
+            Program: a copy.
+        """
         return replace(self, times={k: v + delta_ns for k, v in self.times.items()})
 
     def first_start(self):
+        """The earliest start of its phases.
+
+        Returns:
+            int | None: UTC ns; None without phases.
+        """
         return min((self.window(p)[0] for p in self.phases), default=None)
 
 
@@ -311,7 +387,17 @@ class Program:
 # Text
 # ---------------------------------------------------------------------------
 def shutter_seconds(text):
-    """'1/4000' -> 0.00025, '2' / '2s' / '2"' -> 2.0, '1/1' -> 1.0; ValueError otherwise."""
+    """Seconds of a shutter speed: '1/4000' -> 0.00025, '2' / '2s' / '2"' -> 2.0, '1/1' -> 1.0.
+
+    Args:
+        text (str): the shutter speed.
+
+    Returns:
+        float: the time, s.
+
+    Raises:
+        ValueError: not a shutter speed.
+    """
     t = str(text).strip().lower().rstrip("s\"″ ").replace(",", ".")
     if "/" in t:
         a, b = t.split("/", 1)
@@ -324,7 +410,15 @@ def shutter_seconds(text):
 
 
 def shutter_text(s, unit="s"):
-    """'1/4000', '1/3', '0.4s', '2s', '2.5s' (unit='' without the s)."""
+    """A shutter time as text: '1/4000', '1/3', '0.4s', '2s', '2.5s'.
+
+    Args:
+        s (float | None): the time, s.
+        unit (str): put after a time that is no fraction ('': without the s).
+
+    Returns:
+        str: the text; '-' for None.
+    """
     if s is None:
         return "-"
     if s < 1 and (s < 0.3 or abs(1 / s - round(1 / s)) < 1e-3):
@@ -333,7 +427,17 @@ def shutter_text(s, unit="s"):
 
 
 def parse_exposure(text):
-    """'1/100 ISO800 f/4 C4' -> Exposure (any order; ISO and f optional; mode S default)."""
+    """An exposure from text, e.g. '1/100 ISO800 f/4 C4' (any order; ISO and f optional; mode S default).
+
+    Args:
+        text (str): the text.
+
+    Returns:
+        Exposure: the exposure.
+
+    Raises:
+        ValueError: a part is neither a shutter speed nor one of the others.
+    """
     e = Exposure()
     for tok in str(text).replace(",", " ").split():
         t = tok.strip()
@@ -351,7 +455,18 @@ def parse_exposure(text):
 
 
 def parse_ref(text, names=None):
-    """'C2 - 6' / 'T0+300' / 'NOW' / 'C1' -> (name, offset s)."""
+    """A time relative to a reference: 'C2 - 6' / 'T0+300' / 'NOW' / 'C1'.
+
+    Args:
+        text (str): the text, the offset in s.
+        names (object): not used.
+
+    Returns:
+        tuple[str, float]: (reference name, offset in s).
+
+    Raises:
+        ValueError: not of this form.
+    """
     m = re.fullmatch(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:([+-])\s*([0-9.]+)\s*s?)?\s*", str(text))
     if not m:
         raise ValueError(f"not a time: {text!r} (a reference +/- seconds, e.g. 'C2 - 6')")
@@ -361,8 +476,19 @@ def parse_ref(text, names=None):
 
 
 def parse_time(text, day, local=False):
-    """UTC ns of 'HH:MM:SS[.fff]' on `day` (a date; local: the system's time zone), or of an ISO
-    date-time ('2026-11-22T03:14:05Z', '... +02:00')."""
+    """A time of day on a date, or an ISO date-time ('2026-11-22T03:14:05Z', '... +02:00').
+
+    Args:
+        text (str): 'HH:MM[:SS[.fff]]' or the ISO text.
+        day (datetime.date): the date of a time of day.
+        local (bool): times without a zone are in the system's time zone, not UTC.
+
+    Returns:
+        int: UTC ns.
+
+    Raises:
+        ValueError: neither of them.
+    """
     s = str(text).strip()
     if re.fullmatch(r"\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?", s):
         parts = s.split(":")
@@ -378,11 +504,28 @@ def parse_time(text, day, local=False):
 
 
 def utc_text(ns, ms=True):
+    """Time of day of a UTC time.
+
+    Args:
+        ns (int): UTC ns.
+        ms (bool): with milliseconds.
+
+    Returns:
+        str: 'HH:MM:SS.fff' or 'HH:MM:SS'.
+    """
     t = datetime.fromtimestamp(ns / NS, timezone.utc)
     return t.strftime("%H:%M:%S.%f")[:12] if ms else t.strftime("%H:%M:%S")
 
 
 def duration_text(seconds):
+    """A duration as text, '4:05.3' or '1:02:03.4' ('-' before it when negative).
+
+    Args:
+        seconds (float): the duration, s.
+
+    Returns:
+        str: [h:]m:ss.f.
+    """
     s = abs(seconds)
     h, rem = divmod(int(s), 3600)
     m, sec = divmod(rem, 60)
@@ -394,11 +537,29 @@ def duration_text(seconds):
 # Loading
 # ---------------------------------------------------------------------------
 def today():
+    """The UTC date of now.
+
+    Returns:
+        datetime.date: the date.
+    """
     return datetime.now(timezone.utc).date()
 
 
 def load(path, day=None, local=False):
-    """A program from a SoFiMagic XML or our TOML file (by its content)."""
+    """A program from a SoFiMagic XML or our TOML file (by its content).
+
+    Args:
+        path (str): the file.
+        day (datetime.date | None): date of times of day (None: the TOML's own, else today).
+        local (bool): its times are local time, not UTC.
+
+    Returns:
+        Program: the program, `source` the path.
+
+    Raises:
+        OSError: the file cannot be read.
+        ValueError: not a valid program.
+    """
     with open(path, encoding="utf-8") as f:
         text = f.read()
     prog = (load_sofimagic(text, day, local) if text.lstrip().startswith("<") else
@@ -408,8 +569,20 @@ def load(path, day=None, local=False):
 
 
 def load_sofimagic(text, day=None, local=False):
-    """A SoFiMagic program (SOFIPRG.XML of the Sony app / gMagicPy). Contacts on `day` (default
-    today), UTC unless local."""
+    """A SoFiMagic program (SOFIPRG.XML of the Sony app / gMagicPy).
+
+    Args:
+        text (str): the XML.
+        day (datetime.date | None): date of the contacts (None: today).
+        local (bool): the contacts are local time, not UTC.
+
+    Returns:
+        Program: the program, with C0 the middle of C2 and C3; what was odd in `notes`.
+
+    Raises:
+        ValueError: no contact times in it, or its STATUS is not VALID.
+        xml.etree.ElementTree.ParseError: not XML.
+    """
     day = day or today()
     text = re.sub(r'\sxmlns="[^"]*"', "", text, count=1)          # the app's namespace
     root = ET.fromstring(text)
@@ -455,6 +628,20 @@ def _item(lists, i, k):
 
 
 def load_toml(text, day=None, local=False):
+    """A program from our TOML (see EXAMPLE_TOML).
+
+    Args:
+        text (str): the TOML.
+        day (datetime.date | None): date of times of day (None: the program's `date`, else today).
+        local (bool): its times are local time, not UTC (its own `local` wins).
+
+    Returns:
+        Program: the program.
+
+    Raises:
+        ValueError: not TOML, or a time, an exposure or `files` in it is not valid.
+        KeyError: a phase without `start`.
+    """
     try:
         import tomllib
     except ImportError:                     # Python 3.10
@@ -482,8 +669,19 @@ UNTIL_STOPPED_S = 24 * 3600.0             # a sequence without a count: a day at
 
 
 def sequence(count, every_s, exposures, start_in_s=0.0, files="files", name="sequence"):
-    """A plain sequence from NOW (+ start_in_s): `count` blocks, one every `every_s` s (0: back
-    to back); count 0: until stopped (a day at most)."""
+    """A plain sequence from NOW.
+
+    Args:
+        count (int): number of blocks; 0: until stopped (a day at most).
+        every_s (float): time between block starts, s (0: back to back).
+        exposures (Iterable[Exposure]): the block.
+        start_in_s (float): the first block starts this long after NOW, s.
+        files (str): 'fits', 'files' or 'card'.
+        name (str): name of the program and its phase.
+
+    Returns:
+        Program: the program.
+    """
     start = ("NOW", float(start_in_s))
     if count > 0 and every_s:
         ph = Phase(name, start, None, int(count), float(every_s), list(exposures))
@@ -497,8 +695,16 @@ def sequence(count, every_s, exposures, start_in_s=0.0, files="files", name="seq
 
 
 def xml_shutter(s):
-    """A shutter speed as SoFiMagic writes it: always n/d ('1/4000', '2/1'; gMagicPy reads only
-    that form)."""
+    """A shutter speed as SoFiMagic writes it.
+
+    Always n/d ('1/4000', '2/1'; gMagicPy reads only that form).
+
+    Args:
+        s (float): shutter time, s.
+
+    Returns:
+        str: the text.
+    """
     if s >= 0.3 or abs(1 / s - round(1 / s)) > 1e-6:
         from fractions import Fraction
         fr = Fraction(s).limit_denominator(10000)
@@ -507,10 +713,21 @@ def xml_shutter(s):
 
 
 def to_sofimagic(prog, local=False):
-    """SoFiMagic XML of a program whose times are the contacts C1 .. C4 (C0 their middle): for
-    the Sony app or gMagicPy. Contacts as HH:MM:SS, UTC (local: the system's time zone, as the
-    camera's clock); offsets in whole seconds (gMagicPy reads integers). ValueError when the
-    program does not fit (other references, no shutter speed)."""
+    """SoFiMagic XML of a program, for the Sony app or gMagicPy.
+
+    Its times must be the contacts C1 .. C4 (C0 their middle). Contacts as HH:MM:SS; offsets in whole
+    seconds (gMagicPy reads integers).
+
+    Args:
+        prog (Program): the program.
+        local (bool): contacts in the system's time zone, as the camera's clock, not UTC.
+
+    Returns:
+        str: the XML.
+
+    Raises:
+        ValueError: the program does not fit (other references, `every`, no shutter speed or ISO).
+    """
     from xml.sax.saxutils import escape
     if not all(f"C{i}" in prog.times for i in (1, 2, 3, 4)):
         raise ValueError("SoFiMagic programs are made of the contacts C1 .. C4: this one is not")
@@ -555,7 +772,14 @@ def to_sofimagic(prog, local=False):
 
 
 def to_toml(prog):
-    """Our TOML text of a program (times as ISO UTC)."""
+    """Our TOML text of a program (times as ISO UTC).
+
+    Args:
+        prog (Program): the program.
+
+    Returns:
+        str: the TOML.
+    """
     def iso(ns):
         return datetime.fromtimestamp(ns / NS, timezone.utc).isoformat(timespec="milliseconds").replace(
             "+00:00", "Z")
@@ -590,8 +814,19 @@ class Row:
 
 
 def timeline(prog, now_ns=None, overhead_s=None):
-    """[Row] of the phases and the program's warnings: a block longer than the time between
-    blocks, phases out of order or overlapping, phases over, a reference missing."""
+    """The phases of a program in numbers, with warnings.
+
+    Warned of: a block longer than the time between blocks, phases out of order or overlapping, phases
+    over, a reference missing.
+
+    Args:
+        prog (Program): the program.
+        now_ns (int | None): UTC ns now, to tell which phases are over (None: not told).
+        overhead_s (float | None): time per photo beyond the shutter, s (None: OVERHEAD_S of its files).
+
+    Returns:
+        list[Row]: one per phase, in order.
+    """
     overhead = OVERHEAD_S[prog.files] if overhead_s is None else overhead_s
     rows, prev_end = [], None
     for p in prog.phases:
@@ -640,6 +875,19 @@ class Runner:
 
     def __init__(self, prog, camera, clock, sleep=time.sleep, log_dir=".", on_photo=None, name="",
                  stamp_ns=None):
+        """Ready to run; makes the log folder.
+
+        Args:
+            prog (Program): the program (NOW resolved with Program.at()).
+            camera (object): prepare() and release() as in the class doc.
+            clock (Callable[[], int]): UTC now, ns.
+            sleep (Callable[[float], None]): sleep(s).
+            log_dir (str): folder of the CSV log.
+            on_photo (Callable | None): on_photo(files, info) after every photo with files; info: phase,
+                block, exposure, shutter (s), release_ns.
+            name (str): start of the log's name.
+            stamp_ns (int | None): UTC ns in the log's name (None: now).
+        """
         self.prog, self.camera, self.clock, self.sleep = prog, camera, clock, sleep
         self.on_photo = on_photo               # (files, info) -> None: e.g. FITS in the background
         self.stopping = threading.Event()
@@ -659,14 +907,27 @@ class Runner:
                                      + ".csv")
 
     def stop(self):
+        """End the program between photos (an exposure under way finishes)."""
         self.stopping.set()
 
     def overhead(self):
+        """Time per photo beyond the shutter.
+
+        Returns:
+            float: median of the last photos measured, s; before the first one the guess (OVERHEAD_S).
+        """
         return (sorted(self.overheads)[len(self.overheads) // 2] if self.overheads
                 else OVERHEAD_S[self.prog.files])
 
     def wait_until(self, t_ns):
-        """Sleep until t_ns (the last 50 ms in short steps); False when stopped."""
+        """Sleep until a time (the last 50 ms in short steps).
+
+        Args:
+            t_ns (int): UTC ns.
+
+        Returns:
+            bool: True when it has come; False when stopped.
+        """
         while not self.stopping.is_set():
             left = (t_ns - self.clock()) / NS
             if left <= 0:
@@ -675,6 +936,11 @@ class Runner:
         return False
 
     def run(self):
+        """Run the program to its end, writing the CSV log.
+
+        Returns:
+            str: the state: 'done', 'stopped' or 'failed' (the reason in `last` and `errors`).
+        """
         with open(self.log_path, "w", newline="") as f:
             self.log = csv.writer(f)
             # shutter_s .. mode: as programmed; camera_settings: as the camera had them at the release
@@ -699,6 +965,11 @@ class Runner:
         return self.state
 
     def run_phase(self, p):
+        """Run one phase; nothing when it is over.
+
+        Args:
+            p (Phase): the phase.
+        """
         start, end = self.prog.window(p)
         slots = self.prog.slots(p)
         if end is not None and self.clock() > end:
@@ -731,7 +1002,14 @@ class Runner:
             self.run_block(p, i, t, None, prepared=True)
 
     def would_overrun(self, e):
-        """An exposure started now would end after the next phase's start."""
+        """Whether an exposure started now would end after the next phase's start.
+
+        Args:
+            e (Exposure): the exposure.
+
+        Returns:
+            bool: True when it would; False in the last phase.
+        """
         if self.limit is None:
             return False
         return self.clock() + int(((e.shutter or 0.0) + self.overhead()) * NS) > self.limit
@@ -743,7 +1021,15 @@ class Runner:
             self.errors.append(f"settings {e.label()}: {ex}")
 
     def run_block(self, p, block, planned, end, prepared):
-        """The exposures of a block; prepared: the first one is set on the camera already."""
+        """The exposures of a block; cut short when one would run into the next phase.
+
+        Args:
+            p (Phase): the phase.
+            block (int): number of the block, from 0.
+            planned (int | None): its slot, UTC ns (None: back to back).
+            end (int | None): no exposure starts after this, UTC ns (None: no limit).
+            prepared (bool): the first exposure is set on the camera already.
+        """
         self.state = "shooting"
         for k, e in enumerate(p.exposures):
             if self.stopping.is_set() or (end is not None and self.clock() >= end):
@@ -769,6 +1055,18 @@ class Runner:
                                set_up=not (prepared and k == 0 and n == 0))
 
     def shoot(self, p, block, k, n, e, shutter, planned, set_up=True):
+        """One photo, with its entry in the log; an error is noted and the program goes on.
+
+        Args:
+            p (Phase): the phase.
+            block (int): number of the block, from 0.
+            k (int): number of the exposure in the block, from 0.
+            n (int): number of the photo in the exposure (burst, bracket), from 0.
+            e (Exposure): the exposure.
+            shutter (float | None): shutter time of this photo, s (None: as the camera is set).
+            planned (int | None): its slot, UTC ns (None: none of its own).
+            set_up (bool): set the exposure on the camera first.
+        """
         err, files, rel, actual = "", [], self.clock(), None
         try:
             if set_up:
@@ -800,7 +1098,14 @@ class Runner:
 
 
 def camera_text(settings):
-    """'0.8 ISO800 f/0': the camera's own shutter / ISO / aperture read at the release ('' for none)."""
+    """The camera's own shutter / ISO / aperture read at the release, e.g. '0.8 ISO800 f/0'.
+
+    Args:
+        settings (dict | None): 'shutter', 'iso', 'aperture' as the camera names them.
+
+    Returns:
+        str: the text; '' for none.
+    """
     if not settings:
         return ""
     parts = [str(settings.get("shutter") or ""), f"ISO{settings['iso']}" if settings.get("iso") else "",
@@ -809,12 +1114,31 @@ def camera_text(settings):
 
 
 def estimate_end(prog):
-    """UTC ns the program's last phase ends (None if open)."""
+    """When the program's last phase ends.
+
+    Args:
+        prog (Program): the program.
+
+    Returns:
+        int | None: UTC ns; None if open or without phases.
+
+    Raises:
+        ValueError: a reference time is missing.
+    """
     ends = [prog.window(p)[1] for p in prog.phases]
     return None if not ends or any(e is None for e in ends) else max(ends)
 
 
 def seconds_to(ns, now_ns):
+    """Time left until a moment.
+
+    Args:
+        ns (int | None): the moment, UTC ns.
+        now_ns (int): now, UTC ns.
+
+    Returns:
+        float: the time, s (negative: past); nan for None.
+    """
     return (ns - now_ns) / NS if ns is not None else math.nan
 
 
@@ -828,12 +1152,22 @@ class VirtualClock:
     """A clock that a sleep moves forward (fast-forward)."""
 
     def __init__(self, t_ns):
+        """The clock at a time.
+
+        Args:
+            t_ns (int): UTC ns.
+        """
         self.t = int(t_ns)
 
     def __call__(self):
         return self.t
 
     def sleep(self, s):
+        """Move the clock forward (at least 0.5 ms).
+
+        Args:
+            s (float): by this long, s.
+        """
         self.t += int(max(s, 0.0005) * NS)
 
 
@@ -842,13 +1176,35 @@ class SimCamera:
     the runner's clock (the virtual one: instant; the real one: on time)."""
 
     def __init__(self, clock, sleep, overhead_s):
+        """A camera that only takes time.
+
+        Args:
+            clock (Callable[[], int]): UTC now, ns.
+            sleep (Callable[[float], None]): sleep(s) on that clock.
+            overhead_s (float): time per photo beyond the shutter, s.
+        """
         self.clock, self.sleep, self.overhead_s = clock, sleep, overhead_s
         self.notes = []
 
     def prepare(self, exposure, shutter):
+        """Nothing to set.
+
+        Args:
+            exposure (Exposure): not used.
+            shutter (float | None): not used.
+        """
         pass
 
     def release(self, shutter, files):
+        """Let the time of a photo pass.
+
+        Args:
+            shutter (float | None): shutter time, s.
+            files (str): not used.
+
+        Returns:
+            tuple[list, int]: ([] no files, the release in UTC ns).
+        """
         rel = self.clock()
         self.sleep((shutter or 0.0) + self.overhead_s)
         return [], rel
@@ -856,11 +1212,29 @@ class SimCamera:
 
 def dry_run(prog, now_ns, fast=True, shift_to_now=False, lead_s=5.0, overhead_s=None, out_dir=".",
             name="", real_sleep=time.sleep, real_clock=None, ref=None):
-    """The program run without a camera. fast: on a virtual clock from just before its first
-    phase (instant); else on the real clock (real_clock, real_sleep: on time). shift_to_now: the
-    whole program moved so that `ref` (None: its first phase) starts lead_s after now_ns (an
-    on-time test any day). Returns the Runner (records, skipped, cut; its CSV log in out_dir)
-    and the shift (ns)."""
+    """A Runner for the program without a camera, ready for its run().
+
+    Args:
+        prog (Program): the program.
+        now_ns (int): UTC ns now (the program's NOW).
+        fast (bool): on a virtual clock from just before its first phase (instant); else on the real
+            clock (on time).
+        shift_to_now (bool): the whole program moved so that `ref` starts lead_s after now_ns (an on-time
+            test any day).
+        lead_s (float): that lead, s.
+        overhead_s (float | None): time per photo beyond the shutter, s (None: OVERHEAD_S of its files).
+        out_dir (str): folder of its CSV log.
+        name (str): start of the log's name.
+        real_sleep (Callable[[float], None]): sleep(s) of the real clock.
+        real_clock (Callable[[], int] | None): UTC now, ns (None: the system's).
+        ref (str | None): the reference time to shift to now (None: the first phase's start).
+
+    Returns:
+        tuple[Runner, int]: (the runner: after run() its records, skipped, cut; the shift in ns).
+
+    Raises:
+        ValueError: a reference time is missing.
+    """
     prog = prog.at(now_ns)
     shift = 0
     if shift_to_now:
@@ -880,7 +1254,15 @@ def dry_run(prog, now_ns, fast=True, shift_to_now=False, lead_s=5.0, overhead_s=
 
 
 def dry_run_markdown(runner, local=False):
-    """The dry run as Markdown: the program, its reference times, every photo, a summary."""
+    """The dry run as Markdown: the program, its reference times, every photo, a summary.
+
+    Args:
+        runner (Runner): from dry_run(), after its run().
+        local (bool): times in the system's time zone, not UTC.
+
+    Returns:
+        str: the Markdown.
+    """
     d = runner.dry
     prog, shift = d["program"], d["shift_ns"]
 
@@ -937,7 +1319,15 @@ def dry_run_markdown(runner, local=False):
 
 
 def write_dry_run(runner, local=False):
-    """The Markdown beside the run's CSV log (..._dryrun_photolog.csv -> ..._dryrun.md)."""
+    """Write the Markdown beside the run's CSV log (..._dryrun_photolog.csv -> ..._dryrun.md).
+
+    Args:
+        runner (Runner): from dry_run(), after its run().
+        local (bool): times in the system's time zone, not UTC.
+
+    Returns:
+        str: the path.
+    """
     path = runner.log_path.replace("_photolog.csv", ".md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(dry_run_markdown(runner, local))
@@ -945,7 +1335,11 @@ def write_dry_run(runner, local=False):
 
 
 def main(argv=None):
-    """python -m pystarlight.capture.schedule PROGRAM [--date D] [--local] [--on-time] ..."""
+    """python -m pystarlight.capture.schedule PROGRAM [--date D] [--local] [--on-time] ...
+
+    Args:
+        argv (list[str] | None): the arguments (None: the command line's).
+    """
     import argparse
     ap = argparse.ArgumentParser(description="Dry run of a photo program (SoFiMagic XML or TOML): "
                                  "every photo with its time, as Markdown (and CSV).")

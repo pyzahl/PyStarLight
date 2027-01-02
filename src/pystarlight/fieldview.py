@@ -69,7 +69,11 @@ class QuickTextBox(TextBox):
 def free_matplotlib_keys(keys):
     """Remove our keys from matplotlib's built-in key bindings (e.g. 'k' = log x axis,
     's' = save dialog, 'left' = back), so they reach the viewer. 'f' (full screen),
-    'o' (zoom) and 'q' (quit) keep their matplotlib meaning unless the config uses them."""
+    'o' (zoom) and 'q' (quit) keep their matplotlib meaning unless the config uses them.
+
+    Args:
+        keys (Container[str]): key names as matplotlib writes them ('left', 's', ...).
+    """
     for name in [k for k in plt.rcParams if k.startswith('keymap.')]:
         plt.rcParams[name] = [k for k in plt.rcParams[name] if k not in keys]
 
@@ -100,7 +104,11 @@ def tk_hint() -> str:
     """Why there is no Tk, for the Python actually running: in a uv / venv environment built on
     the system's Python (uv takes it when it finds one) the fix is Tk for that Python, or the
     environment rebuilt on uv's own Python (which has Tk; `uv python install` alone does not
-    switch an existing .venv)."""
+    switch an existing .venv).
+
+    Returns:
+        str: the explanation with the commands, several lines.
+    """
     import platform
     import textwrap
     base = getattr(sys, '_base_executable', None) or sys.executable
@@ -130,7 +138,11 @@ def tk_hint() -> str:
 
 def gui_problem() -> Optional[str]:
     """Why no viewer window can open (None: one can): matplotlib fell back to a non-interactive
-    backend, because tkinter is missing (the usual case on Linux) or there is no display."""
+    backend, because tkinter is missing (the usual case on Linux) or there is no display.
+
+    Returns:
+        str | None: the reason, with what to do about it.
+    """
     import matplotlib
     backend = matplotlib.get_backend().lower()
     try:
@@ -155,7 +167,15 @@ def ask_movie_path(initial_dir=None) -> Optional[str]:
     """File dialog for a movie; a FITS frame stands for its folder. None if cancelled.
 
     Qt's own dialog when the viewer runs on a Qt backend, otherwise Tk in a subprocess, so the
-    dialog never fights the backend's event loop (Tk and Cocoa in one process hang on macOS)."""
+    dialog never fights the backend's event loop (Tk and Cocoa in one process hang on macOS).
+
+    Args:
+        initial_dir (str | Path | None): the folder shown first.
+
+    Returns:
+        str | None: the movie file, or the folder of the FITS frame chosen; None also when no dialog can
+            open (the reason goes to stderr).
+    """
     import matplotlib
     initial = str(initial_dir or '')
     path = ''
@@ -184,7 +204,17 @@ def ask_movie_path(initial_dir=None) -> Optional[str]:
 
 def save_apertures(path, apertures, wcs=None, stars=None):
     """JSON list of apertures; with a plate solution also each centre's RA/Dec (deg, J2000),
-    and with `stars` ({aperture name: FieldStar}) the catalogue identification."""
+    and with `stars` ({aperture name: FieldStar}) the catalogue identification.
+
+    Args:
+        path (str | Path): the JSON file, overwritten.
+        apertures (list[Aperture]): the apertures.
+        wcs (astropy.wcs.WCS | None): the plate solution.
+        stars (dict[str, FieldStar] | None): identified stars by aperture name.
+
+    Raises:
+        OSError: the file cannot be written.
+    """
     from dataclasses import asdict
     out = []
     for a in apertures:
@@ -200,12 +230,35 @@ def save_apertures(path, apertures, wcs=None, stars=None):
 
 
 def load_apertures(path) -> list[Aperture]:
+    """The apertures saved by `save_apertures`; fields it does not know are ignored.
+
+    Args:
+        path (str | Path): the JSON file.
+
+    Returns:
+        list[Aperture]: the apertures, in the file's order.
+
+    Raises:
+        OSError: the file cannot be read.
+        ValueError: it is not valid JSON.
+    """
     with open(path) as f:
         return [Aperture(**{k: v for k, v in d.items() if k in AP_FIELDS}) for d in json.load(f)]
 
 
 def load_aperture_stars(path) -> dict:
-    """{aperture name: FieldStar} saved by save_apertures(..., stars=...)."""
+    """{aperture name: FieldStar} saved by save_apertures(..., stars=...).
+
+    Args:
+        path (str | Path): the JSON file.
+
+    Returns:
+        dict[str, FieldStar]: only the apertures with a star.
+
+    Raises:
+        OSError: the file cannot be read.
+        ValueError: it is not valid JSON.
+    """
     from .wcs.identify import FieldStar
     with open(path) as f:
         return {d['name']: FieldStar(**d['star']) for d in json.load(f) if d.get('star')}
@@ -559,6 +612,7 @@ class FieldViewer:
 
     @property
     def aperture_file(self) -> Path:
+        """The movie's aperture file, <movie>.apertures.json."""
         return self.path.with_suffix('.apertures.json')
 
     batch = False                     # --batch: no window, messages to the terminal
@@ -568,11 +622,23 @@ class FieldViewer:
     @classmethod
     def one_line(cls, msg) -> str:
         """The message as one line for the status rows (anchored at the bottom: more lines would
-        grow upwards over the sliders), shortened with '...' to STATUS_CHARS."""
+        grow upwards over the sliders), shortened with '...' to STATUS_CHARS.
+
+        Args:
+            msg (Any): the message (None: an empty line).
+
+        Returns:
+            str: the line.
+        """
         text = ' '.join(line.strip() for line in str(msg or '').splitlines() if line.strip())
         return text if len(text) <= cls.STATUS_CHARS else text[:cls.STATUS_CHARS - 3].rstrip() + '...'
 
     def say(self, msg):
+        """Show a message in the status line (also printed with --batch, and kept for the analysis log).
+
+        Args:
+            msg (str): the message.
+        """
         self.status.set_text(self.one_line(msg))
         self.fig.canvas.draw_idle()
         self._print(msg)
@@ -602,7 +668,11 @@ class FieldViewer:
             print(msg, flush=True)
 
     def say_job(self, msg):
-        """Background jobs (plate solve, identification, stacking): line below the status line."""
+        """Background jobs (plate solve, identification, stacking): line below the status line.
+
+        Args:
+            msg (str): the message.
+        """
         self.job_status.set_text(self.one_line(msg))
         self.fig.canvas.draw_idle()
         self._print(msg)
@@ -610,7 +680,14 @@ class FieldViewer:
 
     def frames_per(self, seconds: float) -> int:
         """Frames in `seconds`, from the timestamps (else the file's frame rate, else 6 fps,
-        typical of the 4-10 fps occultation cameras)."""
+        typical of the 4-10 fps occultation cameras).
+
+        Args:
+            seconds (float): a time span in s.
+
+        Returns:
+            int: the number of frames, at least 1.
+        """
         from .timestamps import parse_time
         k = min(10, self.n - 1)
         self.movie = open_movie(str(self.path))
@@ -624,6 +701,11 @@ class FieldViewer:
         return max(1, round(seconds * fps))
 
     def cheat_sheet(self):
+        """The key help at the right of the window, role keys in their colours.
+
+        Returns:
+            matplotlib.offsetbox.AnchoredOffsetbox: the artist, not yet added to the figure.
+        """
         from matplotlib.offsetbox import AnchoredOffsetbox, HPacker, TextArea, VPacker
 
         text_props = {'family': 'monospace', 'fontsize': 8, 'color': '0.25'}
@@ -664,7 +746,11 @@ class FieldViewer:
 
     def step(self, d: int):
         """d frames on (buttons, arrow keys). From frame -1 (the stack) forward to the frame it is
-        registered on and on; back from frame 0 to frame -1 when there is a stack."""
+        registered on and on; back from frame 0 to frame -1 when there is a stack.
+
+        Args:
+            d (int): frames forward, negative: back.
+        """
         if self.on_stack:
             if d > 0:
                 self.go(self.index + d - 1)
@@ -672,10 +758,16 @@ class FieldViewer:
         self.go(self.index + d)
 
     def go(self, i):
+        """Show a frame, by moving the frame slider.
+
+        Args:
+            i (int): frame number, clipped to the movie (-1: the stack, when there is one).
+        """
         first = -1 if self.view_stack is not None else 0          # frame -1: the stack (Stack button)
         self.slider.set_val(int(np.clip(i, first, self.n - 1)))   # calls show()
 
     def toggle_playback(self):
+        """Play button: start the playback (from frame 0 when at the end) or pause it."""
         self._playing = not self._playing
         if self._playing:
             if self.index >= self.n - 1:
@@ -690,6 +782,7 @@ class FieldViewer:
         self.fig.canvas.draw_idle()
 
     def playback_step(self):
+        """The playback timer's step: the next frame, stopping at the last one."""
         if not self._playing:
             return
         if self.index >= self.n - 1:
@@ -816,7 +909,13 @@ class FieldViewer:
         return PowerNorm(self.gamma, lo, max(hi, lo + 1e-6), clip=True)
 
     def set_levels(self, lo, hi, manual=True):
-        """Black / white point of the main image. manual=False: set by auto levels."""
+        """Black / white point of the main image. manual=False: set by auto levels.
+
+        Args:
+            lo (float): black point in counts.
+            hi (float): white point in counts.
+            manual (bool): set by the user: turns the automatic levels off.
+        """
         self.lo, self.hi = float(lo), float(hi)
         if manual:
             self.levels_auto = False
@@ -888,6 +987,11 @@ class FieldViewer:
             else 'off: the target measured as every star'))
 
     def show(self, i):
+        """Read and show a frame, with its magnitudes, the apertures and the zoom views.
+
+        Args:
+            i (int): frame number (negative: the stack, when there is one).
+        """
         if i < 0 and getattr(self, 'view_stack', None) is not None:
             self.show_view_stack()
             return
@@ -989,7 +1093,14 @@ class FieldViewer:
         self.fig.canvas.draw_idle()
 
     def centre_of(self, a) -> tuple[float, float]:
-        """Aperture centre in the current frame: tracked position after a run, else placed."""
+        """Aperture centre in the current frame: tracked position after a run, else placed.
+
+        Args:
+            a (Aperture): the aperture.
+
+        Returns:
+            tuple[float, float]: (x, y) in pixels.
+        """
         if self._track and a.name in self._track:
             frames, xc, yc = self._track[a.name]
             j = int(np.clip(np.searchsorted(frames, self.index), 0, len(frames) - 1))
@@ -1020,7 +1131,14 @@ class FieldViewer:
     def update_zooms(self, image=None, readings=None, frame=None, radius=None):
         """Redraw the zoom views. image/readings/frame: a frame being analysed (live view);
         default: the displayed frame and, after a run, its stored readings. radius: the
-        photometry circle to draw (default: the last run's)."""
+        photometry circle to draw (default: the last run's).
+
+        Args:
+            image (numpy.ndarray | None): the frame being analysed (None: the one shown).
+            readings (dict | None): {aperture: {column: value}} for it (None: the last run's).
+            frame (int | None): its frame number (None: the one shown).
+            radius (float | None): radius of the circle in pixels.
+        """
         if not hasattr(self, 'zoom_axes'):
             return
         live = image is not None
@@ -1097,12 +1215,23 @@ class FieldViewer:
         self.fig.canvas.draw_idle()
 
     def color_of(self, a) -> str:
+        """An aperture's drawing colour: its role's, else its own PyMovie colour.
+
+        Args:
+            a (Aperture): the aperture.
+
+        Returns:
+            str: a matplotlib colour.
+        """
         if a.role in self.roles:
             c = self.roles[a.role]['color']
             return plot.APERTURE_COLORS.get(c, c)
         return plot.APERTURE_COLORS.get(a.color, a.color)
 
     def draw_apertures(self):
+        """Draw the aperture boxes with their labels (name, curve colour, star, magnitude, SAT) and the
+        star marker again.
+        """
         for p in self.patches:
             p.remove()
         self.patches = []
@@ -1153,6 +1282,16 @@ class FieldViewer:
 
     def start_solve(self, force: bool = False, method: str = 'auto', target: str = '',
                     target_radec=None):
+        """Plate-solve the movie and name its brightest stars in the background; `_poll_solve` shows the
+        result.
+
+        Args:
+            force (bool): solve again even when there is a saved solution.
+            method (str): 'auto' (the configured solvers) or 'target' (from the target star), as in
+                `wcs.solve.solve_movie`.
+            target (str): the target star's name, for 'target'.
+            target_radec (tuple[float, float] | None): its RA and Dec in degrees, when known.
+        """
         from .wcs.solve import solve_movie
         self._skip_ident = False
         cancel = self._solve_cancel = threading.Event()
@@ -1255,7 +1394,16 @@ class FieldViewer:
         """Name the stars in the apertures (blocking; called from worker threads).
 
         The plate solution belongs to the stacked first frames, so the drift between that stack
-        and the frame the apertures sit on is measured first (phase correlation)."""
+        and the frame the apertures sit on is measured first (phase correlation).
+
+        Args:
+            apertures (list[Aperture] | None): the apertures (None: all star apertures).
+            frame (int | None): the frame they sit on (None: the one shown).
+            log (Callable[[str], None] | None): takes messages (None: the job line).
+
+        Returns:
+            dict[str, FieldStar]: the stars by aperture name; empty without plate solution or apertures.
+        """
         from skimage.registration import phase_cross_correlation
 
         from .wcs.identify import identify_positions
@@ -1291,7 +1439,15 @@ class FieldViewer:
         plate solution moved by `shift`, the drift to the solved frames), the apertures' offsets
         from their catalogue stars and the magnitudes of all matched stars and apertures on the
         Gaia G scale (wcs.reduce), saved as <movie>.astrometry.json. Never fails the
-        identification."""
+        identification.
+
+        Args:
+            image (numpy.ndarray): the frame.
+            frame (int): its number.
+            positions (dict[str, tuple[float, float]]): the apertures' centres on it, (x, y) in pixels.
+            shift (tuple[float, float]): (dx, dy) in pixels from this frame to the solved frames.
+            log (Callable[[str], None]): takes messages, a failure too.
+        """
         from .wcs import reduce as rd
         from .wcs.localcat import local_catalog
         try:
@@ -1344,7 +1500,15 @@ class FieldViewer:
 
     def frame_mag_text(self, name: str, full: bool = False) -> str:
         """' m=13.45' for an aperture on the frame shown; full: with error, difference from G and
-        sigma (of the field's scatter of m - G)."""
+        sigma (of the field's scatter of m - G).
+
+        Args:
+            name (str): the aperture's name.
+            full (bool): the long form.
+
+        Returns:
+            str: the text with a leading space; '' without a magnitude scale for this frame.
+        """
         fm = self.frame_mags
         if fm is None or fm.frame != self.index or name not in fm.mags:
             return ''
@@ -1359,6 +1523,12 @@ class FieldViewer:
         return s
 
     def frame_mag_summary(self) -> str:
+        """The magnitude scale of the frame shown (zero point, scatter, Gaia stars used) and the target's
+        magnitude on it.
+
+        Returns:
+            str: one line; '' without a magnitude scale for this frame.
+        """
         fm = self.frame_mags
         if fm is None or fm.frame != self.index:
             return ''
@@ -1372,7 +1542,11 @@ class FieldViewer:
     def astrometry_summary(self) -> str:
         """'frame 12: Gaia O-C 0.55"/0.45" (49 stars), mag scatter 0.05 (40); target 0.49" (0.7 sigma)
         mag 9.87+-0.02 (G 9.89, -0.02 = 0.1 sigma of 0.20)', and a warning for any aperture more
-        than 3 sigma off its catalogue star (wrong star or blend)."""
+        than 3 sigma off its catalogue star (wrong star or blend).
+
+        Returns:
+            str: one line; '' without a reduction.
+        """
         red = self.reduction
         if red is None:
             return ''
@@ -1397,6 +1571,9 @@ class FieldViewer:
         return next((a.role for a in self.apertures if a.name == name), None)
 
     def start_identify(self):
+        """Name the stars in the apertures in the background (`identify_apertures`); does nothing without a
+        plate solution or while it is running.
+        """
         if self._ident_job is not None or self.wcs is None:
             return
 
@@ -1431,7 +1608,11 @@ class FieldViewer:
         self.say_job(f'identified: {self._ident_msg}')
 
     def all_stars(self):
-        """Brightest stars plus the identified aperture stars (no duplicates), for the exports."""
+        """Brightest stars plus the identified aperture stars (no duplicates), for the exports.
+
+        Returns:
+            list[FieldStar]: the stars; aperture stars within 3 px of a listed one are left out.
+        """
         out = list(self.stars)
         for st in self.ap_stars.values():
             if not any(np.hypot(o.x - st.x, o.y - st.y) < 3 for o in out):
@@ -1439,6 +1620,15 @@ class FieldViewer:
         return out
 
     def format_coord(self, x, y):
+        """The cursor readout of the toolbar: pixel and, with a plate solution, sky position.
+
+        Args:
+            x (float): column in pixels.
+            y (float): row in pixels.
+
+        Returns:
+            str: the text.
+        """
         s = f'x={x:.1f} y={y:.1f}'
         sky = self.sky_of(x, y)
         return f'{s}   {sky}' if sky else s
@@ -1474,6 +1664,16 @@ class FieldViewer:
         self.draw_stars()
 
     def sky_of(self, x, y) -> str:
+        """RA / Dec of a pixel from the plate solution (that of the solved frames: the drift is not
+        removed).
+
+        Args:
+            x (float): column in pixels.
+            y (float): row in pixels.
+
+        Returns:
+            str: the position as text; '' without a plate solution.
+        """
         if self.wcs is None:
             return ''
         from .wcs.identify import radec_text
@@ -1526,7 +1726,15 @@ class FieldViewer:
             aperture.clamp(self.image.shape[1], self.image.shape[0])
 
     def adjust_aperture_size(self, delta: int):
-        """Resize all aperture boxes by two pixels while keeping their centres fixed."""
+        """Resize all aperture boxes by two pixels while keeping their centres fixed.
+
+        Args:
+            delta (int): 2 or -2 pixels; ignored when the box would get smaller than 2 px or larger than
+                the frame.
+
+        Raises:
+            ValueError: another step.
+        """
         if delta not in (-2, 2):
             raise ValueError('aperture size changes must be 2 pixels')
         if not 2 <= self.size + delta <= min(self.image.shape):
@@ -1539,12 +1747,28 @@ class FieldViewer:
         self.update_zooms()
 
     def nearest(self, x, y) -> Optional[Aperture]:
+        """The aperture whose centre is nearest to a position.
+
+        Args:
+            x (float): column in pixels.
+            y (float): row in pixels.
+
+        Returns:
+            Aperture | None: the aperture, at any distance; None when there are none.
+        """
         if not self.apertures:
             return None
         return min(self.apertures, key=lambda a: np.hypot(a.center[0] - x, a.center[1] - y))
 
     def center_aperture(self, aperture: Aperture) -> bool:
-        """Move one non-sky aperture to the fitted peak in the displayed frame."""
+        """Move one non-sky aperture to the fitted peak in the displayed frame.
+
+        Args:
+            aperture (Aperture): the aperture, moved in place.
+
+        Returns:
+            bool: False for a sky aperture or when the fit fails (not moved then).
+        """
         if aperture.role == 'sky':
             return False
         from .globaltrack import fit_peak
@@ -1559,6 +1783,12 @@ class FieldViewer:
         return True
 
     def center_nearest_aperture(self, x: float, y: float):
+        """Key u: centre the aperture nearest to a position on its star's fitted peak.
+
+        Args:
+            x (float): column in pixels.
+            y (float): row in pixels.
+        """
         aperture = self.nearest(x, y)
         if aperture is None:
             return
@@ -1570,6 +1800,7 @@ class FieldViewer:
             self.say(f'could not center {aperture.name}')
 
     def center_all_apertures(self):
+        """Center all button: centre every star aperture on the fitted peak in the frame shown."""
         candidates = [a for a in self.apertures if a.role != 'sky']
         centered = sum(self.center_aperture(a) for a in candidates)
         self.draw_apertures()
@@ -1645,7 +1876,12 @@ class FieldViewer:
 
     def add(self, x, y):
         """New aperture centred on the star's brightest pixels near the click. The first one (no
-        target yet) is the target, every later one a reference (t r c k change it)."""
+        target yet) is the target, every later one a reference (t r c k change it).
+
+        Args:
+            x (float): column of the click in pixels.
+            y (float): row of the click in pixels.
+        """
         c = self.size // 2
         h, w = self.image.shape
         x0 = int(np.clip(round(x) - c, 0, w - self.size))
@@ -1673,7 +1909,15 @@ class FieldViewer:
         self.warn_if_saturated(self.apertures[-1])
 
     def place_sky(self, x, y):
-        """Sky apertures go exactly where clicked (no snapping onto stars)."""
+        """Sky apertures go exactly where clicked (no snapping onto stars).
+
+        Args:
+            x (float): column of the centre in pixels.
+            y (float): row of the centre in pixels.
+
+        Returns:
+            tuple[int, int]: the box's first column and row, kept inside the frame.
+        """
         c = self.size // 2
         h, w = self.image.shape
         x0 = int(np.clip(round(x) - c, 0, w - self.size))
@@ -1686,7 +1930,11 @@ class FieldViewer:
         """Remove star apertures on the same star as another one (centres within DOUBLE_PX): the
         target is kept before a reference, a reference before a check star, the older before the
         newer. A reference on the target's star puts the target into its own normalisation and
-        hides the event. Returns the names removed (and says so)."""
+        hides the event. Returns the names removed (and says so).
+
+        Returns:
+            list[str]: the names removed.
+        """
         rank = {'target': 0, 'reference': 1, 'check': 2}
         stars = sorted((a for a in self.apertures if a.role in rank or (not a.role and a.color != 'white')),
                        key=lambda a: rank.get(a.role, 3))
@@ -1709,6 +1957,15 @@ class FieldViewer:
         return [a.name for a, _ in gone]
 
     def set_role(self, x, y, role):
+        """Role keys (t r c k): give the aperture nearest to a position a role and the role's name; a role
+        only one aperture can have moves here.
+
+        Args:
+            x (float): column in pixels.
+            y (float): row in pixels.
+            role (str): a role of the config ('target', 'reference', 'check', 'sky'); 'sky' also centres
+                the box on the position.
+        """
         a = self.nearest(x, y)
         if a is None:
             return
@@ -1738,7 +1995,13 @@ class FieldViewer:
     def set_color(self, x, y, color):
         """Y G W R over an aperture. Global mode: the colour of its curve in the result plot
         (red, the target's colour, means automatic). PyMovie mode: PyMovie's colours (yellow =
-        tracking, at most two; the first red/green is the target)."""
+        tracking, at most two; the first red/green is the target).
+
+        Args:
+            x (float): column in pixels; the nearest aperture is taken.
+            y (float): row in pixels.
+            color (str): 'yellow', 'red', 'green' or 'white'.
+        """
         a = self.nearest(x, y)
         if a is None:
             return
@@ -1756,9 +2019,13 @@ class FieldViewer:
 
     @property
     def marker_file(self) -> Path:
+        """The file that keeps the star marker, <movie>.target.json."""
         return self.path.with_name(self.path.stem + '.target.json')
 
     def load_marker(self):
+        """Load the saved star marker into the star field; without one the field gets the target the
+        recording names (`fill_recorded_target`).
+        """
         try:
             self.marker = json.loads(self.marker_file.read_text()) if self.marker_file.exists() else None
         except (OSError, ValueError):
@@ -1774,7 +2041,11 @@ class FieldViewer:
         """An empty star field gets the target the recording names (recorded_target: TARGET-STAR, the
         star of OBJNAME '(140521) 2001 TS170 occ. UCAC4 355-198133' as DVTI / OccuRec write it, else
         TARGET-RA / -DEC); it is looked up and marked as if typed once there is a plate solution
-        (_show_solution). Returns the text put in ('' if none)."""
+        (_show_solution). Returns the text put in ('' if none).
+
+        Returns:
+            str: the text put in.
+        """
         if self.marker is not None or self._star_box.text.strip():
             return ''
         name, radec, _ = self.recorded_target()
@@ -1827,7 +2098,15 @@ class FieldViewer:
     def lookup_star(self, text: str, ctx: dict) -> Optional[dict]:
         """The star field's entry for `text` (wcs.identify.find_star: catalogue names in the local
         Gaia DR3 of the solved field, RA/Dec, an asteroid's occulted star via JPL Horizons, else
-        SIMBAD), with 'query'; None if not found. Blocking (network): worker threads only."""
+        SIMBAD), with 'query'; None if not found. Blocking (network): worker threads only.
+
+        Args:
+            text (str): what was typed: a star's name, RA Dec or an asteroid.
+            ctx (dict): `_lookup_context()`, taken on the GUI thread.
+
+        Returns:
+            dict | None: the star (name, ra / dec in degrees, magnitudes, ids ... as known).
+        """
         from .wcs.identify import find_star
         from .wcs.localcat import local_catalog
         try:
@@ -1853,7 +2132,11 @@ class FieldViewer:
                  'Set target puts the target aperture there')
 
     def set_marker(self, st: dict):
-        """The star field's marker (kept in <movie>.target.json), its text in the field."""
+        """The star field's marker (kept in <movie>.target.json), its text in the field.
+
+        Args:
+            st (dict): the star, from `lookup_star`.
+        """
         self.marker = st
         try:
             self.marker_file.write_text(json.dumps(self.marker, indent=1))
@@ -1873,7 +2156,11 @@ class FieldViewer:
         return ' (the asteroid itself: no catalogue star on its path)'
 
     def recording_jd(self) -> Optional[tuple[float, float]]:
-        """(first, last) frame time of the recording as Julian days; None without time stamps."""
+        """(first, last) frame time of the recording as Julian days; None without time stamps.
+
+        Returns:
+            tuple[float, float] | None: Julian days (read once, then kept).
+        """
         if not hasattr(self, '_recording_jd'):
             from .wcs.asteroid import julian_day
             try:
@@ -1888,7 +2175,11 @@ class FieldViewer:
 
     def recording_site(self) -> Optional[dict]:
         """{'lat', 'lon', 'alt_m'} of the recording (its LATITUDE / LONGITUDE / ALTITUDE), else the
-        config's [observer]; None if neither (geocentric asteroid positions then)."""
+        config's [observer]; None if neither (geocentric asteroid positions then).
+
+        Returns:
+            dict | None: latitude and longitude (east positive) in degrees, altitude in m (0 if unknown).
+        """
         m = {str(k).upper(): v for k, v in (getattr(self.movie, 'metadata', {}) or {}).items()}
         obs = self.cfg.get('observer') or {}
         for lat, lon, alt in ((m.get('LATITUDE'), m.get('LONGITUDE'), m.get('ALTITUDE')),
@@ -1943,6 +2234,11 @@ class FieldViewer:
                 job.poll()
 
     def marker_label(self) -> str:
+        """The marked star's name and magnitude (G, else V, else the band it has).
+
+        Returns:
+            str: the label; '' without a marker.
+        """
         m = self.marker or {}
         mag = (f"  G {m['gmag']:.1f}" if m.get('gmag') is not None
                else f"  V {m['vmag']:.1f}" if m.get('vmag') is not None
@@ -1981,7 +2277,12 @@ class FieldViewer:
         return self._marker_shift[self.index]
 
     def marker_xy(self) -> Optional[tuple[float, float]]:
-        """The marked star's pixel on the frame shown (plate solution, drift removed)."""
+        """The marked star's pixel on the frame shown (plate solution, drift removed).
+
+        Returns:
+            tuple[float, float] | None: (x, y) in pixels, possibly outside the frame; None without a marker
+                or plate solution.
+        """
         if self.marker is None or self.wcs is None:
             return None
         x, y = self.wcs.world_to_pixel_values(self.marker['ra'], self.marker['dec'])
@@ -2047,7 +2348,11 @@ class FieldViewer:
     def recorded_target(self) -> tuple[str, Optional[tuple[float, float]], str]:
         """(star name, (ra, dec) or None, asteroid) the recording names: the camera's TARGET-STAR,
         TARGET-RA / -DEC; from OBJNAME the star of '(476) Hedwig occ. UCAC4 442-124351' (as
-        OccuRec writes it) when there is no TARGET-STAR, and the asteroid; '' / None if not."""
+        OccuRec writes it) when there is no TARGET-STAR, and the asteroid; '' / None if not.
+
+        Returns:
+            tuple[str, tuple[float, float] | None, str]: star name, RA and Dec in degrees, asteroid.
+        """
         import re
 
         from .wcs.asteroid import parse_asteroid
@@ -2071,7 +2376,13 @@ class FieldViewer:
         """Automatic apertures (auto_apertures) as soon as the plate solution is there.
         solve: solve first when there is none (with an online solver this uploads the stacked
         frames, private); else go ahead without (references only, the target as placed).
-        run: start the analysis right after."""
+        run: start the analysis right after.
+
+        Args:
+            target (str | None): the target star (None: as `auto_apertures` finds it).
+            run (bool): analyse once the apertures are placed.
+            solve (bool): plate-solve first when there is no solution.
+        """
         self._auto = {'target': target, 'run': run}
         if self._solve_job is not None:
             return                                  # _poll_solve goes on
@@ -2122,7 +2433,12 @@ class FieldViewer:
         OBJNAME), the target aperture already there. Names and RA/Dec need the plate solution. The
         target aperture sits where the solution puts the star, even when it is faint (the tracking
         fits it from there). References: autopick.pick_references on the frame shown, [auto]
-        settings, the drift over the recording kept inside the frame."""
+        settings, the drift over the recording kept inside the frame.
+
+        Args:
+            target (str | None): the target star: a name, RA/Dec or an asteroid.
+            run (bool): analyse once the apertures are placed.
+        """
         from . import autopick
         from .wcs.solve import stamp_rows
         rec_name, rec_radec, rec_asteroid = self.recorded_target()
@@ -2218,7 +2534,11 @@ class FieldViewer:
             self.run()
 
     def start_rename(self, a):
-        """n: type the new name in the text box at the top; Enter applies, Esc cancels."""
+        """n: type the new name in the text box at the top; Enter applies, Esc cancels.
+
+        Args:
+            a (Aperture): the aperture to rename.
+        """
         self._renaming = None               # set_val submits: not a rename yet
         self._rename_box.label.set_text(f'new name for {a.name} ')
         self._rename_box.set_val(a.name)
@@ -2286,6 +2606,12 @@ class FieldViewer:
         self.show_result()
 
     def on_click(self, ev):
+        """Mouse click on the image: left adds an aperture, right removes the nearest; ignored while zooming,
+        panning or renaming.
+
+        Args:
+            ev (matplotlib.backend_bases.MouseEvent): the click.
+        """
         if self._renaming is not None:      # a click elsewhere ends the rename (the text box applies it)
             return
         toolbar = getattr(self.fig.canvas, 'toolbar', None)
@@ -2297,7 +2623,12 @@ class FieldViewer:
             self.remove_nearest(ev.xdata, ev.ydata)
 
     def remove_nearest(self, x, y):
-        """Right click or Delete / Backspace (macOS has no right click on some setups)."""
+        """Right click or Delete / Backspace (macOS has no right click on some setups).
+
+        Args:
+            x (float): column in pixels.
+            y (float): row in pixels.
+        """
         a = self.nearest(x, y)
         if a:
             self.apertures.remove(a)
@@ -2306,6 +2637,11 @@ class FieldViewer:
             self.update_zooms()
 
     def on_key(self, ev):
+        """A key press: the keys of the cheat sheet, unless a text box is being typed in.
+
+        Args:
+            ev (matplotlib.backend_bases.KeyEvent): the key, with the cursor's position.
+        """
         k = ev.key
         if self._renaming is not None:      # the text box has the keys; Esc cancels
             if k == 'escape':
@@ -2370,7 +2706,15 @@ class FieldViewer:
 
     def open_other(self, path: Optional[str] = None) -> Optional['FieldViewer']:
         """Open button / ctrl+o: another movie in a new window (same config and calibration);
-        this one closes. Apertures are not saved on the way (s saves them)."""
+        this one closes. Apertures are not saved on the way (s saves them).
+
+        Args:
+            path (str | None): the movie (None: a file dialog).
+
+        Returns:
+            FieldViewer | None: the new window, of this one's class; None when cancelled, not readable, or
+                while an analysis is running.
+        """
         if self._job is not None:
             self.say('analysis running: open another movie when it is done')
             return None
@@ -2389,6 +2733,7 @@ class FieldViewer:
         return new
 
     def close(self):
+        """Stop the timers and close the window; apertures are not saved."""
         for name in ('timer', '_play_timer', '_solve_timer', '_ident_timer', '_stack_timer', '_send_timer'):
             t = getattr(self, name, None)
             if t is not None:

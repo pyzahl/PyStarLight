@@ -83,7 +83,18 @@ class Psf:
 
     def stamps(self, xc: np.ndarray, yc: np.ndarray, x0: int, y0: int, n: int) -> np.ndarray:
         """(m, n, n) unit-flux images of point sources at (xc, yc) (0-based pixel centres) on the
-        stamp whose first pixel is (x0, y0)."""
+        stamp whose first pixel is (x0, y0).
+
+        Args:
+            xc (numpy.ndarray): the m sources' columns in pixels.
+            yc (numpy.ndarray): the m sources' rows in pixels.
+            x0 (int): column of the stamp's first pixel.
+            y0 (int): row of the stamp's first pixel.
+            n (int): edge length of the stamp in pixels.
+
+        Returns:
+            numpy.ndarray: (m, n, n) shares of each source's light.
+        """
         xc, yc = np.atleast_1d(xc).astype(float), np.atleast_1d(yc).astype(float)
         off = (np.arange(SS) + 0.5) / SS - 0.5
         g = (np.arange(n)[:, None] + off[None, :]).ravel()               # n*SS sample positions
@@ -100,7 +111,18 @@ class Psf:
 
 def fit_psf(img: np.ndarray, x0: int, y0: int, guess: tuple[float, float]) -> tuple[Psf, float, float, float,
                                                                                     float]:
-    """(Psf, x, y, flux, background) of one star on a stamp (least squares)."""
+    """(Psf, x, y, flux, background) of one star on a stamp (least squares).
+
+    Args:
+        img (numpy.ndarray): the (n, n) stamp.
+        x0 (int): column of its first pixel.
+        y0 (int): row of its first pixel.
+        guess (tuple[float, float]): the star's (x, y) in pixels, right to 1.5 px.
+
+    Returns:
+        tuple[Psf, float, float, float, float]: PSF, x and y in pixels, flux in the stamp's units and
+            background per pixel.
+    """
     from scipy.optimize import least_squares
     n = img.shape[0]
 
@@ -127,7 +149,20 @@ def fit_psf(img: np.ndarray, x0: int, y0: int, guess: tuple[float, float]) -> tu
 def crm_missing(ev_start: float, ev_end: float, cad_start: float, num_frm: int = 100, frame_s: float = 2.0,
                 int_s: float = 1.98, block: int = 10) -> float:
     """The star's missing share in one cadence for a box event [ev_start, ev_end] (s): 2 s frames,
-    in each block the highest and lowest value dropped (noise-free: the deepest frame goes)."""
+    in each block the highest and lowest value dropped (noise-free: the deepest frame goes).
+
+    Args:
+        ev_start (float): start of the event in s.
+        ev_end (float): end of the event in s, on the same clock.
+        cad_start (float): start of the cadence in s, on the same clock.
+        num_frm (int): frames per cadence, a multiple of block.
+        frame_s (float): time from frame to frame in s.
+        int_s (float): integration time of a frame in s.
+        block (int): frames per cosmic-ray block, at least 3.
+
+    Returns:
+        float: the share missing, 0-1 (1: the star gone in the whole cadence).
+    """
     i = np.arange(num_frm)
     fs = cad_start + i * frame_s
     o = np.clip(np.minimum(fs + int_s, ev_end) - np.maximum(fs, ev_start), 0, None) / int_s
@@ -138,7 +173,18 @@ def crm_missing(ev_start: float, ev_end: float, cad_start: float, num_frm: int =
 
 def depth_range(duration_s: float, cadence_s: float, header: dict, samples: int = 400) -> tuple[float, float,
                                                                                                float]:
-    """(min, mean, max) of crm_missing over the event's centre anywhere in a cadence starting at 0."""
+    """(min, mean, max) of crm_missing over the event's centre anywhere in a cadence starting at 0.
+
+    Args:
+        duration_s (float): duration of the event in s.
+        cadence_s (float): the cadence in s.
+        header (dict): the cube's header values (NUM_FRM, FRAMETIM, INT_TIME, CRBLKSZ, CRMITEN).
+        samples (int): event phases tried over the cadence.
+
+    Returns:
+        tuple[float, float, float]: smallest, mean and largest missing share, 0-1; all three the plain
+            average without cosmic-ray removal.
+    """
     num = int(header.get("NUM_FRM") or 100)
     frame = float(header.get("FRAMETIM") or cadence_s / num)
     integ = float(header.get("INT_TIME") or frame * 0.99)
@@ -185,7 +231,21 @@ def _ephemeris_px(cube: tc.Cube, track, times: np.ndarray) -> np.ndarray:
 
 
 def model_psf(cube: tc.Cube, x: float, y: float, prf: str = "auto", log=print):
-    """The PSF model at (x, y): MAST's TESS PRF (tessprf), else None (the analytic Psf is fitted)."""
+    """The PSF model at (x, y): MAST's TESS PRF (tessprf), else None (the analytic Psf is fitted).
+
+    Args:
+        cube (tesscut.Cube): the series.
+        x (float): column in the cube's pixels.
+        y (float): row in the cube's pixels.
+        prf (str): 'auto', 'tess' (an error when it is not available) or 'gauss'.
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        TessPrf | None: the PRF; None: fit the analytic one.
+
+    Raises:
+        Exception: with 'tess' only: why the PRF is not available (no CCD position, no network).
+    """
     if prf == "gauss":
         return None
     try:
@@ -235,7 +295,27 @@ def _fit_star(img: np.ndarray, psf, x0: int, y0: int, guess, sig: np.ndarray, ot
 def fit(cube: tc.Cube, idx: np.ndarray, star: tuple[float, float], track, stamp: int = 7,
         log=print, prf: str = "auto", jackknife: int = 10, neighbours=(), systematics: bool = True) -> Fit:
     """Fit the model (module text) to the cadences idx; star = (ra, dec); track = Horizons points
-    [(unix, ra, dec, ...)] seen from TESS; prf: 'auto' (TESS PRF, else Gaussian), 'tess', 'gauss'."""
+    [(unix, ra, dec, ...)] seen from TESS; prf: 'auto' (TESS PRF, else Gaussian), 'tess', 'gauss'.
+
+    Args:
+        cube (tesscut.Cube): the series.
+        idx (numpy.ndarray): indices of the cadences, from `tesscut.select`.
+        star (tuple[float, float]): RA and Dec in degrees at the event's epoch.
+        track (list[tuple]): the asteroid's points in time order, unix seconds and degrees.
+        stamp (int): edge length of the stamp in TESS pixels (made odd).
+        log (Callable[[str], None]): takes messages.
+        prf (str): the PSF model.
+        jackknife (int): blocks of cadences left out in turn for the position error (< 3: none).
+        neighbours (Sequence[tuple]): stars near the target, (RA, Dec, ...) in degrees, fitted with it.
+        systematics (bool): add the spread of the time with the 'near' radius to its error.
+
+    Returns:
+        Fit: the result, `best` filled, `depth` and `miss_floor` still empty.
+
+    Raises:
+        ValueError: the stamp does not fit on the cut-out, or fewer than 5 cadences have the asteroid
+            more than `QUIET_PX` from the star.
+    """
     from scipy.interpolate import BSpline
     from scipy.optimize import least_squares
     n = stamp | 1
@@ -453,7 +533,18 @@ def _truncated(mu: float, s: float, a: float, b: float) -> tuple[float, float, f
 
 
 def best_time(f: Fit, cadence_s: float, z_min: float = 3.0) -> dict:
-    """Combine the astrometric conjunction with the dip cadence(s) (module text)."""
+    """Combine the astrometric conjunction with the dip cadence(s) (module text).
+
+    Args:
+        f (Fit): the fit (`t_conj`, its sigma and `dips` are used).
+        cadence_s (float): the cadence in s.
+        z_min (float): significance from which a cadence counts as dipped, in sigma.
+
+    Returns:
+        dict: 't' with its 68 % interval 'lo' .. 'hi' (unix seconds), 'method', 'astrometric' and its
+            sigma, 'dip_cadences' (frame numbers); with a dip also 'window', 'consistent' and
+            'astrometry_outside_sigma', with one split over two cadences 'split' and 'split_sigma'.
+    """
     sig = [d for d in f.dips if d["z"] >= z_min]
     out = {"astrometric": f.t_conj, "astrometric_sigma": f.t_conj_sigma,
            "dip_cadences": [d["frame"] for d in sig]}
@@ -490,7 +581,16 @@ def miss_floor(f: Fit, cadence_s: float, diameter_km: Optional[float], delta_au:
                log=print) -> None:
     """A dip proves the occultation, so the true miss (from TESS) is below the asteroid's angular
     radius: what the fit's miss exceeds it by is systematic error across the track, taken for the
-    along-track error too (time = that / speed) and added to t_conj's sigma; best time redone."""
+    along-track error too (time = that / speed) and added to t_conj's sigma; best time redone.
+
+    Args:
+        f (Fit): the fit; `miss_floor`, `t_conj_sigma` and `best` are changed in place. Nothing happens
+            without a dip of 3 sigma.
+        cadence_s (float): the cadence in s.
+        diameter_km (float | None): the asteroid's diameter in km (None: radius 0).
+        delta_au (float | None): its distance from TESS in au (None: radius 0).
+        log (Callable[[str], None]): takes messages.
+    """
     if not any(d["z"] >= 3 for d in f.dips):
         return
     r_arcsec = 0.0
@@ -510,7 +610,19 @@ def miss_floor(f: Fit, cadence_s: float, diameter_km: Optional[float], delta_au:
 
 def depth_check(f: Fit, cube: tc.Cube, diameter_km: Optional[float], duration_s: Optional[float],
                 delta_au: Optional[float]) -> dict:
-    """Expected depth for the duration (CRM-aware) and the chord the measured depth implies."""
+    """Expected depth for the duration (CRM-aware) and the chord the measured depth implies.
+
+    Args:
+        f (Fit): the fit.
+        cube (tesscut.Cube): the series (cadence and cosmic-ray removal).
+        diameter_km (float | None): the asteroid's diameter in km, for the longest event.
+        duration_s (float | None): the event's duration in s, instead of the diameter.
+        delta_au (float | None): the asteroid's distance from TESS in au.
+
+    Returns:
+        dict: what the inputs allow of 'shadow_speed_km_s', 'duration_s', 'expected_f_min' / '_mean' /
+            '_max' (missing shares, 0-1), 'observed_f', 'duration_from_depth_s', 'chord_from_depth_km'.
+    """
     out = {}
     v_km_s = None
     if delta_au:
@@ -537,6 +649,17 @@ def depth_check(f: Fit, cube: tc.Cube, diameter_km: Optional[float], duration_s:
 # ---------------------------------------------------------------- figure
 
 def figure(f: Fit, path: Path, title: str = "") -> Path:
+    """Draw the result: data, model and residual of the deepest cadence, the star's and the asteroid's
+    light curves, and the constraints on the centre time.
+
+    Args:
+        f (Fit): the fit.
+        path (Path): the picture to write (format from its suffix).
+        title (str): the figure's title.
+
+    Returns:
+        Path: path.
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -611,6 +734,17 @@ def figure(f: Fit, path: Path, title: str = "") -> Path:
 # ---------------------------------------------------------------- from a tesscut folder
 
 def load(folder_or_json: str | Path) -> tuple[dict, Path]:
+    """Read the .tesscut.json of a fetched series.
+
+    Args:
+        folder_or_json (str | Path): the frame folder or the .tesscut.json itself.
+
+    Returns:
+        tuple[dict, Path]: its content and its path.
+
+    Raises:
+        FileNotFoundError: there is no such file.
+    """
     p = Path(folder_or_json)
     if p.is_dir():
         p = p.with_suffix(".tesscut.json")
@@ -623,6 +757,25 @@ def load(folder_or_json: str | Path) -> tuple[dict, Path]:
 
 def run(folder_or_json, stamp: int = 7, diameter_km: Optional[float] = None,
         duration_s: Optional[float] = None, prf: str = "auto", log=print) -> tuple[Fit, Path, Path]:
+    """Fit a fetched series and write <folder>.tessocc.json and <folder>-tessocc.png.
+
+    Args:
+        folder_or_json (str | Path): the frame folder of `pystarlight tesscut --asteroid`, or its
+            .tesscut.json.
+        stamp (int): edge length of the stamp around the star in TESS pixels.
+        diameter_km (float | None): the asteroid's diameter in km: expected depth and the miss floor.
+        duration_s (float | None): the event's duration in s for the expected depth, instead of the
+            diameter.
+        prf (str): 'auto', 'tess' or 'gauss', as in `model_psf`.
+        log (Callable[[str], None]): takes messages.
+
+    Returns:
+        tuple[Fit, Path, Path]: the fit, the JSON file and the figure.
+
+    Raises:
+        FileNotFoundError: there is no .tesscut.json.
+        ValueError: the series was fetched without an asteroid, or it cannot be fitted (see `fit`).
+    """
     info, jpath = load(folder_or_json)
     if "asteroid" not in info:
         raise ValueError("the tesscut result has no asteroid (fetch with --asteroid)")
@@ -696,6 +849,17 @@ def run(folder_or_json, stamp: int = 7, diameter_km: Optional[float] = None,
 
 
 def main(argv=None) -> int:
+    """Command line of `pystarlight tessocc` (module doc).
+
+    Args:
+        argv (list[str] | None): arguments without the program name (None: sys.argv).
+
+    Returns:
+        int: exit code, 1 after an error (printed to stderr).
+
+    Raises:
+        SystemExit: wrong arguments, or --help.
+    """
     ap = argparse.ArgumentParser(prog="pystarlight tessocc", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", help="a folder from pystarlight tesscut --asteroid (or its .tesscut.json)")

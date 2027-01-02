@@ -60,6 +60,16 @@ GGA_QUALITY = {0: "invalid", 1: "GPS", 2: "DGPS", 4: "RTK", 5: "RTK float", 6: "
 
 
 def ubx_frame(cls, mid, payload=b""):
+    """A UBX message with sync bytes, length and checksum.
+
+    Args:
+        cls (int): message class.
+        mid (int): message ID.
+        payload (bytes): the payload.
+
+    Returns:
+        bytes: the message as sent over the serial line.
+    """
     body = bytes([cls, mid]) + struct.pack("<H", len(payload)) + payload
     a = b = 0
     for x in body:
@@ -70,7 +80,14 @@ def ubx_frame(cls, mid, payload=b""):
 
 def nav_timeutc(payload):
     """UBX NAV-TIMEUTC -> UTC (ns since 1970) of the navigation epoch, or None unless the
-    GPS says UTC is valid (leap seconds known)."""
+    GPS says UTC is valid (leap seconds known).
+
+    Args:
+        payload (bytes): the message's payload.
+
+    Returns:
+        int | None: UTC in ns since 1970.
+    """
     if len(payload) < 20:
         return None
     _itow, _tacc, nano, year, month, day, hour, minute, sec, valid = struct.unpack(
@@ -83,7 +100,14 @@ def nav_timeutc(payload):
 
 def tim_tp(payload):
     """UBX TIM-TP -> UTC (ns since 1970) of the next timepulse, or None unless its time base
-    is UTC and UTC is available. (Week and time of week then count UTC seconds.)"""
+    is UTC and UTC is available. (Week and time of week then count UTC seconds.)
+
+    Args:
+        payload (bytes): the message's payload.
+
+    Returns:
+        int | None: UTC in ns since 1970.
+    """
     if len(payload) < 16:
         return None
     tow_ms, sub_ms, _qerr, week, flags = struct.unpack("<IIiHB", payload[:15])
@@ -94,7 +118,14 @@ def tim_tp(payload):
 
 
 def nmea_ok(line):
-    """True if an NMEA sentence ($...*hh) has a valid checksum."""
+    """True if an NMEA sentence ($...*hh) has a valid checksum.
+
+    Args:
+        line (str): the sentence without its line end.
+
+    Returns:
+        bool: True when the checksum is right.
+    """
     if not line.startswith("$") or len(line) < 4 or line[-3] != "*":
         return False
     c = 0
@@ -107,7 +138,18 @@ def nmea_ok(line):
 
 
 def nmea_deg(value, hemi):
-    """'4057.31649', 'N' -> 40.955275 (None if empty)."""
+    """'4057.31649', 'N' -> 40.955275 (None if empty).
+
+    Args:
+        value (str): (d)ddmm.mmmm, degrees and minutes.
+        hemi (str): 'N', 'S', 'E' or 'W'.
+
+    Returns:
+        float | None: degrees, south and west negative.
+
+    Raises:
+        ValueError: not a number.
+    """
     if not value:
         return None
     d = float(value)
@@ -119,6 +161,15 @@ class Gps(threading.Thread):
     """Reads the GPS serial port in the background; status fields are plain attributes."""
 
     def __init__(self, port="/dev/ttyAMA0", baud=9600):
+        """Open the serial port and start the reader thread.
+
+        Args:
+            port (str): serial port of the GPS.
+            baud (int): baud rate.
+
+        Raises:
+            serial.SerialException: the port can't be opened.
+        """
         super().__init__(daemon=True)
         self.ser = serial.Serial(port, baud, timeout=0.2)
         self.port = port
@@ -154,6 +205,7 @@ class Gps(threading.Thread):
 
     # ---- reader thread ----
     def run(self):
+        """Thread: read and parse the GPS messages until close()."""
         last_ns = 0
         while self.running:
             try:
@@ -262,10 +314,19 @@ class Gps(threading.Thread):
 
     # ---- status ----
     def has_fix(self):
+        """Whether the GPS has a valid 2D or 3D fix, with data in the last 3 s.
+
+        Returns:
+            bool: True with a fix.
+        """
         return self.valid and self.fix >= 2 and time.monotonic() - self.last_rx < 3.0
 
     def summary(self):
-        """Dict of display strings."""
+        """Dict of display strings.
+
+        Returns:
+            dict[str, str]: link, utc, fix, sats, dop, pos, alt, pulse and clock.
+        """
         with self.lock:
             alive = time.monotonic() - self.last_rx < 3.0
             fix = FIX_NAMES.get(self.fix, "?") if self.valid else "no fix"
@@ -309,7 +370,11 @@ class Gps(threading.Thread):
         return None
 
     def enable_time_messages(self):
-        """NAV-TIMEUTC and TIM-TP once per epoch on this port; NMEA GLL and VTG (unused) off."""
+        """NAV-TIMEUTC and TIM-TP once per epoch on this port; NMEA GLL and VTG (unused) off.
+
+        Returns:
+            bool: True when the GPS acknowledged all of them.
+        """
         ok = True
         for (cls, mid), rate in ((NAV_TIMEUTC, 1), (TIM_TP, 1), (NMEA_GLL, 0), (NMEA_VTG, 0)):
             ok &= bool(self._send_wait(*CFG_MSG, bytes([cls, mid, rate]), "ack"))
@@ -319,7 +384,17 @@ class Gps(threading.Thread):
     def set_timepulse(self, rate_hz):
         """Timepulse TP1 at rate_hz (e.g. 30 .. 0.5, or Fraction(10**6, period_us)), only
         while locked, on the UTC grid. True if ACKed. Also switches NAV-TIMEUTC and TIM-TP on
-        (for the GPS clock) the first time."""
+        (for the GPS clock) the first time.
+
+        Args:
+            rate_hz (Fraction | float): pulses per second.
+
+        Returns:
+            bool: True when the GPS took it.
+
+        Raises:
+            RuntimeError: the GPS does not answer.
+        """
         if not self._time_msgs and not self.enable_time_messages():
             print("GPS: could not switch on NAV-TIMEUTC/TIM-TP (no GPS UTC for the stamps)")
         cur = self._send_wait(*CFG_TP5, b"\x00", "tp5")
@@ -350,6 +425,11 @@ class Gps(threading.Thread):
         return bool(ok)
 
     def close(self, restore_pps=True):
+        """Stop the reader thread and close the port.
+
+        Args:
+            restore_pps (bool): set the timepulse back to 1 Hz first, if it was changed.
+        """
         if restore_pps and self.tp_rate not in (None, 1):
             try:
                 self.set_timepulse(1)
@@ -367,6 +447,16 @@ class Compass:
     I2C_SLAVE = 0x0703
 
     def __init__(self, bus, addr, kind):
+        """Open the compass and set it to continuous measurement.
+
+        Args:
+            bus (int): I2C bus number (/dev/i2c-<bus>).
+            addr (int): 7-bit I2C address.
+            kind (str): 'QMC5883L' or 'HMC5883L'.
+
+        Raises:
+            OSError: the bus can't be opened or the chip doesn't answer.
+        """
         self.fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
         fcntl.ioctl(self.fd, self.I2C_SLAVE, addr)
         self.kind = kind
@@ -387,6 +477,14 @@ class Compass:
 
     @classmethod
     def find(cls, bus=1):
+        """Look for a compass on an I2C bus.
+
+        Args:
+            bus (int): bus number (/dev/i2c-<bus>).
+
+        Returns:
+            Compass | None: the compass; None when there is none (or no such bus).
+        """
         for addr, kind in ((0x0D, "QMC5883L"), (0x1E, "HMC5883L")):
             try:
                 fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
@@ -406,6 +504,11 @@ class Compass:
         return None
 
     def heading(self):
+        """The heading, magnetic and uncalibrated.
+
+        Returns:
+            float | None: degrees, 0 .. 360; None when the chip can't be read.
+        """
         try:
             if self.kind == "QMC5883L":
                 x, y, z = struct.unpack("<hhh", self._r(0x00, 6))

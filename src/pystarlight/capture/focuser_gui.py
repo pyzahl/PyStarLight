@@ -32,20 +32,41 @@ class CurvePlot(QtWidgets.QWidget):
                      "fit": "#d00000", "point": "#ff3030"}}     # night mode: dim reds only
 
     def __init__(self):
+        """An empty plot in day colours."""
         super().__init__()
         self.setMinimumHeight(180)
         self.points, self.fit, self.now, self.live = [], None, None, None
         self.colors = self.COLORS[False]
 
     def set_night(self, on):
+        """Switch between day colours and night mode's dim reds.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.colors = self.COLORS[bool(on)]
         self.update()
 
     def set_data(self, points, fit, now, live):
+        """Show a new curve.
+
+        Args:
+            points (list[tuple]): (position, median HFD in px, spread in px, frames) per focuser
+                position.
+            fit (tuple | None): (best position, HFD there in px, curve function) from focus.fit_curve;
+                None: no fit.
+            now (float | None): the focuser's position now, steps; None: unknown.
+            live (float | None): the star's HFD now, px; None: not measuring.
+        """
         self.points, self.fit, self.now, self.live = points, fit, now, live
         self.update()
 
     def paintEvent(self, event):
+        """Paint the points with their spread, the fit, its best position (dashed) and the position now.
+
+        Args:
+            event (QtGui.QPaintEvent): the paint event.
+        """
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         c = {k: QtGui.QColor(v) for k, v in self.colors.items()}
@@ -108,6 +129,11 @@ class CurvePlot(QtWidgets.QWidget):
 
 class FocuserWindow(QtWidgets.QWidget):
     def __init__(self, main):
+        """Build the window, restore its place and size and start its 500 ms timer.
+
+        Args:
+            main (MainWindow): the camera window (its Mount panel holds the INDI connection).
+        """
         super().__init__(main, QtCore.Qt.Window | QtCore.Qt.Tool)
         self.setWindowTitle("Focuser")
         self.setObjectName("focuser_window")
@@ -239,11 +265,20 @@ class FocuserWindow(QtWidgets.QWidget):
         self.poll()
 
     def set_night(self, on):
-        """Night mode (the camera's View menu): the plot in dim reds too."""
+        """Night mode (the camera's View menu): the plot in dim reds too.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.plot.set_night(on)
 
     # ---- the menu's check mark follows the window ----
     def bind_action(self, action):
+        """Tie the window to its menu entry: ticking shows it, unticking closes it.
+
+        Args:
+            action (QtGui.QAction): the menu entry; made checkable.
+        """
         self.action = action
         action.setCheckable(True)
         action.toggled.connect(lambda on: self.show() if on else self.close())
@@ -255,10 +290,20 @@ class FocuserWindow(QtWidgets.QWidget):
             self.action.blockSignals(False)
 
     def showEvent(self, e):
+        """The window is shown: tick its menu entry.
+
+        Args:
+            e (QtGui.QShowEvent): the show event.
+        """
         self._sync_action(True)
         super().showEvent(e)
 
     def closeEvent(self, e):
+        """The window is closed: remember place and size, stop the measuring, untick the menu entry.
+
+        Args:
+            e (QtGui.QCloseEvent): the close event.
+        """
         self.main.settings.setValue("focuser/geometry", self.saveGeometry())
         self.stop_measuring()                       # closed: done focusing
         self._sync_action(False)
@@ -266,24 +311,56 @@ class FocuserWindow(QtWidgets.QWidget):
 
     # ---- focuser ----
     def focuser(self):
+        """The focuser on the Mount panel's INDI connection.
+
+        Returns:
+            capture.focuser.Focuser | None: the focuser, None while not connected or without one.
+        """
         dock = self.main.mount_dock
         f = dock.focuser
         return f if f is not None and dock.client is not None and dock.client.connected else None
 
     def key(self, name):
+        """Settings key of the focuser shown (step and focus mark are kept per focuser).
+
+        Args:
+            name (str): the value's name ('step', 'mark').
+
+        Returns:
+            str: the QSettings key.
+        """
         return f"focuser/{self.device_shown}/{name}"
 
     def step(self):
+        """The step picked or typed in the Step box.
+
+        Returns:
+            int: steps per click (milliseconds for a timer focuser), at least 1.
+        """
         try:
             return max(1, int(self.step_combo.currentText()))
         except ValueError:
             return 1
 
     def on_step_changed(self, text):
+        """The Step box changed: remember the step for this focuser.
+
+        Args:
+            text (str): the box's text.
+        """
         if self.device_shown and text.isdigit():
             self.main.settings.setValue(self.key("step"), text)
 
     def run(self, what, *args):
+        """Send the focuser a command; an error goes to the message line.
+
+        Args:
+            what (Callable): a Focuser method, called with the focuser and args.
+            *args (object): its arguments.
+
+        Returns:
+            object: what the method returns; None without a focuser or after an error.
+        """
         f = self.focuser()
         if f is None:
             return None
@@ -296,22 +373,42 @@ class FocuserWindow(QtWidgets.QWidget):
             return None
 
     def on_move(self, factor):
+        """The in / out buttons: move by this many times the step.
+
+        Args:
+            factor (int): -1 / -10 in, 1 / 10 out.
+        """
         self.run(fc.Focuser.move_by, factor * self.step())
 
     def on_goto(self, position):
+        """Move to an absolute position; the Go to box follows the focuser again.
+
+        Args:
+            position (int | None): position in steps; None: no move.
+        """
         self.goto_typed = False                     # a move: the box follows the focuser again
         if position is not None:
             self.run(fc.Focuser.move_to, position)
 
     def on_goto_typed(self, value):
+        """The Go to box changed: a number typed in is kept until it is used.
+
+        Args:
+            value (int): the new number, steps.
+        """
         if not getattr(self, "showing_position", False):
             self.goto_typed = True
 
     def on_goto_button(self):
+        """The Go to button, or Enter in its box: go to the position in the box."""
         self.on_goto(self.goto_spin.value())
 
     def show_position(self, pos):
-        """The focuser's position into the Go to box (not over a number typed in and not used)."""
+        """The focuser's position into the Go to box (not over a number typed in and not used).
+
+        Args:
+            pos (float): the position, steps.
+        """
         if self.goto_typed or self.goto_spin.value() == int(pos):
             return
         self.showing_position = True
@@ -319,6 +416,11 @@ class FocuserWindow(QtWidgets.QWidget):
         self.showing_position = False
 
     def mark(self):
+        """The remembered focus position of the focuser shown.
+
+        Returns:
+            int | None: position in steps, None without a mark.
+        """
         v = self.main.settings.value(self.key("mark"), None) if self.device_shown else None
         try:
             return int(float(v)) if v is not None else None
@@ -326,6 +428,7 @@ class FocuserWindow(QtWidgets.QWidget):
             return None
 
     def on_mark(self):
+        """The Mark focus button: remember the present position as this focuser's focus."""
         f = self.focuser()
         pos = f.position() if f is not None else None
         if pos is not None:
@@ -333,6 +436,7 @@ class FocuserWindow(QtWidgets.QWidget):
 
     # ---- focus star and curve ----
     def on_pick(self):
+        """The Pick star button: the next click on the camera image chooses the star to measure."""
         if self.meter is None:
             return
         view = self.main.view
@@ -341,6 +445,7 @@ class FocuserWindow(QtWidgets.QWidget):
         self.error = "click a star on the image"
 
     def stop_measuring(self):
+        """The Stop button, also on closing: stop the measuring and take the star's box off the image."""
         if self.meter is not None and self.meter.state != "idle":
             self.meter.ask("stop")
         view = getattr(self.main, "view", None)
@@ -351,14 +456,21 @@ class FocuserWindow(QtWidgets.QWidget):
                 view.update()
 
     def clear_curve(self):
+        """The Clear curve button, also for a new star: forget the measured points and the fit."""
         self.curve, self.fit = {}, None
 
     def on_best(self):
+        """The Go to best button: go to the fitted curve's lowest point."""
         if self.fit is not None:
             self.on_goto(round(self.fit[0]))
 
     def curve_points(self):
-        """[(position, median HFD, spread, frames)] of the positions with enough frames."""
+        """The curve's points: the positions with enough frames (MIN_FRAMES).
+
+        Returns:
+            list[tuple[float, float, float, int]]: (position, median HFD in px, spread = half the
+                interquartile range in px, frames), by position.
+        """
         out = []
         for pos in sorted(self.curve):
             v = np.array(self.curve[pos])
@@ -368,8 +480,17 @@ class FocuserWindow(QtWidgets.QWidget):
         return out
 
     def take_samples(self, st):
-        """The meter's new frames onto the curve, at the focuser's position: only frames taken
-        SETTLE_S after it last moved."""
+        """Put the meter's new frames onto the curve, at the focuser's position.
+
+        Only frames taken SETTLE_S after it last moved count.
+
+        Args:
+            st (dict | None): the focuser's status(); None without a focuser.
+
+        Returns:
+            float | None: the focuser's position (a relative focuser: steps since connect), None when
+                unknown.
+        """
         m = self.meter
         if m is None:
             return None
@@ -392,6 +513,7 @@ class FocuserWindow(QtWidgets.QWidget):
         return pos
 
     def show_star(self):
+        """Show the measured star: its box on the camera image and its HFD, FWHM and peak as text."""
         m, view = self.meter, self.main.view
         if m is None:
             self.star_label.setText("focus helper: needs the camera (no frames here)")
@@ -418,6 +540,7 @@ class FocuserWindow(QtWidgets.QWidget):
         self.star_label.setText(text)
 
     def poll(self):
+        """Timer (every 500 ms): bring buttons, position, star, curve and messages up to date."""
         dock = self.main.mount_dock
         f = self.focuser()
         self.connect_button.setText("Disconnect" if dock.client is not None else "Connect")
@@ -490,5 +613,6 @@ class FocuserWindow(QtWidgets.QWidget):
         self.msg_label.setText(self.error or msg)
 
     def shutdown(self):
+        """The camera window closes: stop the timer and the measuring."""
         self.timer.stop()
         self.stop_measuring()

@@ -24,8 +24,16 @@ NO_CAMERA = "(no camera found)"
 
 
 def re_safe(text):
-    """A model name for a file: letters, digits, '.', '+', '-', '_' ('Sony Alpha-A7r II' ->
-    'Sony_Alpha-A7r_II', as the video camera's file names)."""
+    """A model name for a file: letters, digits, '.', '+', '-', '_', the rest as '_'.
+
+    'Sony Alpha-A7r II' -> 'Sony_Alpha-A7r_II', as the video camera's file names.
+
+    Args:
+        text (str | None): the name.
+
+    Returns:
+        str: at most 60 characters.
+    """
     import re
     return re.sub(r"[^A-Za-z0-9.+_-]+", "_", text or "").strip("_.")[:60]
 
@@ -42,6 +50,7 @@ class PhotoView(QtWidgets.QLabel):
     """An RGB image fitted to the label (aspect kept); night mode: its brightness in dim red."""
 
     def __init__(self):
+        """An empty view ("no photo yet")."""
         super().__init__("no photo yet")
         self.setAlignment(QtCore.Qt.AlignCenter)
         self.setMinimumSize(320, 220)
@@ -51,20 +60,44 @@ class PhotoView(QtWidgets.QLabel):
         self.marks, self.compass = [], None       # the plate solve's: (x, y as fractions, label, kind)
 
     def show_rgb(self, rgb, keep_marks=False):
+        """Show an image.
+
+        Args:
+            rgb (numpy.ndarray | None): (h, w, 3) uint8 image; None clears the view.
+            keep_marks (bool): keep the markers of the image before.
+        """
         self.rgb = None if rgb is None else np.ascontiguousarray(rgb)
         if not keep_marks:
             self.marks, self.compass = [], None
         self._draw()
 
     def set_marks(self, marks, compass):
+        """Show the plate solve's markers over the image.
+
+        Args:
+            marks (Iterable[tuple]): (x, y, label, kind), x and y as fractions of width and height, kind
+                'star', 'target' or 'verify'.
+            compass (list[tuple] | None): (label, ux, uy) of north and east as unit vectors on the
+                image; None: not drawn.
+        """
         self.marks, self.compass = list(marks), compass
         self._draw()
 
     def set_night(self, on):
+        """Night mode: the image's brightness in dim red, the markers too.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.night = on
         self._draw()
 
     def resizeEvent(self, e):
+        """The view was resized: fit the image again.
+
+        Args:
+            e (QtGui.QResizeEvent): the resize event.
+        """
         super().resizeEvent(e)
         self._draw()
 
@@ -108,6 +141,13 @@ class PhotoView(QtWidgets.QLabel):
 
 class DslrWindow(QtWidgets.QWidget):
     def __init__(self, main, thread=None):
+        """Build the window (tabs Camera and Program), restore its place, start the 250 ms timer.
+
+        Args:
+            main (MainWindow): the camera window.
+            thread (capture.dslr.DslrThread | None): a camera thread to use; None: made on the first
+                Connect.
+        """
         super().__init__(main, QtCore.Qt.Window | QtCore.Qt.Tool)
         self.setWindowTitle("DSLR")
         self.setObjectName("dslr_window")
@@ -228,6 +268,11 @@ class DslrWindow(QtWidgets.QWidget):
 
     # ---- the menu's check mark follows the window (as the Focuser window) ----
     def bind_action(self, action):
+        """Tie the window to its menu entry: ticking shows it, unticking closes it.
+
+        Args:
+            action (QtGui.QAction): the menu entry; made checkable.
+        """
         self.action = action
         action.setCheckable(True)
         action.toggled.connect(lambda on: self.show() if on else self.close())
@@ -239,22 +284,38 @@ class DslrWindow(QtWidgets.QWidget):
             self.action.blockSignals(False)
 
     def showEvent(self, e):
+        """The window is shown: tick its menu entry, and look for cameras if none is known yet.
+
+        Args:
+            e (QtGui.QShowEvent): the show event.
+        """
         self._sync_action(True)
         if not self.cameras and self.thread is None:
             self.find()
         super().showEvent(e)
 
     def closeEvent(self, e):
+        """The window is closed: remember place and size, live view off; the camera stays connected.
+
+        Args:
+            e (QtGui.QCloseEvent): the close event.
+        """
         self.main.settings.setValue("dslr/geometry", self.saveGeometry())
         self.live_check.setChecked(False)           # the camera stays connected
         self._sync_action(False)
         super().closeEvent(e)
 
     def set_night(self, on):
+        """Night mode: the photo in dim red too.
+
+        Args:
+            on (bool): night mode is on.
+        """
         self.view.set_night(on)
 
     # ---- connecting ----
     def find(self):
+        """The Find button: list the cameras gphoto2 sees on USB."""
         why = ds.available()
         self.cameras = [] if why else ds.find_dslrs()
         self.camera_combo.clear()
@@ -266,11 +327,17 @@ class DslrWindow(QtWidgets.QWidget):
                              "no camera: USB cable, the camera on and in PC / PTP mode (not mass storage)")
 
     def clock(self):
+        """The time for the photos: GPS UTC once its clock is anchored, else the system clock.
+
+        Returns:
+            int: UTC, Unix ns.
+        """
         gps = getattr(self.main.c, "gps", None)
         from .timing import utc_now_ns
         return utc_now_ns(gps.clock if gps is not None else None)
 
     def on_connect(self):
+        """The Connect / Disconnect button: the camera picked in the list, in the DSLR thread."""
         t = self.thread
         if t is not None and t.state != "closed":
             self.live_check.setChecked(False)
@@ -287,13 +354,23 @@ class DslrWindow(QtWidgets.QWidget):
 
     # ---- settings ----
     def on_setting(self, meaning):
+        """A camera setting was picked in its list: send it to the camera.
+
+        Args:
+            meaning (str): 'iso', 'aperture', 'format' or 'target' (Files go to).
+        """
         value = self.combos[meaning].currentText()
         if self.thread is not None and self.thread.dslr is not None:
             self.thread.ask("set", meaning, value)
 
     def fill_settings(self, s):
-        """The camera's settings into the lists (only when they changed: a list being opened
-        is not refilled under the mouse)."""
+        """The camera's settings into the lists.
+
+        Only when they changed: a list being opened is not refilled under the mouse.
+
+        Args:
+            s (dict): the camera's settings by meaning, and 'choices': the camera's lists by meaning.
+        """
         key = repr(s)
         if key == self.settings_shown:
             return
@@ -313,6 +390,15 @@ class DslrWindow(QtWidgets.QWidget):
 
     # ---- photos ----
     def header_info(self, model):
+        """Instrument, optics and site for a photo's FITS header.
+
+        Args:
+            model (str): the camera's model name.
+
+        Returns:
+            dict: instrument, pixel_um and focal_mm (0: unknown), and the site
+                (station_header.site_meta).
+        """
         observer = localconfig.section("observer")
         info = {"instrument": model,
                 "pixel_um": float(self.cfg.get("pixel_um") or 0.0) or ds.pixel_um_of(model) or 0.0,
@@ -321,6 +407,12 @@ class DslrWindow(QtWidgets.QWidget):
         return info
 
     def target(self):
+        """The camera window's target, for a photo's FITS header.
+
+        Returns:
+            tuple | None: (name, ra, dec), J2000 deg (None, None when not looked up); None without a
+                target.
+        """
         name = getattr(self.main, "target_name", lambda: "")()
         radec = getattr(self.main, "target_radec", None)
         if not name and not radec:
@@ -328,7 +420,13 @@ class DslrWindow(QtWidgets.QWidget):
         return (name or "target", *(radec or (None, None)))
 
     def out_dir(self):
-        """[dslr] out_dir, else the camera window's current target folder (capture/datadirs.py)."""
+        """The folder the photos go to.
+
+        [dslr] out_dir, else the camera window's current target folder (capture/datadirs.py).
+
+        Returns:
+            str: the folder.
+        """
         d = self.cfg.get("out_dir") or ""
         if not d and hasattr(self.main, "data_layout"):
             self.main.note_target_name()
@@ -338,21 +436,37 @@ class DslrWindow(QtWidgets.QWidget):
         return os.path.expanduser(d)
 
     def log_dir(self):
-        """Where a photo program's log goes: the night's folder (else beside the photos)."""
+        """Where a photo program's log goes: the night's folder (else beside the photos).
+
+        Returns:
+            str: the folder.
+        """
         if not self.cfg.get("out_dir") and hasattr(self.main, "data_layout"):
             return self.main.data_layout().session_dir()
         return self.out_dir()
 
     def file_name(self):
-        """<DSLR model>_<asteroid>_<star>: as the video camera's recordings (spaces as '_', the
-        camera window's target); the photo's UTC and '_photo' follow (dslr.save_files)."""
+        """Start of a photo's file names: <DSLR model>_<asteroid>_<star>.
+
+        As the video camera's recordings (spaces as '_', the camera window's target); the photo's UTC
+        and '_photo' follow (dslr.save_files).
+
+        Returns:
+            str: the name ('DSLR' for the model while not connected).
+        """
         t = self.thread
         model = t.dslr.model if t is not None and t.dslr is not None else "DSLR"
         tag = getattr(self.main, "file_tag", lambda: "")()
         return "_".join(x for x in (re_safe(model), tag) if x)
 
     def photo_header(self):
-        """A function shot -> FITS cards of the camera window's knowledge (site, target, time)."""
+        """Make the function that gives a photo its FITS cards (site, target, time).
+
+        The camera window's knowledge is taken now, in the GUI thread.
+
+        Returns:
+            Callable: shot (capture.dslr.Shot) -> the header cards of photo.header.
+        """
         t = self.thread
         info = self.header_info(t.dslr.model if t is not None and t.dslr is not None else "DSLR")
         target, software = self.target(), localconfig.software_version()
@@ -360,6 +474,11 @@ class DslrWindow(QtWidgets.QWidget):
                                          software=software)
 
     def on_photo(self):
+        """The Photo button: one photo with the exposure set.
+
+        The DSLR thread saves the camera's files and a FITS into the recording folder and makes the
+        preview.
+        """
         t = self.thread
         if t is None or t.dslr is None:
             self.error = "connect the DSLR first"
@@ -378,11 +497,17 @@ class DslrWindow(QtWidgets.QWidget):
         t.ask("photo", seconds, save)
 
     def on_live(self, on):
+        """The Live view check box.
+
+        Args:
+            on (bool): the box is ticked.
+        """
         if self.thread is not None:
             self.thread.live_view = on
 
     # ---- status ----
     def poll(self):
+        """Timer (every 250 ms): show the camera's state, live view, new photos, markers and the program."""
         t = self.thread
         connected = t is not None and t.dslr is not None
         state = "closed" if t is None else t.state
@@ -432,6 +557,12 @@ class DslrWindow(QtWidgets.QWidget):
         self.program.poll()
 
     def show_photo(self, res):
+        """Show a new photo and its data, and plate-solve it when Plate solve is ticked.
+
+        Args:
+            res (dict): what on_photo's save returned: paths, rgb, kind, pattern, shape, saturated
+                (fraction), shot, image (taken out here).
+        """
         if not self.live_check.isChecked():
             self.view.show_rgb(res["rgb"])
         shot = res["shot"]
@@ -452,6 +583,14 @@ class DslrWindow(QtWidgets.QWidget):
 
     # ---- plate solve: as the video camera's stack (photo_solve, marks) ----
     def start_solve(self, res):
+        """Plate-solve a photo in a thread, as the video camera's stack.
+
+        The camera window's star names, target and verify star are used; the markers come onto the photo
+        with the next poll. While another solve runs this photo is left out.
+
+        Args:
+            res (dict): the photo, as for show_photo.
+        """
         if self.solving is not None:
             self.solve_log = "a plate solve runs still: this photo later (photo_solve on its FITS)"
             return
@@ -493,6 +632,7 @@ class DslrWindow(QtWidgets.QWidget):
         self.solving.start()
 
     def shutdown(self):
+        """The camera window closes: stop the timer and a running program, disconnect the camera."""
         self.timer.stop()
         if self.program.running():
             self.program.runner.stop()

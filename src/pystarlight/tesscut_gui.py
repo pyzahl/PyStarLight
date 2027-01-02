@@ -31,7 +31,17 @@ from . import tesscut as tc
 def main(argv=None, prefill: "tc.Request | None" = None, fetch_now: bool = False,
          quit_after_s: float = 0.0) -> int:
     """The window; prefill: the form's values (pystarlight tesscut ... --gui), fetch_now: Fetch at once,
-    quit_after_s: close after that many seconds (tests, screenshots)."""
+    quit_after_s: close after that many seconds (tests, screenshots).
+
+    Args:
+        argv (list[str] | None): not used.
+        prefill (tesscut.Request | None): the form's values (None: the defaults).
+        fetch_now (bool): fetch at once.
+        quit_after_s (float): close after this many seconds (0: stays open).
+
+    Returns:
+        int: exit code, 0.
+    """
     import tkinter as tk
     from tkinter import filedialog, ttk
 

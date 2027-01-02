@@ -32,7 +32,15 @@ MAX_JUMP = 0.05             # a shift that jumps more than this x the frame (min
 # Alignment
 # ---------------------------------------------------------------------------
 def star_map(img, down=DOWN):
-    """High-passed, noise-clipped, downsampled image: little else than the stars."""
+    """High-passed, noise-clipped, downsampled image: little else than the stars.
+
+    Args:
+        img (np.ndarray): the frame, 2-D.
+        down (int): downsampling factor.
+
+    Returns:
+        np.ndarray: float32 (h // down, w // down), counts above 3 sigma of the background noise.
+    """
     h, w = img.shape
     small = cv2.resize(np.asarray(img, np.float32), (w // down, h // down),
                        interpolation=cv2.INTER_AREA)
@@ -45,13 +53,33 @@ def star_map(img, down=DOWN):
 
 def measure_shift(ref_map, cur_map, window, down=DOWN):
     """(dx, dy, response): the current frame shows the sky moved by (dx, dy) pixels
-    (full resolution) from the reference."""
+    (full resolution) from the reference.
+
+    Args:
+        ref_map (np.ndarray): star map of the reference frame.
+        cur_map (np.ndarray): star map of the current frame, same size.
+        window (np.ndarray): weights of the same size (Hann window), float32.
+        down (int): downsampling factor of the maps.
+
+    Returns:
+        tuple[float, float, float]: dx and dy in pixels, and the height of the correlation peak (0 ..
+            1).
+    """
     (dx, dy), response = cv2.phaseCorrelate(ref_map, cur_map, window)
     return dx * down, dy * down, float(response)
 
 
 def shift_image(img, dx, dy):
-    """img moved by (-dx, -dy): undoes a measured shift. Returns (image, weight)."""
+    """img moved by (-dx, -dy): undoes a measured shift. Returns (image, weight).
+
+    Args:
+        img (np.ndarray): the frame, 2-D float32.
+        dx (float): measured shift in x, pixels.
+        dy (float): measured shift in y, pixels.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: the image, and per pixel the share covered by the frame (0 .. 1).
+    """
     h, w = img.shape
     m = np.float32([[1, 0, -dx], [0, 1, -dy]])
     out = cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
@@ -62,7 +90,15 @@ def shift_image(img, dx, dy):
 
 def display_stretch(img, max_value):
     """Stack for the screen: background (median) to black, the brightest 0.05 % to white,
-    as integers 0..max_value (the GUI's gamma LUT then applies)."""
+    as integers 0..max_value (the GUI's gamma LUT then applies).
+
+    Args:
+        img (np.ndarray): the stack, 2-D.
+        max_value (int): full scale of the display data.
+
+    Returns:
+        np.ndarray: uint16 image.
+    """
     sample = img[::4, ::4]
     lo, hi = np.percentile(sample, (50, 99.95))
     if hi - lo < 1.0:                   # flat (e.g. saturated) image: show it as it is
@@ -91,7 +127,16 @@ def write_fits(path, image, header=()):
     """FITS of a 2-D image, or of planes (n, h, w) (a colour photo: R, G, B). float32 (BITPIX -32),
     or uint16 as it is (BITPIX 16 with BZERO 32768: a DSLR's raw mosaic, half the size).
     header: [(key, value, comment)], keys <= 8 chars. Array row 0 is FITS row 1 (as astropy
-    writes and reads it)."""
+    writes and reads it).
+
+    Args:
+        path (str): the file, replaced only once the new one is complete.
+        image (np.ndarray): (h, w) or (n, h, w).
+        header (sequence of tuple): cards after the mandatory ones; the comment may be left out.
+
+    Raises:
+        OSError: the file can't be written.
+    """
     image = np.asarray(image)
     if image.dtype == np.uint16:
         img = (image.astype(np.int32) - 32768).astype(">i2")
@@ -112,6 +157,14 @@ def write_fits(path, image, header=()):
 
 
 def iso_utc(ns):
+    """ISO 8601 text of a UTC time, for FITS headers.
+
+    Args:
+        ns (int): UTC in ns since 1970.
+
+    Returns:
+        str: 'YYYY-MM-DDTHH:MM:SS.fff'.
+    """
     return datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:23]
 
 
@@ -126,6 +179,14 @@ class LiveStacker(threading.Thread):
     a stack starts."""
 
     def __init__(self, decode, out_dir, name, header_info=dict):
+        """Start the stacker thread, idle.
+
+        Args:
+            decode (callable): raw -> 2-D np.ndarray.
+            out_dir (str): folder for the stacks, made when needed.
+            name (str): first part of the file names (the camera).
+            header_info (callable): () -> dict for the FITS header.
+        """
         super().__init__(daemon=True)
         self.decode = decode
         self.out_dir, self.name = out_dir, name
@@ -154,6 +215,12 @@ class LiveStacker(threading.Thread):
 
     # ---- control (GUI thread) ----
     def begin(self, frames, align=True):
+        """Start a new stack; a running one is dropped.
+
+        Args:
+            frames (int): number of frames to average.
+            align (bool): align the frames on the stars.
+        """
         with self.lock:
             self._reset()
             self.target, self.align = int(frames), align
@@ -164,12 +231,17 @@ class LiveStacker(threading.Thread):
             self.state = "stacking"
 
     def cancel(self):
+        """Give up the running stack; nothing is saved."""
         with self.lock:
             if self.state == "stacking":
                 self.state = "idle"
 
     def preview(self):
-        """Mean of the frames so far (float32), None before the first."""
+        """Mean of the frames so far (float32), None before the first.
+
+        Returns:
+            np.ndarray | None: the mean image, counts.
+        """
         with self.lock:
             if self.sum is None:
                 return None
@@ -177,9 +249,21 @@ class LiveStacker(threading.Thread):
 
     # ---- feeding (grabber thread) ----
     def wants(self):
+        """Whether the stacker is free for the next frame.
+
+        Returns:
+            bool: True when a frame should be put().
+        """
         return self.state == "stacking" and self.inbox.empty()
 
     def put(self, raw, exposure_ns, info=None):
+        """Hand over a frame; ignored when the last one is not taken yet.
+
+        Args:
+            raw (bytes | np.ndarray): copy of the frame as the camera delivered it.
+            exposure_ns (int | None): its exposure start, UTC in ns; None: no time stamp.
+            info (dict | None): per-frame values; exposure_ns (duration, ns) is summed up.
+        """
         try:
             self.inbox.put_nowait((raw, exposure_ns, info or {}))
         except queue.Full:
@@ -187,6 +271,7 @@ class LiveStacker(threading.Thread):
 
     # ---- worker ----
     def run(self):
+        """Thread: add the frames and save the finished stack, until close()."""
         while self.running:
             try:
                 raw, exposure_ns, info = self.inbox.get(timeout=0.2)
@@ -269,5 +354,6 @@ class LiveStacker(threading.Thread):
               + (f", {self.unaligned} not aligned" if self.unaligned else "") + f") to {path}")
 
     def close(self):
+        """Give up a running stack and end the thread."""
         self.cancel()
         self.running = False

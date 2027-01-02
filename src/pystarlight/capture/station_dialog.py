@@ -5,8 +5,12 @@ from .qt import QtWidgets
 
 
 def default_site():
-    """The PySyzygos default site (pystarlight.config.site), {} when there is none or the package
-    cannot be imported (the Pi's system Python without its needs)."""
+    """The PySyzygos default site (pystarlight.config.site).
+
+    Returns:
+        dict: the site's values; {} when there is none or the package cannot be imported (the Pi's
+            system Python without its needs).
+    """
     try:
         from pystarlight.config import load, site
         return site(load()) or {}
@@ -20,6 +24,17 @@ class StationDialog(QtWidgets.QDialog):
     required fields are marked * and must be filled in before a recording can be armed."""
 
     def __init__(self, parent, observer, path, need_site=False, why="", pixel_um=None):
+        """Build the form, one row per station_header.FIELDS entry, filled from the config.
+
+        Args:
+            parent (QtWidgets.QWidget | None): the window it belongs to.
+            observer (dict): present values of the config's [observer] table.
+            path (str): the config file, shown as the place the values are saved in.
+            need_site (bool): latitude and longitude are required too (no GPS fix to take them from).
+            why (str): a note at the top, why the dialog opened ('' for none).
+            pixel_um (float | None): the camera's pixel size, um, for the line on the optics; None:
+                unknown.
+        """
         super().__init__(parent)
         self.setWindowTitle("Station & equipment")
         self.path, self.need_site, self.pixel_um = path, need_site, pixel_um
@@ -85,6 +100,12 @@ class StationDialog(QtWidgets.QDialog):
         self.show_missing()
 
     def values(self):
+        """The values typed in, by [observer] key.
+
+        Returns:
+            dict[str, str | bool | float]: text is stripped; of the observing method only its code
+                letter.
+        """
         out = {}
         for key, (w, kind) in self.widgets.items():
             if kind is bool:
@@ -99,6 +120,11 @@ class StationDialog(QtWidgets.QDialog):
         return out
 
     def show_missing(self, *_):
+        """A field changed: show what the optics imply and which required fields are still missing.
+
+        Args:
+            *_ (object): the changed widget's signal value, unused.
+        """
         values = self.values()
         self.optics_label.setText(station_header.optics_line(values, self.pixel_um))
         miss = station_header.missing(values, self.need_site)

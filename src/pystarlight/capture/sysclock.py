@@ -25,7 +25,14 @@ CHECK_EVERY_S = 60.0
 
 
 def offset_str(ns):
-    """+12.3 ms / -4.512 s / +3 h 12 min."""
+    """+12.3 ms / -4.512 s / +3 h 12 min.
+
+    Args:
+        ns (int): offset in ns.
+
+    Returns:
+        str: the offset with its sign, in ms, s, h and min, or days by size.
+    """
     a = abs(ns)
     sign = "+" if ns >= 0 else "-"
     if a < 1e9:
@@ -43,6 +50,14 @@ class SystemClock:
     and steps it when it is off by more than tolerance_ms."""
 
     def __init__(self, tolerance_ms=20.0, enabled=True, helper=HELPER, run=subprocess.run):
+        """Prepare the checks; nothing is read or set yet.
+
+        Args:
+            tolerance_ms (float): largest error of the Pi clock to leave alone, ms.
+            enabled (bool): False: only check, never set the clock.
+            helper (str): path of the root helper.
+            run (callable): runs the helper, as subprocess.run (tests replace it).
+        """
         self.tolerance_ns = int(tolerance_ms * 1e6)
         self.enabled = enabled
         self.helper = helper
@@ -56,7 +71,16 @@ class SystemClock:
 
     def check(self, clock, busy=False, now=None):
         """Status timer. clock: the GpsClock (None: no GPS); busy: recording (no step).
-        Returns the message for the GUI."""
+        Returns the message for the GUI.
+
+        Args:
+            clock (GpsClock | None): see above.
+            busy (bool): see above.
+            now (float | None): time.monotonic() in seconds; None: now.
+
+        Returns:
+            str: the message.
+        """
         now = time.monotonic() if now is None else now
         anchor = getattr(clock, "anchored_at", None)
         if anchor != self._anchor:
@@ -85,6 +109,12 @@ class SystemClock:
         return self.message
 
     def step(self, offset_ns):
+        """Step the system clock through the root helper; the result is in message, a failure also in
+        failed.
+
+        Args:
+            offset_ns (int): offset to add, ns.
+        """
         if not os.path.exists(self.helper):
             self.failed = f"{self.helper} is not installed (CAPTURE.md)"
         else:

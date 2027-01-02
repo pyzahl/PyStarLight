@@ -32,6 +32,17 @@ class Recorder(threading.Thread):
 
     def __init__(self, decode, frame_format, out_dir, name, fmt="ravf", header_info=dict,
                  max_queue_bytes=1.0e9):
+        """Start the writer thread, idle.
+
+        Args:
+            decode (callable): raw -> 2-D np.ndarray.
+            frame_format (callable): () -> (width, height, depth), pixels and bits.
+            out_dir (str): folder for the files, made when needed.
+            name (str): first part of the file names (the camera).
+            fmt (str): 'ravf' or 'ser'.
+            header_info (callable): () -> dict of metadata.
+            max_queue_bytes (float): memory for waiting frames, bytes (counted as 2 bytes per pixel).
+        """
         super().__init__(daemon=True)
         self.decode = decode
         self.frame_format = frame_format
@@ -63,7 +74,13 @@ class Recorder(threading.Thread):
 
     # ---- control (GUI thread) ----
     def arm(self, start_ns=None, duration_s=None, max_frames=None):
-        """Start now (start_ns None) or at a UTC time; stop after duration / frame count."""
+        """Start now (start_ns None) or at a UTC time; stop after duration / frame count.
+
+        Args:
+            start_ns (int | None): start time, UTC in ns since 1970.
+            duration_s (float | None): length in seconds; None: until stop().
+            max_frames (int | None): number of frames; None: no limit.
+        """
         with self.lock:
             if self.state != "idle":
                 return
@@ -87,12 +104,29 @@ class Recorder(threading.Thread):
     # exposure_ns: its exposure start, the time stamp written to the file;
     # info: per-frame values for the file (exposure duration, GPS status)
     def wants(self, frame_ns):
+        """Whether a frame belongs to the recording.
+
+        Args:
+            frame_ns (int): the frame's time for start / stop, UTC in ns.
+
+        Returns:
+            bool: True when it should be put().
+        """
         state, stop_ns = self.state, self.stop_ns
         if stop_ns is not None and frame_ns >= stop_ns:
             return False
         return state == "recording" or (state == "armed" and frame_ns >= self.start_ns)
 
     def put(self, raw, frame_id, frame_ns, exposure_ns, info=None):
+        """Queue a frame for writing; counted as dropped when the queue is full.
+
+        Args:
+            raw (bytes | np.ndarray): copy of the frame as the camera delivered it.
+            frame_id (int): the camera's frame number.
+            frame_ns (int): its time for start / stop (e.g. the trigger pulse), UTC in ns.
+            exposure_ns (int): its exposure start, the time stamp written, UTC in ns.
+            info (dict | None): per-frame values for the file (exposure duration, GPS status).
+        """
         try:
             self.queue.put_nowait((raw, frame_id, frame_ns, exposure_ns, info or {}))
         except queue.Full:
@@ -100,6 +134,7 @@ class Recorder(threading.Thread):
 
     # ---- writer thread ----
     def run(self):
+        """Thread: open, write and close the files as armed, until close()."""
         while self.running:
             try:
                 raw, frame_id, frame_ns, exposure_ns, info = self.queue.get(timeout=0.2)
@@ -167,12 +202,30 @@ class Recorder(threading.Thread):
 
 def file_tag(text):
     """Text for a file name: 'UCAC4 634-113397' -> 'UCAC4-634-113397' (letters, digits, '.',
-    '+', '-' only; '' for none)."""
+    '+', '-' only; '' for none).
+
+    Args:
+        text (str | None): the text.
+
+    Returns:
+        str: the part of a file name, at most 60 characters.
+    """
     return re.sub(r"[^A-Za-z0-9.+-]+", "-", text or "").strip("-.")[:60]
 
 
 def repair(path):
-    """Finish an interrupted .ravf or .ser recording in place; returns a message."""
+    """Finish an interrupted .ravf or .ser recording in place; returns a message.
+
+    Args:
+        path (str): the file.
+
+    Returns:
+        str: what was done, with the number of frames.
+
+    Raises:
+        ValueError: another kind of file, or not a RAVF file inside.
+        OSError: the file can't be read or written.
+    """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".ravf":
         return ravf_writer.repair(path)
@@ -182,6 +235,14 @@ def repair(path):
 
 
 def main(argv=None):
+    """Command line: repair the files named and print a line for each.
+
+    Args:
+        argv (list[str] | None): file names (a SER file's .times sidecar stands for it); None: sys.argv.
+
+    Raises:
+        SystemExit: no file given.
+    """
     paths = sys.argv[1:] if argv is None else argv
     if not paths:
         raise SystemExit(__doc__)

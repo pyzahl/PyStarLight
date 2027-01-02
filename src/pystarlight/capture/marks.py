@@ -10,8 +10,19 @@ import numpy as np
 
 
 def detect_text(img, scale_arcsec, x, y, half=15):
-    """Is there a star at (x, y) of the image (2-D)? Offset and significance of the brightest
-    smoothed peak within `half` px."""
+    """Is there a star at (x, y) of the image? The brightest smoothed peak nearby, as text.
+
+    Args:
+        img (numpy.ndarray): 2-D image.
+        scale_arcsec (float): plate scale, arcsec/px.
+        x (float): expected column, px.
+        y (float): expected row, px.
+        half (int): searched within this many px.
+
+    Returns:
+        str: offset (px, arcsec) and significance (sigma) of the peak; or that there is none (< 5 sigma),
+        or that the place is too near the edge.
+    """
     img = np.asarray(img, dtype=np.float32)
     H, W = img.shape[:2]
     x0, y0 = int(round(x)) - 3 * half, int(round(y)) - 3 * half
@@ -36,8 +47,17 @@ BODY_ARCSEC = 45.0          # a star this close to a planet's / the Moon's compu
 
 
 def bodies_in_field(sol):
-    """{index into sol['stars']: body name}: the solved star nearest to each planet / the Moon
-    within BODY_ARCSEC (its position at the solution's time, from its site when known)."""
+    """The solved stars that are a planet or the Moon.
+
+    The star nearest to each within BODY_ARCSEC (the body's position at the solution's time, from its
+    site when known).
+
+    Args:
+        sol (dict): the solution: 'stars', 'time', 'site', 'center', 'field_deg'.
+
+    Returns:
+        dict[int, str]: index into sol['stars'] -> body name; {} without stars or time.
+    """
     from datetime import datetime, timezone
 
     from . import bodies
@@ -72,14 +92,27 @@ def _sep_deg(ra1, dec1, ra2, dec2):
 
 
 def solution_marks(sol, n, target="", verify="", log=print, image=None, offset=(0, 0)):
-    """Markers of a solution (solve_stack's dict, its 'wcs' file): the n brightest stars with
-    catalogue names and magnitudes, the target (T; a name to look up, or {'name', 'ra', 'dec'}
-    known already: the Moon, a planet) and the verify star (V) looked up, where
-    they fall on the image. image: the solved image (2-D) for the target's detection check
-    (default: the FITS sol['stack']); offset: added to the positions the notes print (the
-    camera's region: sensor pixels). Returns (marks, notes, found): marks [{x, y, r, label,
-    kind ('star' / 'target' / 'verify'), ...}] in the solution's pixels; notes [text];
-    found {kind: the look-up}."""
+    """Markers of a solution: the brightest stars, the target (T) and the verify star (V).
+
+    Stars with catalogue names and magnitudes; target and verify star looked up, where they fall on the
+    image.
+
+    Args:
+        sol (dict): solve_stack's solution (its 'wcs' file is read).
+        n (int): number of brightest stars.
+        target (str | dict): a name to look up, or {'name', 'ra', 'dec'} known already (the Moon, a
+            planet; J2000 deg); '' none.
+        verify (str | dict): the verify star, likewise.
+        log (Callable[[str], None]): progress messages.
+        image (numpy.ndarray | None): the solved image (2-D) for the target's detection check (None: the
+            FITS sol['stack']).
+        offset (tuple[float, float]): added to the positions the notes print, px (the camera's region:
+            sensor pixels).
+
+    Returns:
+        tuple[list[dict], list[str], dict]: (marks: x, y, r (px, the solution's pixels), label, kind
+        ('star' / 'target' / 'verify'), name, ra, dec (deg); notes; found: kind -> the look-up).
+    """
     from astropy.io import fits
     from astropy.wcs import WCS
 

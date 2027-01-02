@@ -34,12 +34,23 @@ COLORS = {"star": "#69f0ae", "az": "#ffd54f", "alt": "#4dd0e1", "tip": "#69f0ae"
 
 
 def jd_now():
+    """The present time as a Julian date, from the system clock.
+
+    Returns:
+        float: Julian date, UTC.
+    """
     return mt.julian_day(datetime.now(timezone.utc))
 
 
 def jd_of_stack(sol):
-    """UTC jd of the middle of the stack (DATE-OBS / DATE-END, first and last frame's start),
-    now if the header has neither."""
+    """Time of a solved stack: the middle of DATE-OBS / DATE-END (first and last frame's start).
+
+    Args:
+        sol (dict): the plate solution ('stack': the FITS file's path).
+
+    Returns:
+        float: Julian date, UTC; now if the header has neither.
+    """
     times = []
     try:
         from astropy.io import fits
@@ -54,7 +65,15 @@ def jd_of_stack(sol):
 
 
 def wcs_functions(sol):
-    """(pix2sky, sky2pix) of the solution's WCS (astropy), pixels 0-based as the frames."""
+    """Pixel <-> sky functions of the solution's WCS (astropy), pixels 0-based as the frames.
+
+    Args:
+        sol (dict): the plate solution ('wcs': the WCS file's path).
+
+    Returns:
+        tuple[Callable, Callable]: pix2sky(x, y) -> (ra, dec) and sky2pix(ra, dec) -> (x, y), J2000 deg
+            and px.
+    """
     from astropy.io import fits
     from astropy.wcs import WCS
     w = WCS(fits.getheader(sol["wcs"]))
@@ -70,12 +89,25 @@ def wcs_functions(sol):
 
 
 def amount(deg):
+    """Size of an angle as text, without its sign.
+
+    Args:
+        deg (float): the angle, deg.
+
+    Returns:
+        str: arc minutes ('12.3′'), from 100′ on degrees ('1.85°').
+    """
     m = abs(deg) * 60.0
     return f"{m / 60:.2f}°" if m >= 100 else f"{m:.1f}′"
 
 
 class PolarWindow(QtWidgets.QWidget):
     def __init__(self, main):
+        """Build the window from the config's [polar_align], restore its place, start the 250 ms timer.
+
+        Args:
+            main (MainWindow): the camera window (its Mount panel holds the INDI connection).
+        """
         super().__init__(main, QtCore.Qt.Window | QtCore.Qt.Tool)
         self.setWindowTitle("Polar alignment")
         self.setObjectName("polar_window")
@@ -190,6 +222,11 @@ class PolarWindow(QtWidgets.QWidget):
 
     # ---- the menu's check mark follows the window (as the Focuser window) ----
     def bind_action(self, action):
+        """Tie the window to its menu entry: ticking shows it, unticking closes it.
+
+        Args:
+            action (QtGui.QAction): the menu entry; made checkable.
+        """
         self.action = action
         action.setCheckable(True)
         action.toggled.connect(lambda on: self.show() if on else self.close())
@@ -201,40 +238,81 @@ class PolarWindow(QtWidgets.QWidget):
             self.action.blockSignals(False)
 
     def showEvent(self, e):
+        """The window is shown: tick its menu entry.
+
+        Args:
+            e (QtGui.QShowEvent): the show event.
+        """
         self._sync_action(True)
         super().showEvent(e)
 
     def closeEvent(self, e):
+        """The window is closed: remember place and size, stop measuring and adjusting, untick the menu entry.
+
+        Args:
+            e (QtGui.QCloseEvent): the close event.
+        """
         self.main.settings.setValue("polar/geometry", self.saveGeometry())
         self.stop()                                   # closed: done aligning
         self._sync_action(False)
         super().closeEvent(e)
 
     def set_night(self, on):
+        """Night mode: nothing to do here, the app's style sheet does it all.
+
+        Args:
+            on (bool): night mode is on.
+        """
         pass                                          # the app's style sheet does it all
 
     # ---- the mount, the site ----
     def mount(self):
+        """The mount on the Mount panel's INDI connection.
+
+        Returns:
+            capture.mount.Mount | None: the mount, None while not connected.
+        """
         dock = self.main.mount_dock
         if dock.mount is None or dock.client is None or not dock.client.connected:
             return None
         return dock.mount
 
     def site(self):
+        """The observing site, as the Mount panel has it (GPS fix, else the config's).
+
+        Returns:
+            capture.polar.Site | None: the site, None when not known.
+        """
         s = self.main.mount_dock.site()
         return pa.Site(s[0], s[1]) if s else None
 
     def mount_jnow(self):
+        """The position the mount reports, for the equinox of date.
+
+        Returns:
+            tuple[float, float] | None: (ra, dec) JNow, deg; None when it reports none.
+        """
         pos = self.mount().position()
         return mt.j2000_to_jnow(*pos) if pos else None
 
     # ---- measuring ----
     def settings_now(self):
+        """The window's settings, as saved in the config's [polar_align].
+
+        Returns:
+            dict: start, points, step_deg, direction, min_alt_deg (deg) and cross_meridian.
+        """
         return {"start": self.start_combo.currentData(), "points": self.points_combo.currentData(),
                 "step_deg": self.step_spin.value(), "direction": self.dir_combo.currentData(),
                 "min_alt_deg": self.alt_spin.value(), "cross_meridian": self.meridian_check.isChecked()}
 
     def on_start(self):
+        """The Measure / Measure again button; Stop while it runs.
+
+        Checks that the mount is connected and free, the site known and the star lock off, saves the
+        settings (into a config in use, never a new one) and starts the steps, with a goto near the pole
+        first when Start says so.
+        """
         if self.job is not None:
             self.stop()
             self.error = "stopped"
@@ -266,10 +344,16 @@ class PolarWindow(QtWidgets.QWidget):
             self.set_phase("settle")
 
     def lock_on(self):
+        """Whether the star lock is on (it would move the mount).
+
+        Returns:
+            bool: True while the lock is not idle.
+        """
         dock = getattr(self.main, "lock_dock", None)
         return dock is not None and dock.lock.state != "idle"
 
     def on_refresh(self):
+        """The Refresh button: a new plate solve at the same position, to re-base the model."""
         if self.alignment is None or self.job is not None:
             return
         self.error = ""
@@ -277,6 +361,7 @@ class PolarWindow(QtWidgets.QWidget):
         self.set_phase("settle")
 
     def on_pick(self):
+        """The Pick star button: the next click on the camera image chooses the star to follow."""
         if self.follower is None or self.alignment is None:
             return
         self.main.view.pick_callback = lambda x, y: self.follow("at", x, y)
@@ -284,11 +369,17 @@ class PolarWindow(QtWidgets.QWidget):
         self.error = "click the star to follow on the image"
 
     def follow(self, *request):
+        """Ask the follower for a new star; once it is measured it becomes the model's.
+
+        Args:
+            *request (object): the FocusMeter request: 'center', or 'at', x, y (px).
+        """
         self.follower.ask(*request)
         self.need_pick = True
         self.error = ""
 
     def stop(self):
+        """End measuring and adjusting: cancel a running stack and solve, drop the model and its marks."""
         if self.job is not None:                      # a measure / refresh running: its stack and solve too
             main = self.main
             if main.solve_thread is not None and main.solve_cancel is not None:
@@ -307,6 +398,11 @@ class PolarWindow(QtWidgets.QWidget):
             w.setText("")
 
     def set_phase(self, phase):
+        """Enter the next step of the job; 'stack' also starts a new stack and its solve.
+
+        Args:
+            phase (str): 'slew', 'settle', 'stack', 'solve' or 'sync-wait'.
+        """
         self.job["phase"], self.job["since"] = phase, time.monotonic()
         if phase == "stack":
             self.job["count"] = self.main.solve_count
@@ -315,6 +411,11 @@ class PolarWindow(QtWidgets.QWidget):
             self.main.on_stack_button("solve")
 
     def fail(self, why):
+        """End the job with an error in the message line.
+
+        Args:
+            why (str): what went wrong.
+        """
         self.error, self.job = why, None
 
     def step_job(self):
@@ -366,6 +467,15 @@ class PolarWindow(QtWidgets.QWidget):
                 self.move(m)
 
     def add_point(self, sol, m):
+        """A field of the measurement was solved: keep it and go on.
+
+        After the first one the mount is synced, then the RA axis turns on to the next; after the last
+        one the axis is computed.
+
+        Args:
+            sol (dict): the plate solution.
+            m (capture.mount.Mount): the mount.
+        """
         c = sol["center"]
         mra, mdec = self.mount_jnow()
         self.points.append(pa.Point(c["ra"], c["dec"], jd_of_stack(sol), mra, mdec))
@@ -381,7 +491,11 @@ class PolarWindow(QtWidgets.QWidget):
             self.compute(sol)
 
     def move(self, m):
-        """Turn the RA axis by one step (in the direction planned at the first move)."""
+        """Turn the RA axis by one step (in the direction planned at the first move).
+
+        Args:
+            m (capture.mount.Mount): the mount.
+        """
         site = self.site()
         ra, dec = self.mount_jnow()
         if abs(dec - self.points[0].mount_dec) > 0.05:
@@ -406,6 +520,11 @@ class PolarWindow(QtWidgets.QWidget):
         self.set_phase("slew")
 
     def compute(self, sol):
+        """Compute the RA axis from the measured points and start adjusting.
+
+        Args:
+            sol (dict): the last point's plate solution (its WCS carries the arrow).
+        """
         site = self.site()
         try:
             axis, info = pa.measure_axis(site, self.points, refraction=bool(self.cfg["refraction"]))
@@ -421,6 +540,11 @@ class PolarWindow(QtWidgets.QWidget):
         self.start_adjusting()
 
     def rebase(self, sol):
+        """Refresh was solved: re-base the model on it, note the knob turns it shows, go on adjusting.
+
+        Args:
+            sol (dict): the new plate solution.
+        """
         al = self.alignment
         try:
             pix2sky, sky2pix = wcs_functions(sol)
@@ -435,14 +559,20 @@ class PolarWindow(QtWidgets.QWidget):
         self.start_adjusting()
 
     def start_adjusting(self):
+        """Back to the live frames, and follow the star near the centre."""
         self.main.continue_live()                    # the live frames, not the stack
         if self.follower is not None:
             self.follow("center")
 
     # ---- adjusting: the followed star, the arrow ----
     def update_model(self):
-        """The follower's star into the model; the arrow onto the image. Returns the remaining
-        turns and the error now, or None."""
+        """Put the follower's star into the model and the arrow onto the image.
+
+        Returns:
+            tuple | None: ((alt, az) turns left in deg, the axis error now (polar.axis_error's dict),
+                (alt, az) px the star moves per arc minute of knob, None without a star); None without a
+                measured axis.
+        """
         al, f = self.alignment, self.follower
         if al is None:
             return None
@@ -481,6 +611,7 @@ class PolarWindow(QtWidgets.QWidget):
 
     # ---- status ----
     def poll(self):
+        """Timer (every 250 ms): advance the measurement and bring buttons, texts and arrow up to date."""
         m, site = self.mount(), self.site()
         try:
             self.step_job()
@@ -522,6 +653,14 @@ class PolarWindow(QtWidgets.QWidget):
         self.msg_label.setText("\n".join(t for t in (self.error, note) if t))
 
     def show_result(self, remaining, now, sens):
+        """Show the knob turns left, the remaining error and how it was measured.
+
+        Args:
+            remaining (tuple[float, float]): (alt, az) turns left, deg (positive: raise, move east).
+            now (dict): the axis error now: total, axis_alt and axis_az, deg.
+            sens (tuple[float, float] | None): px the star moves per arc minute of Alt and of Az; None
+                without a star.
+        """
         d_alt, d_az = remaining
         self.alt_label.setText(f"Alt: {'raise' if d_alt > 0 else 'lower'} {amount(d_alt)}")
         self.az_label.setText(f"Az: move {'east' if d_az > 0 else 'west'} {amount(d_az)}")
@@ -555,13 +694,23 @@ class PolarWindow(QtWidgets.QWidget):
         self.detail_label.setText("\n".join(lines))
 
     def shutdown(self):
+        """The camera window closes: stop the timer, the measuring and the adjusting."""
         self.timer.stop()
         self.stop()
 
 
 def paint_overlay(view, p, o):
-    """The Polar alignment window's marks on the image (ImageView.paintEvent): the followed star,
-    the arrow (Az leg, Alt leg, the ring to reach), and the pole and RA axis when near."""
+    """Paint the Polar alignment window's marks on the image (called by ImageView.paintEvent).
+
+    The followed star, the arrow (Az leg, Alt leg, the ring to reach), and the pole and RA axis when
+    near.
+
+    Args:
+        view (ImageView): the image view (image to screen mapping).
+        p (QtGui.QPainter): its active painter.
+        o (dict): the marks, in image px: star, lost, r (half box), path and labels of the arrow, pole,
+            axis.
+    """
     def pen(color, width=2, style=QtCore.Qt.SolidLine):
         q = QtGui.QPen(QtGui.QColor(color), width, style)
         q.setCosmetic(True)

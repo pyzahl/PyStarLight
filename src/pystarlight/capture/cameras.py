@@ -41,12 +41,26 @@ PIXEL_UM = {"IMX178": 2.4, "IMX296": 3.45, "IMX264": 3.45, "IMX265": 3.45, "IMX2
 
 
 def pixel_um(model):
-    """Pixel pitch of a camera from the sensor name in its model string (None: unknown)."""
+    """Pixel pitch of a camera from the sensor name in its model string (None: unknown).
+
+    Args:
+        model (str): the camera's model string, e.g. 'MV-MIPI-IMX178M'.
+
+    Returns:
+        float | None: pixel pitch in um.
+    """
     return next((um for sensor, um in PIXEL_UM.items() if sensor in model.upper()), None)
 
 
 def try_call(fn):
-    """Call an optional camera feature, ignoring it if the camera doesn't have it."""
+    """Call an optional camera feature, ignoring it if the camera doesn't have it.
+
+    Args:
+        fn (callable): the call to try, without arguments.
+
+    Returns:
+        bool: True when it went through, False when it raised (the error is printed).
+    """
     try:
         fn()
         return True
@@ -66,7 +80,12 @@ def _aravis():
 # Finding and opening cameras
 # ---------------------------------------------------------------------------
 def find_cameras():
-    """All cameras: dicts with id, vendor, model, serial (VEYE: also backend 'veye' etc.)."""
+    """All cameras: dicts with id, vendor, model, serial (VEYE: also backend 'veye' etc.).
+
+    Returns:
+        list[dict]: one dict per camera with id, vendor, model, serial and backend ('aravis', 'veye',
+            'v4l2', 'asi', 'sim'), plus what the backend needs to open it; the simulated ones last.
+    """
     cams = []
     try:
         Aravis = _aravis()
@@ -112,7 +131,18 @@ def find_cameras():
 
 def select_camera(cams, key=None):
     """The camera whose id, vendor, model or serial contains `key` (None: the first real one;
-    a simulated camera only by name, e.g. --camera sim:mount)."""
+    a simulated camera only by name, e.g. --camera sim:mount).
+
+    Args:
+        cams (list[dict]): the cameras, from find_cameras().
+        key (str | None): part of the id, vendor, model or serial, case ignored.
+
+    Returns:
+        dict: the camera's entry of cams.
+
+    Raises:
+        SystemExit: no camera found, none matches the key, or several do.
+    """
     if not key:
         cams = [c for c in cams if c.get("backend") != "sim"]
     if not cams:
@@ -133,6 +163,14 @@ def select_camera(cams, key=None):
 
 
 def open_camera(info):
+    """Open a camera with the backend that listed it.
+
+    Args:
+        info (dict): the camera's entry from find_cameras().
+
+    Returns:
+        AravisCamera | Camera: the open camera (the Camera class of its backend module).
+    """
     backend = info.get("backend")
     if backend == "veye":
         return veye_mvcam.Camera(info)
@@ -151,6 +189,15 @@ class AravisCamera:
     kind = "aravis"
 
     def __init__(self, info):
+        """Open the camera through Aravis.
+
+        Args:
+            info (dict): the camera's entry from find_cameras(); its id is used.
+
+        Raises:
+            ImportError: PyGObject (gi) is not installed.
+            ValueError: Aravis 0.8 is not installed.
+        """
         self._Aravis = _aravis()
         self._cam = self._Aravis.Camera.new(info["id"])
         self.success = self._Aravis.BufferStatus.SUCCESS
@@ -161,13 +208,19 @@ class AravisCamera:
         return getattr(self._cam, name)
 
     def set_manual(self):
+        """Turn auto exposure and auto gain off, where the camera has them."""
         if self._cam.is_exposure_auto_available():
             self._cam.set_exposure_time_auto(self._Aravis.Auto.OFF)
         if self._cam.is_gain_auto_available():
             self._cam.set_gain_auto(self._Aravis.Auto.OFF)
 
     def set_usb(self, mode=None, bandwidth_mbs=None):
-        """USB3 transfer mode ('sync' / 'async') and throughput limit; before create_stream."""
+        """USB3 transfer mode ('sync' / 'async') and throughput limit; before create_stream.
+
+        Args:
+            mode (str | None): 'sync' or 'async'; None: Aravis' own default.
+            bandwidth_mbs (float | None): throughput limit in MB/s; None: no change.
+        """
         if not self._cam.is_uv_device():
             return
         if mode:
@@ -179,6 +232,14 @@ class AravisCamera:
             try_call(lambda: self._cam.uv_set_bandwidth(int(bandwidth_mbs * 1e6)))
 
     def create_stream(self, n_buffers):
+        """Create a stream with its buffers allocated and queued.
+
+        Args:
+            n_buffers (int): number of buffers.
+
+        Returns:
+            Aravis.Stream: the stream, not yet acquiring.
+        """
         stream = self._cam.create_stream(None, None)
         payload = self._cam.get_payload()
         for _ in range(n_buffers):
@@ -186,9 +247,19 @@ class AravisCamera:
         return stream
 
     def close_stream(self, stream):
+        """Release a stream before a new one is made (nothing to do for Aravis).
+
+        Args:
+            stream (Aravis.Stream): the stream.
+        """
         pass                                # Aravis frees it with the last reference
 
     def frame_period_ns(self):
+        """The current frame period: not known for Aravis cameras.
+
+        Returns:
+            None: always.
+        """
         return None
 
 
@@ -203,6 +274,15 @@ class CameraSession:
     """
 
     def __init__(self, camera, n_buffers=16, trigger_edge="rising", trigger_delay_us=None):
+        """Take over an open camera and read its current region and pixel format.
+
+        Args:
+            camera (AravisCamera | Camera): the open camera, from open_camera().
+            n_buffers (int): stream buffers.
+            trigger_edge (str): active edge of the hardware trigger, 'rising' or 'falling'.
+            trigger_delay_us (float | None): delay from the trigger edge to the exposure, camera units
+                (us); None: 0.
+        """
         self.camera = camera
         self.is_veye = camera.kind == "veye"
         self.is_v4l2 = camera.kind == "v4l2"        # a video device: no trigger, driver time stamps
@@ -235,6 +315,11 @@ class CameraSession:
         self.decode = Decoder(self.pixel_format)
 
     def describe(self):
+        """The camera's vendor and model.
+
+        Returns:
+            str: e.g. 'VEYE MV-MIPI-IMX178M'.
+        """
         c = self.camera
         return f"{c.get_vendor_name()} {c.get_model_name()}"
 
@@ -242,7 +327,20 @@ class CameraSession:
     def configure(self, pixel_format=None, bits=12, roi=None, fps=None, exposure_ms=None,
                   gain_db=None, max_exposure_ms=60000.0):
         """Pixel format (explicit, or the preferred one of a bit depth), region (full sensor
-        unless roi), no binning, manual exposure and gain, frame rate (fixed or free)."""
+        unless roi), no binning, manual exposure and gain, frame rate (fixed or free).
+
+        Args:
+            pixel_format (str | None): explicit pixel format name; None: chosen by bits.
+            bits (int | str): bit depth, 12, 10 or 8, when no pixel_format is given.
+            roi (tuple[int, int, int, int] | None): region (x, y, w, h) in sensor pixels; None: the full
+                sensor.
+            fps (float | None): fixed frame rate in frames/s; None: as fast as the exposure allows.
+            exposure_ms (float | None): exposure time in ms, clipped to the camera's range; None:
+                unchanged.
+            gain_db (float | None): gain in dB, clipped to the camera's range; None: unchanged.
+            max_exposure_ms (float): longest exposure to offer, in ms (the camera's own limit if
+                shorter).
+        """
         camera = self.camera
         current = camera.get_pixel_format_as_string()
         print(f"Camera pixel formats: {', '.join(self.available)}")
@@ -290,7 +388,11 @@ class CameraSession:
         print(f"Resolution: {self.width}x{self.height}, pixel format: {self.pixel_format}")
 
     def apply_trigger(self, mode):
-        """free / gps / hw / sw; call while not acquiring."""
+        """free / gps / hw / sw; call while not acquiring.
+
+        Args:
+            mode (str): 'free' (free run), 'gps' or 'hw' (trigger input Line0), 'sw' (software trigger).
+        """
         camera = self.camera
         if mode == "free":
             try_call(lambda: camera.clear_triggers())
@@ -307,18 +409,29 @@ class CameraSession:
 
     # ---- streaming ----
     def create_stream(self):
+        """Create the camera's stream with n_buffers buffers and keep it as self.stream.
+
+        Returns:
+            Stream: the backend's stream, not yet acquiring.
+        """
         # VEYE: configures the CSI-2 media pipeline and maps the driver's own buffers
         self.stream = self.camera.create_stream(self.n_buffers)
         return self.stream
 
     def start_acquisition(self):
+        """Start the camera; frames come into the stream from here on."""
         self.camera.start_acquisition()
         self.acquiring = True
 
     def reconfigure(self, region=None, pixel_format=None):
         """New sensor region (x, y, w, h) and/or pixel format: stop, rebuild the stream,
         restart. The GUI locks this while recording, so the recorder is idle and its
-        queue empty. Falls back to the old settings if the camera rejects the new ones."""
+        queue empty. Falls back to the old settings if the camera rejects the new ones.
+
+        Args:
+            region (tuple[int, int, int, int] | None): (x, y, w, h) in sensor pixels; None: unchanged.
+            pixel_format (str | None): pixel format name; None: unchanged.
+        """
         camera, grabber = self.camera, self.grabber
 
         def rebuild(reg, fmt):
@@ -349,7 +462,12 @@ class CameraSession:
     def recover(self):
         """A VEYE camera that sends nothing in free run (a firmware hang that only a camera
         restart clears): reboot it, then set it up again as it was (format, region, trigger,
-        exposure, gain) on a new stream."""
+        exposure, gain) on a new stream.
+
+        Returns:
+            bool: True once the camera answered after its reboot; False when it did not, or has no
+                reboot command.
+        """
         camera, grabber = self.camera, self.grabber
         if not hasattr(camera, "reboot"):
             return False
@@ -381,20 +499,44 @@ class CameraSession:
         return ok
 
     def decode_raw(self, raw):
-        """Raw frame bytes (as the grabber copied them) -> image, current region and format."""
+        """Raw frame bytes (as the grabber copied them) -> image, current region and format.
+
+        Args:
+            raw (bytes | np.ndarray): one frame as the camera delivered it.
+
+        Returns:
+            np.ndarray: the image, 2-D (height, width), uint8 or uint16.
+        """
         return self.decode.raw(raw, self.width, self.height)
 
     # ---- timing ----
     def trigger_delay_ns(self):
+        """The real delay from the trigger pulse to the exposure at the current setting.
+
+        Returns:
+            float: delay in ns.
+        """
         return trigger_delay_ns(self.trigger_delay_us, self.is_veye, self.timing)
 
     def exposure_fixed(self):
-        """A video device without an exposure control: the exposure is not known."""
+        """A video device without an exposure control: the exposure is not known.
+
+        Returns:
+            bool: True when the exposure is not known.
+        """
         return self.is_v4l2 and self.camera.exposure_fixed
 
     def exposure_start(self, frame_ns, pulse_ns):
         """Row-0 exposure start (UTC ns) of a frame, see timing.exposure_start. A video device
-        without an exposure control: the driver's time as it is (nothing known to shift by)."""
+        without an exposure control: the driver's time as it is (nothing known to shift by).
+
+        Args:
+            frame_ns (int): the frame's time stamp from the backend, UTC in ns (Pi clock).
+            pulse_ns (int | None): its trigger pulse, UTC in ns; None: not GPS-triggered.
+
+        Returns:
+            int: exposure start, UTC in ns since 1970.
+        """
         if self.exposure_fixed():
             return int(frame_ns)
         return exposure_start(frame_ns, pulse_ns, self.controller.exposure_us,
@@ -403,6 +545,7 @@ class CameraSession:
                               self.timing)
 
     def stop(self):
+        """Stop the acquisition and leave the camera free-running."""
         if self.acquiring:
             self.camera.stop_acquisition()
             self.acquiring = False
